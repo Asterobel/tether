@@ -267,6 +267,7 @@ async function start(argv) {
   const { server, oauth } = createServer({
     config: settings, registry, log, approve,
     stateFile: path.join(STATE_DIR, 'oauth.json'),
+    requestLog: path.join(STATE_DIR, 'requests.log'),
     approvalCode: () => approvalCode,
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',

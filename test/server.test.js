@@ -22,7 +22,7 @@ async function start(opts = {}) {
   const config = loadSettings(['--config', cfgFile, '--tunnel', 'none']);
   let base;
   let code = CODE;
-  const { server, oauth } = createServer({ config, stateFile: null, onActive: opts.onActive, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; }, fetchClientMetadata: opts.fetchClientMetadata });
+  const { server, oauth } = createServer({ config, stateFile: null, onActive: opts.onActive, requestLog: opts.requestLog, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; }, fetchClientMetadata: opts.fetchClientMetadata });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   config.port = server.address().port;
   base = `http://127.0.0.1:${config.port}`;
@@ -294,5 +294,20 @@ test('RFC 7009 revocation signs the app out and is advertised', async () => {
     // Unknown tokens still get 200 (RFC 7009 §2.2); wrong client gets 401.
     assert.strictEqual((await http(s.base, '/revoke', { method: 'POST', form: { token: 'nope', client_id: t.clientId } })).status, 200);
     assert.strictEqual((await http(s.base, '/revoke', { method: 'POST', form: { token: 'nope', client_id: 'bogus' } })).status, 401);
+  } finally { await s.close(); }
+});
+
+test('request log: one metadata line per request, never tokens or bodies', async () => {
+  const logFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-rl-')), 'requests.log');
+  const s = await start({ requestLog: logFile });
+  try {
+    const t = await tokens(s.base);
+    await rpc(s.base, t.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_file', arguments: { project: 'demo', path: 'hello.txt' } } }, { 'MCP-Protocol-Version': '2025-06-18' });
+    await http(s.base, '/mcp', { method: 'POST', json: {} }); // 401
+    const text = fs.readFileSync(logFile, 'utf8');
+    const lines = text.trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(lines.some((l) => l.rpc === 'tools/call read_file' && l.s === 200 && l.outcome === 'sent'));
+    assert.ok(lines.some((l) => l.p === '/mcp' && l.s === 401));
+    assert.ok(!text.includes(t.access_token) && !text.includes(t.refresh_token) && !text.includes('hello world'));
   } finally { await s.close(); }
 });
