@@ -144,8 +144,10 @@ test('branch tools create, list and switch branches', async (t) => {
   const s = gitRepo(t); if (!s) return;
   assert.match((await s.tools.call('git_create_branch', { name: 'perf/storage-engine-v2' })).text, /Created/);
   assert.match((await s.tools.call('git_branches', {})).text, /\* perf\/storage-engine-v2/);
+  assert.match((await s.tools.call('git_create_branch', { name: 'perf/storage-engine-v2' })).text, /Already on branch/);
   assert.match((await s.tools.call('git_switch_branch', { name: 'main' })).text, /Switched/);
   assert.equal(s.g('branch', '--show-current').trim(), 'main');
+  assert.match((await s.tools.call('git_create_branch', { name: 'perf/storage-engine-v2' })).text, /already exists.*git_switch_branch/);
   for (const bad of ['-f', 'a..b', 'x/', 'has space', 'x.lock']) assert.ok((await s.tools.call('git_create_branch', { name: bad })).isError, bad);
   assert.match((await s.tools.call('git_switch_branch', { name: 'nope' })).text, /No local branch/);
 });
