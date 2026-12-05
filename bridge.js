@@ -271,6 +271,7 @@ async function start(argv) {
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',
     onApproved: (name) => { approvalCode = newApprovalCode(); console.log(c.green(`  ✔ ${name || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${approvalCode}`)); },
+    onSignedOut: (name) => console.log(c.yellow(`  ○ ${name} signed out (app removed or disconnected in Gemini)`)),
     onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
   });
 
@@ -303,7 +304,7 @@ async function start(argv) {
       console.log(c.bold(c.green('Ready.')) + ' Waiting for Gemini. Approved before: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
       console.log(c.dim('  Still added in Gemini? Just use it; it reconnects by itself and this window shows "● connected".'));
       console.log(`  Removed it, or connecting for the first time? Add ${c.bold(`${publicUrl}/mcp`)} in Gemini and enter the code ${c.bold(c.cyan(approvalCode))}`);
-      console.log(c.dim('  (Gemini doesn\'t tell the bridge when an app is removed. Sign out every app: neon-bridge revoke)'));
+      console.log(c.dim('  (A removed app\'s sign-in ends by itself after 14 days unused. To end it now: neon-bridge revoke)'));
       console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
       return;
     }

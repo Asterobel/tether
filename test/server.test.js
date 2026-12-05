@@ -279,3 +279,20 @@ test('re-adding the same app drops the old registration and its sign-in', async 
     assert.strictEqual((await rpc(s.base, second.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' })).status, 200);
   } finally { await s.close(); }
 });
+
+test('RFC 7009 revocation signs the app out and is advertised', async () => {
+  const out = [];
+  const s = await start();
+  try {
+    const meta = await http(s.base, '/.well-known/oauth-authorization-server');
+    assert.strictEqual(meta.json.revocation_endpoint, `${s.base}/revoke`);
+    const t = await tokens(s.base);
+    const r = await http(s.base, '/revoke', { method: 'POST', form: { token: t.refresh_token, token_type_hint: 'refresh_token', client_id: t.clientId } });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(s.oauth.connections(), []);
+    assert.strictEqual((await rpc(s.base, t.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' })).status, 401);
+    // Unknown tokens still get 200 (RFC 7009 §2.2); wrong client gets 401.
+    assert.strictEqual((await http(s.base, '/revoke', { method: 'POST', form: { token: 'nope', client_id: t.clientId } })).status, 200);
+    assert.strictEqual((await http(s.base, '/revoke', { method: 'POST', form: { token: 'nope', client_id: 'bogus' } })).status, 401);
+  } finally { await s.close(); }
+});
