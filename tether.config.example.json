@@ -2,7 +2,7 @@
   "projects": {
     "my-app": {
       "path": "D:/code/my-app",
-      "description": "Web app; work on branch neon/work",
+      "description": "Web app; work on branch ai/work",
       "deny": ["secrets/**"]
     },
     "notes": { "path": "D:/code/notes", "readOnly": true }

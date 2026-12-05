@@ -94,8 +94,8 @@ test('tasks share one job queue across projects', async () => {
 
 test('no projects yet: the model is told how to ask for one', async () => {
   const { ws } = workspace({});
-  assert.match((await ws.call('list_projects', {})).text, /neon-bridge add/);
-  assert.match((await ws.call('read_file', { path: 'x' })).text, /neon-bridge add/);
+  assert.match((await ws.call('list_projects', {})).text, /tether add/);
+  assert.match((await ws.call('read_file', { path: 'x' })).text, /tether add/);
 });
 
 test('config: bad entries are skipped and reported, never fatal', () => {

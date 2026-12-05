@@ -7,12 +7,12 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const BRIDGE = path.join(__dirname, '..', 'bridge.js');
+const BRIDGE = path.join(__dirname, '..', 'tether.js');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nb-cli-'));
 
 function cli(home, ...args) {
   try {
-    return { code: 0, out: execFileSync(process.execPath, [BRIDGE, ...args], { env: { ...process.env, NEON_BRIDGE_HOME: home }, encoding: 'utf8' }) };
+    return { code: 0, out: execFileSync(process.execPath, [BRIDGE, ...args], { env: { ...process.env, TETHER_HOME: home }, encoding: 'utf8' }) };
   } catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` }; }
 }
 
@@ -42,6 +42,6 @@ test('workspaces are added and removed; refused folders are explained', () => {
   const refused = cli(home, 'add', os.homedir());
   assert.notStrictEqual(refused.code, 0);
   assert.match(refused.out, /home folder/);
-  assert.match(cli(home, 'add', home).out, /neon-bridge's own settings/);
+  assert.match(cli(home, 'add', home).out, /tether's own settings/);
   assert.notStrictEqual(cli(home, 'frobnicate').code, 0);
 });

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-// neon-bridge: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
-// tunnel. Run `neon-bridge help`.
+// Must run before anything loads lib/config.js (which fixes the settings folder at load time).
+const movedSettings = require('./lib/migrate').migrateStateDir();
+// tether: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
+// tunnel. Run `tether help`.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -16,24 +18,24 @@ const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe } = require('./lib/policy');
 
-const HELP = `neon-bridge ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
+const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
-  neon-bridge                          Start sharing (the first run opens setup)
-  neon-bridge setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
-  neon-bridge add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
-  neon-bridge add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
-  neon-bridge remove <name|folder>     Stop sharing a project or workspace
-  neon-bridge list                     Show what is shared
-  neon-bridge tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
-  neon-bridge mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
-  neon-bridge approvals [<action> <ask|auto|deny>] [--project <name>]
+  tether                          Start sharing (the first run opens setup)
+  tether setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
+  tether add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
+  tether add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
+  tether remove <name|folder>     Stop sharing a project or workspace
+  tether list                     Show what is shared
+  tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
+  tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
+  tether approvals [<action> <ask|auto|deny>] [--project <name>]
                                        Fine-tune one action: edit, branch, commit, push, merge, task
-  neon-bridge name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
-  neon-bridge revoke                   Sign out every connected app (they must approve again)
+  tether name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
+  tether revoke                   Sign out every connected app (they must approve again)
 
 Start options: --project <name|folder> (repeatable: share only these), --read-only, --port <n>, --tunnel <kind>,
                --public-url <url>, --config <file>
-Changes made with add/remove apply to a running bridge immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
+Changes made with add/remove apply to a running tether immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
 
 const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m` };
 const time = () => new Date().toTimeString().slice(0, 8);
@@ -91,13 +93,13 @@ function commands(cmd, args, file) {
     }
     case 'add': {
       const f = takeFlags(args, { '--name': 'value', '--description': 'value', '--read-only': 'bool' });
-      if (f._.length !== 1) fail('Usage: neon-bridge add <folder> [--name <name>] [--read-only] [--description "<text>"]');
+      if (f._.length !== 1) fail('Usage: tether add <folder> [--name <name>] [--read-only] [--description "<text>"]');
       try { console.log(addProject(file, f._[0], f)); } catch (e) { fail(e.message); }
       return;
     }
     case 'add-workspace': {
       const f = takeFlags(args, { '--read-only': 'bool' });
-      if (f._.length !== 1) fail('Usage: neon-bridge add-workspace <folder> [--read-only]');
+      if (f._.length !== 1) fail('Usage: tether add-workspace <folder> [--read-only]');
       const folder = cleanPath(f._[0]);
       const problem = folderProblem(folder);
       if (problem) fail(`${folder}: ${problem}`);
@@ -110,7 +112,7 @@ function commands(cmd, args, file) {
       return;
     }
     case 'remove': {
-      if (args.length !== 1) fail('Usage: neon-bridge remove <name|folder>');
+      if (args.length !== 1) fail('Usage: tether remove <name|folder>');
       const arg = args[0];
       console.log(editConfig(file, (cfg) => {
         for (const [name, p] of Object.entries(cfg.projects || {})) {
@@ -128,7 +130,7 @@ function commands(cmd, args, file) {
       const settings = loadSettings(['--config', file]);
       const cfg = readConfigFile(file);
       const { projects, errors } = resolveProjects(cfg, settings);
-      if (!projects.length) console.log('Nothing is shared yet. Run: neon-bridge add <folder>');
+      if (!projects.length) console.log('Nothing is shared yet. Run: tether add <folder>');
       for (const p of projects) console.log(`${c.bold(p.name.padEnd(20))} ${p.path}${p.readOnly ? c.yellow('  read-only') : ''}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`);
       for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
       for (const e of errors) console.log(c.yellow(`! ${e}`));
@@ -138,21 +140,21 @@ function commands(cmd, args, file) {
     }
     case 'tunnel': {
       const [kind, url] = args;
-      if (kind === 'cloudflare') fail('A Cloudflare tunnel on your own domain is created by: neon-bridge setup');
-      if (!TUNNELS.includes(kind)) fail(`Usage: neon-bridge tunnel <${TUNNELS.join('|')}> [https://url]`);
-      if (kind === 'named' && !url) fail('A named Cloudflare tunnel needs its public URL: neon-bridge tunnel named https://mcp.example.com');
+      if (kind === 'cloudflare') fail('A Cloudflare tunnel on your own domain is created by: tether setup');
+      if (!TUNNELS.includes(kind)) fail(`Usage: tether tunnel <${TUNNELS.join('|')}> [https://url]`);
+      if (kind === 'named' && !url) fail('A named Cloudflare tunnel needs its public URL: tether tunnel named https://mcp.example.com');
       if (url && !/^https:\/\/[a-z0-9.-]+\/?$/i.test(url)) fail('The URL must look like https://name.example.com');
       console.log(editConfig(file, (cfg) => {
         cfg.tunnel = kind;
         if (url) cfg.publicUrl = url.replace(/\/+$/, ''); else delete cfg.publicUrl;
-        return `Tunnel set to ${kind}${url ? ` (${url})` : ''}. Restart neon-bridge to use it.`;
+        return `Tunnel set to ${kind}${url ? ` (${url})` : ''}. Restart tether to use it.`;
       }));
       return;
     }
     case 'mode': {
       const [m] = args;
-      if (!(m in MODES)) fail('Usage: neon-bridge mode <ask|auto>\n  ask   confirm builds, commits, pushes and merges in this terminal (file edits and branches go through)\n  auto  never ask; everything runs');
-      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. This only changes the setting: a running bridge uses it right away; otherwise start it with: neon-bridge`; }));
+      if (!(m in MODES)) fail('Usage: tether mode <ask|auto>\n  ask   confirm builds, commits, pushes and merges in this terminal (file edits and branches go through)\n  auto  never ask; everything runs');
+      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. This only changes the setting: a running tether uses it right away; otherwise start it with: tether`; }));
       return;
     }
     case 'approvals': {
@@ -166,7 +168,7 @@ function commands(cmd, args, file) {
         return;
       }
       const [action, value] = f._;
-      if (!(action in ACTIONS) || !VALUES.includes(value)) fail(`Usage: neon-bridge approvals <${Object.keys(ACTIONS).join('|')}> <ask|auto|deny> [--project <name>]`);
+      if (!(action in ACTIONS) || !VALUES.includes(value)) fail(`Usage: tether approvals <${Object.keys(ACTIONS).join('|')}> <ask|auto|deny> [--project <name>]`);
       console.log(editConfig(file, (c2) => {
         if (f.project) {
           const p = c2.projects && c2.projects[f.project];
@@ -177,23 +179,23 @@ function commands(cmd, args, file) {
           return `${f.project}: ${action} → ${value}`;
         }
         c2.approvals = { ...(c2.approvals || {}), [action]: value };
-        return `${action} → ${value} (all projects). A running bridge uses it right away.`;
+        return `${action} → ${value} (all projects). A running tether uses it right away.`;
       }));
       return;
     }
     case 'name': {
       const text = args.join(' ').trim();
-      if (!text || text.length > 60) fail('Usage: neon-bridge name <text>   (up to 60 characters; restart neon-bridge, then re-add the app in Gemini to see the new name)');
-      console.log(editConfig(file, (cfg) => { cfg.appName = text; return `App name set to "${text}". Restart neon-bridge to use it.`; }));
+      if (!text || text.length > 60) fail('Usage: tether name <text>   (up to 60 characters; restart tether, then re-add the app in Gemini to see the new name)');
+      console.log(editConfig(file, (cfg) => { cfg.appName = text; return `App name set to "${text}". Restart tether to use it.`; }));
       return;
     }
     case 'revoke': {
       fs.rmSync(path.join(STATE_DIR, 'oauth.json'), { force: true });
-      console.log('Every connected app is signed out. Restart neon-bridge if it is running; apps must approve again with a new code.');
+      console.log('Every connected app is signed out. Restart tether if it is running; apps must approve again with a new code.');
       return;
     }
     default:
-      fail(`Unknown command "${cmd}" (see neon-bridge help)`);
+      fail(`Unknown command "${cmd}" (see tether help)`);
   }
 }
 
@@ -226,12 +228,12 @@ async function start(argv) {
 
   // First run: nothing shared yet, so run the guided setup instead of failing.
   if (!settings.only && !resolveProjects(readConfigFile(settings.configFile), settings).projects.length) {
-    if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: neon-bridge setup');
-    console.log(`${c.bold('Welcome to neon-bridge.')} Nothing is shared yet, so let's set it up.`);
+    if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: tether setup');
+    console.log(`${c.bold('Welcome to tether.')} Nothing is shared yet, so let's set it up.`);
     const io = createTerminalIO();
     try { await runSetup({ configFile: settings.configFile, io }); } catch (e) { fail(e.message); } finally { io.close(); }
     try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
-    if (!resolveProjects(readConfigFile(settings.configFile), settings).projects.length) fail('Nothing is shared yet. Run: neon-bridge setup');
+    if (!resolveProjects(readConfigFile(settings.configFile), settings).projects.length) fail('Nothing is shared yet. Run: tether setup');
     console.log('');
   }
   // Created after setup: the wizard reads keys in raw mode and must have the terminal to itself.
@@ -284,9 +286,10 @@ async function start(argv) {
     onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
   });
 
-  server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is neon-bridge already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
+  server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is tether already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
   await new Promise((r) => server.listen(settings.port, '127.0.0.1', r));
-  console.log(`${c.bold('neon-bridge')} ${VERSION}`);
+  console.log(`${c.bold('tether')} ${VERSION}`);
+  if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
   showProjects(registry.current().projects, registry.current().errors);
   started = true;
   if (!settings.only) registry.watch();
@@ -313,16 +316,16 @@ async function start(argv) {
       console.log(c.bold(c.green('Ready.')) + ' Waiting for Gemini. Approved before: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
       console.log(c.dim('  Still added in Gemini? Just use it; it reconnects by itself and this window shows "● connected".'));
       console.log(`  Removed it, or connecting for the first time? Add ${c.bold(`${publicUrl}/mcp`)} in Gemini and enter the code ${c.bold(c.cyan(approvalCode))}`);
-      console.log(c.dim('  (A removed app\'s sign-in ends by itself after 14 days unused. To end it now: neon-bridge revoke)'));
-      console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
+      console.log(c.dim('  (A removed app\'s sign-in ends by itself after 14 days unused. To end it now: tether revoke)'));
+      console.log(c.dim('Add projects any time with: tether add <folder>. Press Ctrl+C to stop sharing.\n'));
       return;
     }
     console.log(c.bold(c.green('Ready.')) + ' Not connected yet. In Gemini (web): Settings → Connected Apps → Add a custom app, and paste:\n');
     console.log('    ' + c.bold(`${publicUrl}/mcp`) + '\n');
     console.log(`When the sign-in page opens, enter the approval code: ${c.bold(c.cyan(approvalCode))}`);
-    if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): neon-bridge setup'));
+    if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): tether setup'));
     else if (settings.tunnel !== 'none') console.log(c.dim('This address stays the same between runs; an app that already approved reconnects without a new code.'));
-    console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
+    console.log(c.dim('Add projects any time with: tether add <folder>. Press Ctrl+C to stop sharing.\n'));
   }
 
   let tunnel = null;
@@ -346,7 +349,7 @@ async function start(argv) {
     tunnel = await startTunnel(settings, {
       onReady: ready,
       onInfo: (t) => console.log(c.yellow(t)),
-      onExit: (m) => { console.error(c.red(`${m} Nothing is shared any more; restart neon-bridge.`)); shutdown(1); },
+      onExit: (m) => { console.error(c.red(`${m} Nothing is shared any more; restart tether.`)); shutdown(1); },
       audit,
     });
   } catch (e) {

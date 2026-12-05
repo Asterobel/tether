@@ -1,15 +1,15 @@
 {
-  "name": "neon-bridge",
-  "version": "0.6.0",
+  "name": "tether",
+  "version": "0.7.0",
   "description": "Let Gemini (web) work on the project folders you choose, as a custom MCP app over an outbound-only tunnel, with owner approval for sign-in and builds.",
   "private": true,
   "license": "MIT",
-  "main": "bridge.js",
+  "main": "tether.js",
   "bin": {
-    "neon-bridge": "bridge.js"
+    "tether": "tether.js"
   },
   "scripts": {
-    "start": "node bridge.js",
+    "start": "node tether.js",
     "test": "node --test test/"
   },
   "engines": {
@@ -17,15 +17,15 @@
   },
   "dependencies": {},
   "files": [
-    "bridge.js",
+    "tether.js",
     "lib/",
     "docs/",
     "README.md",
     "LICENSE",
-    "bridge.config.example.json"
+    "tether.config.example.json"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Asterobel/neon-bridge.git"
+    "url": "git+https://github.com/Asterobel/tether.git"
   }
 }

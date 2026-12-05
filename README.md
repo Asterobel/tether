@@ -1,4 +1,4 @@
-# neon-bridge
+# tether
 
 Lets Gemini (the web app) work on projects on your own PC. It can read and edit files, search, use git and run your
 builds and tests. You pick which folders it sees, and nothing on your PC gets opened up to the internet.
@@ -16,7 +16,7 @@ winget install OpenJS.NodeJS.LTS Git.Git
 (macOS: `brew install node git`.) Open a new terminal, then:
 
 ```
-npm install -g github:Asterobel/neon-bridge
+npm install -g github:Asterobel/tether
 ```
 
 You need to be in the Asterobel org on GitHub for that to work. Run the same command again to update.
@@ -24,7 +24,7 @@ You need to be in the Asterobel org on GitHub for that to work. Run the same com
 ## Set up
 
 ```
-neon-bridge
+tether
 ```
 
 The first time, it walks you through setup with arrow-key menus:
@@ -35,7 +35,7 @@ The first time, it walks you through setup with arrow-key menus:
    The quick tunnel needs no account but the link changes every time you start.
 3. Pick whether it asks you before builds, commits and pushes, or just does them.
 
-You can rerun it any time with `neon-bridge setup`.
+You can rerun it any time with `tether setup`.
 
 ## Connect Gemini
 
@@ -53,12 +53,12 @@ That's Google's rule, not ours.
 ## Everyday commands
 
 ```
-neon-bridge add D:\code\my-game       share another folder (works while it's running)
-neon-bridge add-workspace D:\code     share every folder inside D:\code, including new ones
-neon-bridge remove my-game            stop sharing a project
-neon-bridge list                      see what's shared
-neon-bridge mode auto                 stop asking before builds/commits/pushes (or: mode ask)
-neon-bridge revoke                    sign Gemini out everywhere
+tether add D:\code\my-game       share another folder (works while it's running)
+tether add-workspace D:\code     share every folder inside D:\code, including new ones
+tether remove my-game            stop sharing a project
+tether list                      see what's shared
+tether mode auto                 stop asking before builds/commits/pushes (or: mode ask)
+tether revoke                    sign Gemini out everywhere
 ```
 
 Gemini edits your real files, not copies, so keep your projects in git. `git diff` shows what it changed and
@@ -73,11 +73,11 @@ on), and in ask mode you approve each one in the terminal first.
 
 ## If it gets stuck
 
-The bridge window prints a line for everything Gemini does. If Gemini says "Connecting…" and no new line shows up,
+The tether window prints a line for everything Gemini does. If Gemini says "Connecting…" and no new line shows up,
 the problem is on Gemini's end. Starting a new chat usually fixes it, since long chats with big files tend to stall.
-A yellow "failed" line means the bridge returned an error and tells you why.
+A yellow "failed" line means tether returned an error and tells you why.
 
-More detail is in `~/.neon-bridge/requests.log` and `~/.neon-bridge/audit.log`.
+More detail is in `~/.tether/requests.log` and `~/.tether/audit.log`.
 
 ## More
 
