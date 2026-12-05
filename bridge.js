@@ -273,6 +273,10 @@ async function start(argv) {
     allowLoopbackRedirects: settings.tunnel === 'none',
     onApproved: (name) => { approvalCode = newApprovalCode(); console.log(c.green(`  ✔ ${name || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${approvalCode}`)); },
     onSignedOut: (name) => console.log(c.yellow(`  ○ ${name} signed out (app removed or disconnected in Gemini)`)),
+    // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
+    // Gemini sent nothing. Turn off with "activity": false in the config.
+    onCall: settings.activity === false ? null : ({ name, project, target, ms, error }) => console.log(
+      c.dim(`  · ${new Date().toLocaleTimeString()} ${name}${project ? ` [${project}]` : ''}${target ? ` ${target}` : ''} `) + (error ? c.yellow(`failed: ${error}`) : c.dim(`${ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`}`))),
     onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
   });
 

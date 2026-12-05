@@ -165,6 +165,7 @@ warning and the rest keep working.
 | `readOnly` | `false` | Make every project read-only |
 | `mode` | `ask` | Approval mode, `ask` or `auto` (see [Approvals](#approvals-ask-or-auto)) |
 | `approvals` | `{}` | Per-action overrides: `{ "push": "ask", "task": "deny" }`. Also allowed inside a project |
+| `activity` | `true` | Print one line per action in the bridge window |
 | `appName` | your domain's name | Name Gemini shows for the app (`gemini.example.com` → `example`; tunnel links → this PC's name). Set with `neon-bridge name <text>` |
 | `autoTasks` | `true` | Detect tasks from project files |
 | `port` | `8787` | Local port (loopback only) |
@@ -247,3 +248,15 @@ registration, workspaces, the CLI, and the full OAuth (DCR + CIMD) and MCP flows
 ## License
 
 MIT. See `LICENSE`.
+
+## Troubleshooting: Gemini says "Connecting…" and nothing happens
+
+1. **Watch the bridge window.** Every action Gemini takes prints a line (`· 19:11:14 edit_file [germanium] src/Rules.java 4 ms`).
+   No new line while Gemini spins means Gemini sent nothing: the stall is on Gemini's side. Start a new Gemini chat
+   (very long chats with large files tend to stall) and ask it to check `git_status` and continue.
+2. **A yellow `failed:` line** is an error the bridge returned; the reason is shown.
+3. **`~/.neon-bridge/requests.log`** has one line per HTTP request (metadata only, never contents or tokens),
+   including rejected ones (401 expired sign-in, 413 too large, 429 too many) and `client closed before the answer`
+   when Gemini gave up waiting.
+4. **The tunnel's own counters:** `curl http://127.0.0.1:20241/metrics` (Cloudflare) shows total requests and errors
+   at Cloudflare's end, independent of the bridge.
