@@ -1,0 +1,203 @@
+'use strict';
+// End to end over real HTTP: discovery, registration, approval-code gate, PKCE token exchange, refresh rotation,
+// and MCP calls in both protocol eras.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { createServer } = require('../lib/server');
+const { BASE_DENY, DEFAULTS } = require('../lib/config');
+
+const CODE = 'ABCDE-FGHJK';
+const REDIRECT = 'https://client.example/callback';
+const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function start() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-srv-'));
+  fs.writeFileSync(path.join(root, 'hello.txt'), 'hello world\n');
+  const config = { ...DEFAULTS, project: root, deny: [...BASE_DENY], tasks: {}, port: 0 };
+  let base;
+  let code = CODE;
+  const { server } = createServer({ config, stateFile: null, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  config.port = server.address().port;
+  base = `http://127.0.0.1:${config.port}`;
+  return { base, server, close: () => new Promise((r) => server.close(r)) };
+}
+
+async function http(base, p, { method = 'GET', headers = {}, body, form, json } = {}) {
+  const h = { ...headers };
+  let payload = body;
+  if (form) { payload = new URLSearchParams(form).toString(); h['Content-Type'] = 'application/x-www-form-urlencoded'; }
+  if (json !== undefined) { payload = JSON.stringify(json); h['Content-Type'] = 'application/json'; }
+  const res = await fetch(base + p, { method, headers: h, body: payload, redirect: 'manual' });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch {}
+  return { status: res.status, headers: res.headers, text, json: parsed };
+}
+
+async function connect(base, { approval = CODE } = {}) {
+  const reg = await http(base, '/register', { method: 'POST', json: { client_name: 'Test', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' } });
+  assert.strictEqual(reg.status, 201);
+  const verifier = b64url(crypto.randomBytes(32));
+  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+  const params = { client_id: reg.json.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 's1', resource: `${base}/mcp` };
+  const pageRes = await http(base, '/authorize?' + new URLSearchParams(params));
+  assert.strictEqual(pageRes.status, 200);
+  assert.match(pageRes.text, /approval code/);
+  const submit = await http(base, '/authorize', { method: 'POST', form: { ...params, approval_code: approval } });
+  return { reg: reg.json, verifier, params, submit };
+}
+
+async function tokens(base) {
+  const { reg, verifier, submit } = await connect(base);
+  assert.strictEqual(submit.status, 302);
+  const loc = new URL(submit.headers.get('location'));
+  assert.strictEqual(loc.searchParams.get('state'), 's1');
+  assert.strictEqual(loc.searchParams.get('iss'), base);
+  const tok = await http(base, '/token', { method: 'POST', form: { grant_type: 'authorization_code', code: loc.searchParams.get('code'), redirect_uri: REDIRECT, client_id: reg.client_id, code_verifier: verifier, resource: `${base}/mcp` } });
+  assert.strictEqual(tok.status, 200, tok.text);
+  return { ...tok.json, clientId: reg.client_id, code: loc.searchParams.get('code'), verifier };
+}
+
+const rpc = (base, token, msg, headers = {}) => http(base, '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream', ...headers }, json: msg });
+
+test('discovery documents point at this server', async () => {
+  const s = await start();
+  try {
+    const prm = await http(s.base, '/.well-known/oauth-protected-resource');
+    assert.deepStrictEqual(prm.json.authorization_servers, [s.base]);
+    assert.strictEqual(prm.json.resource, `${s.base}/mcp`);
+    const as = await http(s.base, '/.well-known/oauth-authorization-server');
+    assert.strictEqual(as.json.issuer, s.base);
+    assert.deepStrictEqual(as.json.code_challenge_methods_supported, ['S256']);
+    assert.strictEqual(as.json.authorization_response_iss_parameter_supported, true);
+  } finally { await s.close(); }
+});
+
+test('the MCP endpoint demands a token and says where to get one', async () => {
+  const s = await start();
+  try {
+    const r = await rpc(s.base, 'x'.repeat(40), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.strictEqual(r.status, 401);
+    assert.match(r.headers.get('www-authenticate'), /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"/);
+  } finally { await s.close(); }
+});
+
+test('a wrong approval code issues nothing, and five wrong codes lock approval', async () => {
+  const s = await start();
+  try {
+    for (let i = 0; i < 5; i++) {
+      const { submit } = await connect(s.base, { approval: 'WRONG-CODE1' });
+      assert.strictEqual(submit.status, 200);
+      assert.match(submit.text, /not right/);
+    }
+    const { submit } = await connect(s.base);
+    assert.strictEqual(submit.status, 200);
+    assert.match(submit.text, /locked/);
+  } finally { await s.close(); }
+});
+
+test('full flow: code exchange, single-use code, PKCE, refresh rotation, code rotation', async () => {
+  const s = await start();
+  try {
+    const t = await tokens(s.base);
+    // The authorization code cannot be replayed.
+    const replay = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'authorization_code', code: t.code, redirect_uri: REDIRECT, client_id: t.clientId, code_verifier: t.verifier } });
+    assert.strictEqual(replay.status, 400);
+    // Refresh tokens rotate: the old one stops working.
+    const r1 = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: t.clientId } });
+    assert.strictEqual(r1.status, 200);
+    const r2 = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: t.clientId } });
+    assert.strictEqual(r2.status, 400);
+    // The approval code is single-use: the same code no longer approves.
+    const again = await connect(s.base);
+    assert.strictEqual(again.submit.status, 200);
+  } finally { await s.close(); }
+});
+
+test('PKCE is enforced', async () => {
+  const s = await start();
+  try {
+    const { reg, submit } = await connect(s.base);
+    const code = new URL(submit.headers.get('location')).searchParams.get('code');
+    const bad = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: reg.client_id, code_verifier: b64url(crypto.randomBytes(32)) } });
+    assert.strictEqual(bad.status, 400);
+    assert.match(bad.text, /PKCE/);
+  } finally { await s.close(); }
+});
+
+test('registration rejects non-https redirects; authorize rejects mismatched redirect and missing PKCE', async () => {
+  const s = await start();
+  try {
+    assert.strictEqual((await http(s.base, '/register', { method: 'POST', json: { redirect_uris: ['http://evil.example/cb'] } })).status, 400);
+    const reg = await http(s.base, '/register', { method: 'POST', json: { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' } });
+    const q = (extra) => '/authorize?' + new URLSearchParams({ client_id: reg.json.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256', ...extra });
+    assert.strictEqual((await http(s.base, q({ redirect_uri: 'https://evil.example/cb' }))).status, 400);
+    assert.strictEqual((await http(s.base, q({ code_challenge_method: 'plain' }))).status, 400);
+    assert.strictEqual((await http(s.base, q({ resource: 'https://other.example/mcp' }))).status, 400);
+  } finally { await s.close(); }
+});
+
+test('legacy clients: initialize, notification, tools/list, tools/call', async () => {
+  const s = await start();
+  try {
+    const { access_token: at } = await tokens(s.base);
+    const init = await rpc(s.base, at, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    assert.strictEqual(init.json.result.protocolVersion, '2025-06-18');
+    assert.ok(init.json.result.capabilities.tools);
+    assert.strictEqual((await rpc(s.base, at, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+    const list = await rpc(s.base, at, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
+    const names = list.json.result.tools.map((t) => t.name);
+    assert.ok(names.includes('read_file') && names.includes('edit_file'));
+    assert.ok(!names.includes('run_task'), 'no tasks configured');
+    const call = await rpc(s.base, at, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'hello.txt' } } });
+    assert.match(call.json.result.content[0].text, /hello world/);
+    assert.strictEqual(call.json.result.isError, false);
+    const unknownVersion = await rpc(s.base, at, { jsonrpc: '2.0', id: 4, method: 'tools/list' }, { 'MCP-Protocol-Version': '1999-01-01' });
+    assert.strictEqual(unknownVersion.status, 400);
+  } finally { await s.close(); }
+});
+
+test('2026-07-28 clients: server/discover and _meta validation', async () => {
+  const s = await start();
+  try {
+    const { access_token: at } = await tokens(s.base);
+    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const h = { 'MCP-Protocol-Version': '2026-07-28' };
+    const d = await rpc(s.base, at, { jsonrpc: '2.0', id: 1, method: 'server/discover', params: { _meta: meta } }, h);
+    assert.strictEqual(d.json.result.resultType, 'complete');
+    assert.ok(d.json.result.supportedVersions.includes('2026-07-28'));
+    assert.ok(typeof d.json.result.ttlMs === 'number' && d.json.result.cacheScope);
+    const list = await rpc(s.base, at, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: meta } }, h);
+    assert.strictEqual(list.json.result.resultType, 'complete');
+    const mismatch = await rpc(s.base, at, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: { _meta: meta } }, { 'MCP-Protocol-Version': '2025-06-18' });
+    assert.strictEqual(mismatch.status, 400);
+    assert.strictEqual(mismatch.json.error.code, -32020);
+    const unsupported = await rpc(s.base, at, { jsonrpc: '2.0', id: 4, method: 'tools/list', params: { _meta: { ...meta, 'io.modelcontextprotocol/protocolVersion': '2030-01-01' } } });
+    assert.strictEqual(unsupported.status, 400);
+    assert.strictEqual(unsupported.json.error.code, -32022);
+    const missingCaps = await rpc(s.base, at, { jsonrpc: '2.0', id: 5, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } }, h);
+    assert.strictEqual(missingCaps.json.error.code, -32602);
+    const nope = await rpc(s.base, at, { jsonrpc: '2.0', id: 6, method: 'nope', params: { _meta: meta } }, h);
+    assert.strictEqual(nope.status, 404);
+  } finally { await s.close(); }
+});
+
+test('foreign Host headers and browser origins are refused; GET is 405', async () => {
+  const s = await start();
+  try {
+    const { access_token: at } = await tokens(s.base);
+    const status = await new Promise((resolve, reject) => {
+      require('http').get(`${s.base}/.well-known/oauth-authorization-server`, { headers: { Host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+    });
+    assert.strictEqual(status, 421);
+    const origin = await rpc(s.base, at, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { Origin: 'https://evil.example' });
+    assert.strictEqual(origin.status, 403);
+    const get = await http(s.base, '/mcp', { headers: { Authorization: `Bearer ${at}` } });
+    assert.strictEqual(get.status, 405);
+  } finally { await s.close(); }
+});

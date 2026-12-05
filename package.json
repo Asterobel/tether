@@ -1,0 +1,15 @@
+{
+  "name": "neon-bridge",
+  "version": "0.1.0",
+  "description": "Share one project folder with Gemini (web) as a custom MCP app, through an outbound-only Cloudflare tunnel, with owner approval for sign-in and builds.",
+  "private": true,
+  "license": "MIT",
+  "main": "bridge.js",
+  "bin": { "neon-bridge": "bridge.js" },
+  "scripts": {
+    "start": "node bridge.js",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {}
+}

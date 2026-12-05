@@ -1,0 +1,15 @@
+{
+  "project": "D:/path/to/a-clean-clone-of-your-repo",
+  "port": 8787,
+  "readOnly": false,
+  "tunnel": "quick",
+  "deny": ["secrets", "**/*.env"],
+  "tasks": {
+    "test": {
+      "description": "Run the unit tests",
+      "command": "mvn -B -ntp test",
+      "timeoutSec": 1200
+    }
+  },
+  "approveTasks": true
+}
