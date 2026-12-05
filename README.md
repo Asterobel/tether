@@ -1,88 +1,119 @@
-# tether
+# Tether
 
-Lets Gemini (the web app) work on projects on your own PC. It can read and edit files, search, use git and run your
-builds and tests. You pick which folders it sees, and nothing on your PC gets opened up to the internet.
+Work on your local projects directly from Gemini's web app. Tether gives Gemini access to your files, lets it search your codebase, use Git, and run builds and tests without having to leave your browser.
 
-It's plain Node.js with no dependencies, and it works with any project.
+You control which folders Gemini can access, and there's no need to open any inbound ports on your PC.
 
-## Install
+Built with Node.js, zero dependencies, and no project-specific setup.
 
-You need Node.js 20+ and Git. On Windows:
+## Installation
 
-```
+You'll need Node.js 20+ and Git.
+
+**Windows:**
+
+```sh
 winget install OpenJS.NodeJS.LTS Git.Git
 ```
 
-(macOS: `brew install node git`.) Open a new terminal, then:
+**macOS:**
 
+```sh
+brew install node git
 ```
+
+Open a new terminal and install tether:
+
+```sh
 npm install -g github:Asterobel/tether
 ```
 
-You need to be in the Asterobel org on GitHub for that to work. Run the same command again to update.
+You'll need to be a member of the Asterobel GitHub organization to install it. To update, simply run the same command again.
 
-## Set up
+## Getting started
 
-```
+Run:
+
+```sh
 tether
 ```
 
-The first time, it walks you through setup with arrow-key menus:
+On your first launch, an interactive setup will walk you through three things:
 
-1. Pick a project folder to share, or a folder that holds all your projects.
-2. Pick how Gemini reaches your PC. If you have a domain on Cloudflare, use that: you get a permanent link like
-   `tether.yourdomain.com` and setup does all the Cloudflare work for you. Otherwise Tailscale is the next best.
-   The quick tunnel needs no account but the link changes every time you start.
-3. Pick whether it asks you before builds, commits and pushes, or just does them.
+1. **Projects:** Choose an individual project or a directory containing multiple projects.
+2. **Connection:** Choose how Gemini connects to your machine. If you have a domain on Cloudflare, tether can automatically configure a permanent address such as `tether.yourdomain.com`. Tailscale is another option. You can also use a quick tunnel without an account, though its URL changes each time you start tether.
+3. **Permissions:** Decide whether Gemini needs your approval before running builds, committing changes, or pushing to Git.
 
-You can rerun it any time with `tether setup`.
+You can revisit these settings at any time with `tether setup`.
 
-## Connect Gemini
+## Connecting to Gemini
 
-When it's running it prints a link and an approval code. In Gemini go to Settings → Connected Apps → Add a custom
-app, paste the link, and type the code when the sign-in page asks for it.
+Once tether is running, it'll display a connection URL and an approval code.
 
-Then just mention the app in a chat and tell it what to do. Gemini will ask the first time it uses each tool that
-changes something; hit "Always allow" if you don't want to be asked again.
+1. Open Gemini.
+2. Navigate to **Settings → Personal Intelligence → Connected Apps → Add a custom app**.
+3. Paste your connection URL.
+4. Enter the approval code when prompted.
 
-Ctrl+C stops it.
+That's it. Mention the app in a conversation and start working on your projects.
 
-Custom apps in Gemini currently need a personal Google account, 18+, in the US, with Gemini Apps Activity on.
-That's Google's rule, not ours.
+Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
 
-## Everyday commands
+To disconnect, press `Ctrl+C` in the tether terminal.
 
-```
-tether add D:\code\my-game       share another folder (works while it's running)
-tether add-workspace D:\code     share every folder inside D:\code, including new ones
-tether remove my-game            stop sharing a project
-tether list                      see what's shared
-tether mode auto                 stop asking before builds/commits/pushes (or: mode ask)
-tether revoke                    sign Gemini out everywhere
-```
+> Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
 
-Gemini edits your real files, not copies, so keep your projects in git. `git diff` shows what it changed and
-`git restore` undoes it.
+## Commands
 
-## What it won't do
+| Command | Description |
+|---|---|
+| `tether` | Start tether |
+| `tether setup` | Reconfigure your settings |
+| `tether add D:\code\my-game` | Share another project, even while tether is running |
+| `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
+| `tether remove my-game` | Stop sharing a project |
+| `tether list` | List shared projects |
+| `tether mode auto` | Automatically approve builds, commits, and pushes |
+| `tether mode ask` | Require approval for builds, commits, and pushes |
+| `tether revoke` | Revoke all Gemini sessions |
 
-It can't run arbitrary commands, browse the web, force-push, delete branches, or touch anything outside the folders
-you shared. Secrets like `.env` files, SSH keys and cloud credentials are blocked by default, and it can't change its
-own settings. Builds only run the project's own scripts (npm, Maven, Gradle, Cargo, Go, .NET, pytest, Make and so
-on), and in ask mode you approve each one in the terminal first.
+Gemini works directly with your local files, so keeping your projects under version control is recommended. You can review changes with `git diff` and revert unstaged changes with `git restore`.
 
-## If it gets stuck
+## Security and limitations
 
-The tether window prints a line for everything Gemini does. If Gemini says "Connecting…" and no new line shows up,
-the problem is on Gemini's end. Starting a new chat usually fixes it, since long chats with big files tend to stall.
-A yellow "failed" line means tether returned an error and tells you why.
+Gemini only has access to the projects you explicitly share with tether.
 
-More detail is in `~/.tether/requests.log` and `~/.tether/audit.log`.
+It cannot:
 
-## More
+- Execute arbitrary shell commands.
+- Access files outside shared directories.
+- Browse the web through tether.
+- Force-push or delete Git branches.
+- Modify tether's own configuration.
 
-Settings, every command, and how the security works: [docs/reference.md](docs/reference.md).
+Sensitive files, including `.env` files, SSH keys, and cloud credentials, are blocked by default.
 
-Each person should run their own copy with their own Google account. Don't share your link or code.
+Build and test commands are limited to project-specific tooling such as npm, Maven, Gradle, Cargo, Go, .NET, pytest, and Make. When running in ask mode, you'll approve these operations directly from your terminal.
 
-Inspired by [easy-mcp](https://github.com/mrkaylabs/easy-mcp). MIT licensed.
+## Troubleshooting
+
+Tether logs incoming requests directly in your terminal, so you can see what Gemini is doing as it happens.
+
+If Gemini gets stuck on "Connecting…" without any activity appearing in your terminal, the issue is likely on Gemini's side. Starting a new conversation usually helps, particularly after working with large files or lengthy conversations.
+
+If tether displays a yellow `failed` message, the accompanying error should explain what went wrong.
+
+For more detailed logs, check:
+
+- `~/.tether/requests.log`
+- `~/.tether/audit.log`
+
+## Documentation
+
+See the [reference documentation](docs/reference.md) for a complete list of commands, configuration options, and details on tether's security model.
+
+Each user should run their own instance of tether and connect using their own Google account. Keep your connection URL and approval code private.
+
+## License
+
+MIT
