@@ -31,7 +31,7 @@ The first time, it walks you through setup with arrow-key menus:
 
 1. Pick a project folder to share, or a folder that holds all your projects.
 2. Pick how Gemini reaches your PC. If you have a domain on Cloudflare, use that: you get a permanent link like
-   `gemini.yourdomain.com` and setup does all the Cloudflare work for you. Otherwise Tailscale is the next best.
+   `tether.yourdomain.com` and setup does all the Cloudflare work for you. Otherwise Tailscale is the next best.
    The quick tunnel needs no account but the link changes every time you start.
 3. Pick whether it asks you before builds, commits and pushes, or just does them.
 

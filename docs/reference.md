@@ -89,7 +89,7 @@ All of them connect outward from your PC, so there's no port forwarding and your
 
 - Quick (Cloudflare): no account. New random link every start.
 - Cloudflare on your own domain: permanent link. Setup logs you in, you click the domain, and it creates the tunnel
-  and DNS record. If the name already exists in your DNS it only replaces it after you type the hostname. Afterwards
+  and DNS record. If the name already exists in your DNS it only replaces it after you type the hostname. When you replace an older link it offers to delete the old DNS record and tunnel. Afterwards
   it deletes Cloudflare's login certificate, so only this one tunnel's credential stays on your PC.
 - Tailscale Funnel: permanent `…ts.net` link, free account. Runs in the foreground, so nothing stays exposed after
   you stop tether.

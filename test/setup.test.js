@@ -33,7 +33,7 @@ function fakeCloudflared(home, { routeFails, cnameUnder } = {}) {
 
 test('subdomain menu: suggestions, custom, and typed names', async () => {
   const say = () => {};
-  assert.strictEqual(await chooseSubdomain('example.com', { say, ask: answers('') }), 'gemini');
+  assert.strictEqual(await chooseSubdomain('example.com', { say, ask: answers('') }), 'tether');
   assert.strictEqual(await chooseSubdomain('example.com', { say, ask: answers('2') }), 'neon');
   assert.strictEqual(await chooseSubdomain('example.com', { say, ask: answers('5', 'bad name!', 'code.example.com') }), 'code');
   assert.strictEqual(await chooseSubdomain('example.com', { say, ask: answers('9', 'tools') }), 'tools');
@@ -67,8 +67,8 @@ test('cloudflare: an existing DNS record is only replaced after typing the hostn
   assert.ok(!declined.calls.some((c) => c.includes('--overwrite-dns')));
   const home2 = tmp();
   const ok = fakeCloudflared(home2, { routeFails: true });
-  const t = await provisionCloudflare({ cloudflared: 'c', run: ok.run, say: () => {}, ask: answers('example.com', '1', 'gemini.example.com'), home: home2 });
-  assert.strictEqual(t.hostname, 'gemini.example.com');
+  const t = await provisionCloudflare({ cloudflared: 'c', run: ok.run, say: () => {}, ask: answers('example.com', '1', 'tether.example.com'), home: home2 });
+  assert.strictEqual(t.hostname, 'tether.example.com');
   assert.ok(ok.calls.some((c) => c.includes('--overwrite-dns')));
 });
 
@@ -145,4 +145,31 @@ test('cloudflare (terminal): log in first, R reopens the domain page, domain det
   assert.strictEqual(t.hostname, 'neon.example.com');
   assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/login', 'https://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fx']);
   assert.ok(!fs.existsSync(path.join(home, '.cloudflared', 'cert.pem')));
+});
+
+test('replacing a link removes the old DNS record (only if it points at the old tunnel) and the old tunnel', async () => {
+  const home = tmp();
+  const oldCred = path.join(home, 'old.json');
+  fs.writeFileSync(oldCred, '{}');
+  const fake = fakeCloudflared(home);
+  const deleted = [];
+  const run = async (cmd, args, opts) => {
+    if (args[1] === 'login') { fs.mkdirSync(path.join(home, '.cloudflared'), { recursive: true }); fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), certFor(ZONE)); return { code: 0, stdout: '', stderr: '' }; }
+    if (args.includes('delete')) { deleted.push(args[args.length - 1]); return { code: 0, stdout: '', stderr: '' }; }
+    return fake.run(cmd, args, opts);
+  };
+  const api = [];
+  const fetchImpl = async (url, opts = {}) => {
+    api.push(`${opts.method || 'GET'} ${url.replace(`https://api.cloudflare.com/client/v4/zones/${ZONE}`, '')}`);
+    if (/\/dns_records\?/.test(url)) return { json: async () => ({ success: true, result: [{ id: 'other', content: 'someone-else.example.net' }, { id: 'rec1', content: 'old-tid.cfargotunnel.com' }] }) };
+    if (opts.method === 'DELETE') return { json: async () => ({ success: true }) };
+    return { json: async () => ({ success: true, result: { name: 'example.com' } }) };
+  };
+  const previous = { hostname: 'gemini.example.com', id: 'old-tid', credentialsFile: oldCred };
+  // answers: subdomain menu Enter (tether), "remove old link?" Enter (yes)
+  const t = await provisionCloudflare({ cloudflared: 'c', run, say: () => {}, ask: answers('', ''), fetchImpl, home, previous });
+  assert.strictEqual(t.hostname, 'tether.example.com');
+  assert.deepStrictEqual(api.filter((a) => a.startsWith('DELETE')), ['DELETE /dns_records/rec1']);
+  assert.deepStrictEqual(deleted, ['old-tid']);
+  assert.ok(!fs.existsSync(oldCred));
 });
