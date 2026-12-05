@@ -22,11 +22,11 @@ async function start(opts = {}) {
   const config = loadSettings(['--config', cfgFile, '--tunnel', 'none']);
   let base;
   let code = CODE;
-  const { server } = createServer({ config, stateFile: null, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; }, fetchClientMetadata: opts.fetchClientMetadata });
+  const { server, oauth } = createServer({ config, stateFile: null, onActive: opts.onActive, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; }, fetchClientMetadata: opts.fetchClientMetadata });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   config.port = server.address().port;
   base = `http://127.0.0.1:${config.port}`;
-  return { base, server, close: () => new Promise((r) => server.close(r)) };
+  return { base, server, oauth, close: () => new Promise((r) => server.close(r)) };
 }
 
 async function http(base, p, { method = 'GET', headers = {}, body, form, json } = {}) {
@@ -243,5 +243,24 @@ test('the approval page lets the browser follow the redirect back to the app', a
     }
     const wrong = await http(s.base, '/authorize', { method: 'POST', form: { ...q, approval_code: 'WRONG-CODE2' } });
     assert.match(wrong.text, /Each code works once/);
+  } finally { await s.close(); }
+});
+
+test('connections are tracked: approval, refresh keeps the approval time, first use is announced', async () => {
+  const active = [];
+  const s = await start({ onActive: (n) => active.push(n) });
+  try {
+    assert.deepStrictEqual(s.oauth.connections(), []);
+    const t = await tokens(s.base);
+    const [c1] = s.oauth.connections();
+    assert.strictEqual(c1.name, 'Test');
+    assert.ok(c1.since > 0 && c1.used >= c1.since);
+    const r = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: t.clientId } });
+    assert.strictEqual(r.status, 200, r.text);
+    const now = s.oauth.connections();
+    assert.strictEqual(now.length, 1);
+    assert.strictEqual(now[0].since, c1.since);
+    for (let i = 0; i < 2; i++) await rpc(s.base, r.json.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
+    assert.deepStrictEqual(active, ['Test']);
   } finally { await s.close(); }
 });

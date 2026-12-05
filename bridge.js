@@ -147,7 +147,7 @@ function commands(cmd, args, file) {
     case 'mode': {
       const [m] = args;
       if (!(m in MODES)) fail('Usage: neon-bridge mode <ask|auto>\n  ask   confirm builds, commits, pushes and merges in this terminal (file edits and branches go through)\n  auto  never ask; everything runs');
-      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. A running bridge uses it right away.`; }));
+      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. This only changes the setting: a running bridge uses it right away; otherwise start it with: neon-bridge`; }));
       return;
     }
     case 'approvals': {
@@ -264,13 +264,14 @@ async function start(argv) {
 
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
-  const { server } = createServer({
+  const { server, oauth } = createServer({
     config: settings, registry, log, approve,
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     approvalCode: () => approvalCode,
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',
-    onApproved: () => { approvalCode = newApprovalCode(); console.log(c.dim(`  That approval code is used up. Next code (for another device): ${approvalCode}`)); },
+    onApproved: (name) => { approvalCode = newApprovalCode(); console.log(c.green(`  ✔ ${name || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${approvalCode}`)); },
+    onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
   });
 
   server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is neon-bridge already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
@@ -288,9 +289,23 @@ async function start(argv) {
   console.log(`  audit log ${auditFile}`);
   console.log(`  listening http://127.0.0.1:${settings.port} (this PC only)\n`);
 
+  const ago = (t) => {
+    const m = Math.round((Date.now() - t) / 60000);
+    return !t ? 'earlier' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  };
   function ready(url) {
     publicUrl = url;
-    console.log(c.bold(c.green('Ready.')) + ' In Gemini (web): Settings → Connected Apps → Add a custom app, and paste:\n');
+    oauth.useIssuer(publicUrl);
+    const known = oauth.connections();
+    if (known.length) {
+      // Already approved on this link: the app reconnects by itself (refresh token), no new code needed.
+      console.log(c.bold(c.green('Ready.')) + ' Already connected: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
+      console.log(c.dim('  Just use it in Gemini; it reconnects by itself. This window shows "● connected" when it does.'));
+      console.log(c.dim(`  To connect another app or account, or if Gemini asks to sign in again: add ${publicUrl}/mcp and enter the code `) + c.bold(c.cyan(approvalCode)));
+      console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
+      return;
+    }
+    console.log(c.bold(c.green('Ready.')) + ' Not connected yet. In Gemini (web): Settings → Connected Apps → Add a custom app, and paste:\n');
     console.log('    ' + c.bold(`${publicUrl}/mcp`) + '\n');
     console.log(`When the sign-in page opens, enter the approval code: ${c.bold(c.cyan(approvalCode))}`);
     if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): neon-bridge setup'));
