@@ -19,8 +19,13 @@
   "files": [
     "bridge.js",
     "lib/",
+    "docs/",
     "README.md",
     "LICENSE",
     "bridge.config.example.json"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Asterobel/neon-bridge.git"
+  }
 }
