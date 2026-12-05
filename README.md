@@ -253,7 +253,7 @@ MIT. See `LICENSE`.
 
 ## Troubleshooting: Gemini says "Connecting…" and nothing happens
 
-1. **Watch the bridge window.** Every action Gemini takes prints a line (`· 19:11:14 edit_file [germanium] src/Rules.java 4 ms`).
+1. **Watch the bridge window.** Every action Gemini takes prints a line (`· 19:11:14 edit_file [my-game] src/Rules.java 4 ms`).
    No new line while Gemini spins means Gemini sent nothing: the stall is on Gemini's side. Start a new Gemini chat
    (very long chats with large files tend to stall) and ask it to check `git_status` and continue.
 2. **A yellow `failed:` line** is an error the bridge returned; the reason is shown.
