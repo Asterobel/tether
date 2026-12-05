@@ -25,7 +25,7 @@ brew install node git
 Open a new terminal and install tether:
 
 ```sh
-npm install -g github:Asterobel/tether
+npm install -g --allow-git=root github:Asterobel/tether
 ```
 
 Tether checks for updates each time you start it and offers to install them.
