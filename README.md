@@ -101,7 +101,9 @@ signs every app out.
 | `read_file` | Read a text file with line numbers, page by page |
 | `search` | Literal or regex search. In git repos, files ignored by `.gitignore` are skipped |
 | `write_file`, `edit_file`, `delete_file` | Change files (atomic writes; exact-match edits) |
-| `git_status`, `git_diff`, `git_log` | Read-only git views |
+| `git_status`, `git_diff`, `git_log`, `git_branches` | Read-only git views |
+| `git_create_branch`, `git_switch_branch` | Make and switch branches (never discards uncommitted work) |
+| `git_commit`, `git_push`, `git_merge` | Commit with your git identity (denied files are never included), push (never forced), merge (a conflicted merge is undone automatically) |
 | `list_tasks`, `run_task`, `task_status` | Build/test tasks. **You approve each run in your terminal** |
 
 **Tasks are detected automatically** from the project's own files: `package.json` scripts (npm, pnpm, yarn or bun,
@@ -109,7 +111,25 @@ chosen by lockfile), `deno.json`, Maven (`mvnw`), Gradle (`gradlew`), Cargo, Go,
 Composer, Makefile targets and CMake. A project needs no setup to be built and tested. The approval prompt shows the
 exact command, and for scripts the script text itself, plus which files have uncommitted changes.
 
-**What Gemini can't do:** run arbitrary commands, browse the web, commit, push, read files outside the shared folders,
+### Approvals: ask or auto
+
+Like Claude Code's permission modes, you choose how much Gemini may do without asking:
+
+| Mode | What happens |
+|---|---|
+| `ask` *(default)* | You confirm builds/tests, commits, pushes and merges with **y** in the neon-bridge window. File edits and branch changes go through (Gemini itself asks before each write) |
+| `auto` | Nothing is asked. Gemini can build, commit, push and merge on its own; git is your undo |
+
+```
+neon-bridge mode auto                         # or: ask
+neon-bridge approvals push ask                # fine-tune one action: edit, branch, commit, push, merge, task
+neon-bridge approvals task deny --project app # per project; deny turns the action off
+neon-bridge approvals                         # show what applies
+```
+Changes apply to a running bridge immediately. Unknown values fall back to `ask`. Git hooks never run from the bridge,
+because a hook is code the model could have written.
+
+**What Gemini can't do:** run arbitrary commands, browse the web, force-push, delete branches, read files outside the shared folders,
 or read secrets. `.env*`, keys, keystores and SSH, AWS, npm, PyPI, Docker and Terraform credentials are blocked by
 default. It can't change neon-bridge's settings either. Only you can add projects, from your terminal.
 
@@ -138,12 +158,14 @@ warning and the rest keep working.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `projects.<name>` | — | `path` (required), `description`, `deny` (extra glob patterns), `tasks` (`name → command` or `{ command, description, cwd, timeoutSec }`), `readOnly`, `autoTasks` (default `true`) |
+| `projects.<name>` | — | `path` (required), `description`, `deny` (extra glob patterns), `tasks` (`name → command` or `{ command, description, cwd, timeoutSec }`), `readOnly`, `autoTasks` (default `true`), `approvals` |
 | `workspaces` | `[]` | Folders whose subfolders are each a project (folders starting with `.` are skipped). Entries are a path or `{ path, readOnly, deny, autoTasks }` |
 | `deny` | `[]` | Glob patterns blocked in every project (`**` any depth, `*` within a name). A blocked folder blocks everything inside it |
 | `tunnel` / `publicUrl` | `quick` | See [A permanent link](#a-permanent-link-add-the-app-in-gemini-only-once) |
 | `readOnly` | `false` | Make every project read-only |
-| `approveTasks` | `true` | Ask before each task run |
+| `mode` | `ask` | Approval mode, `ask` or `auto` (see [Approvals](#approvals-ask-or-auto)) |
+| `approvals` | `{}` | Per-action overrides: `{ "push": "ask", "task": "deny" }`. Also allowed inside a project |
+| `appName` | your domain's name | Name Gemini shows for the app (`gemini.example.com` → `example`; tunnel links → this PC's name). Set with `neon-bridge name <text>` |
 | `autoTasks` | `true` | Detect tasks from project files |
 | `port` | `8787` | Local port (loopback only) |
 | `allowedOrigins` | `["https://gemini.google.com"]` | Browser origins accepted on `/mcp` |

@@ -13,6 +13,7 @@ const { createRegistry } = require('./lib/workspace');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
+const { ACTIONS, MODES, VALUES, resolvePolicy, describe } = require('./lib/policy');
 
 const HELP = `neon-bridge ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
@@ -23,6 +24,10 @@ const HELP = `neon-bridge ${VERSION}: share your project folders with Gemini (we
   neon-bridge remove <name|folder>     Stop sharing a project or workspace
   neon-bridge list                     Show what is shared
   neon-bridge tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
+  neon-bridge mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
+  neon-bridge approvals [<action> <ask|auto|deny>] [--project <name>]
+                                       Fine-tune one action: edit, branch, commit, push, merge, task
+  neon-bridge name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
   neon-bridge revoke                   Sign out every connected app (they must approve again)
 
 Start options: --project <name|folder> (repeatable: share only these), --read-only, --port <n>, --tunnel <kind>,
@@ -123,6 +128,7 @@ function commands(cmd, args, file) {
       for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
       for (const e of errors) console.log(c.yellow(`! ${e}`));
       console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
+      console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} → ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
       return;
     }
     case 'tunnel': {
@@ -136,6 +142,44 @@ function commands(cmd, args, file) {
         if (url) cfg.publicUrl = url.replace(/\/+$/, ''); else delete cfg.publicUrl;
         return `Tunnel set to ${kind}${url ? ` (${url})` : ''}. Restart neon-bridge to use it.`;
       }));
+      return;
+    }
+    case 'mode': {
+      const [m] = args;
+      if (!(m in MODES)) fail('Usage: neon-bridge mode <ask|auto>\n  ask   confirm builds, commits, pushes and merges in this terminal (file edits and branches go through)\n  auto  never ask; everything runs');
+      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. A running bridge uses it right away.`; }));
+      return;
+    }
+    case 'approvals': {
+      const f = takeFlags(args, { '--project': 'value' });
+      const cfg = readConfigFile(file);
+      if (!f._.length) {
+        const show = (label, policy) => console.log(`${label}\n${Object.entries(ACTIONS).map(([k, d]) => `  ${k.padEnd(7)} ${policy[k].padEnd(5)} ${c.dim(d)}`).join('\n')}`);
+        const top = { mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks };
+        show(`Mode: ${cfg.mode || 'ask'}`, resolvePolicy(top));
+        for (const [name, p] of Object.entries(cfg.projects || {})) if (p && p.approvals) show(`\nProject ${name}:`, resolvePolicy(top, p.approvals));
+        return;
+      }
+      const [action, value] = f._;
+      if (!(action in ACTIONS) || !VALUES.includes(value)) fail(`Usage: neon-bridge approvals <${Object.keys(ACTIONS).join('|')}> <ask|auto|deny> [--project <name>]`);
+      console.log(editConfig(file, (c2) => {
+        if (f.project) {
+          const p = c2.projects && c2.projects[f.project];
+          if (!p) fail(`No project named "${f.project}" in the config (workspace projects follow the global setting)`);
+          if (typeof p === 'string') c2.projects[f.project] = { path: p };
+          const spec = c2.projects[f.project];
+          spec.approvals = { ...(spec.approvals || {}), [action]: value };
+          return `${f.project}: ${action} → ${value}`;
+        }
+        c2.approvals = { ...(c2.approvals || {}), [action]: value };
+        return `${action} → ${value} (all projects). A running bridge uses it right away.`;
+      }));
+      return;
+    }
+    case 'name': {
+      const text = args.join(' ').trim();
+      if (!text || text.length > 60) fail('Usage: neon-bridge name <text>   (up to 60 characters; restart neon-bridge, then re-add the app in Gemini to see the new name)');
+      console.log(editConfig(file, (cfg) => { cfg.appName = text; return `App name set to "${text}". Restart neon-bridge to use it.`; }));
       return;
     }
     case 'revoke': {
@@ -235,6 +279,11 @@ async function start(argv) {
   showProjects(registry.current().projects, registry.current().errors);
   started = true;
   if (!settings.only) registry.watch();
+  {
+    const live = readConfigFile(settings.configFile);
+    const mode = live.mode || 'ask';
+    console.log(`  approvals mode ${mode === 'auto' ? c.yellow('auto (nothing is asked)') : 'ask'}  ${c.dim(describe(resolvePolicy({ mode, approvals: live.approvals, approveTasks: live.approveTasks })))}`);
+  }
   console.log(`  settings  ${settings.configFile}`);
   console.log(`  audit log ${auditFile}`);
   console.log(`  listening http://127.0.0.1:${settings.port} (this PC only)\n`);

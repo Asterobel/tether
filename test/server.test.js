@@ -151,6 +151,7 @@ test('legacy clients: initialize, notification, tools/list, tools/call', async (
     const init = await rpc(s.base, at, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
     assert.strictEqual(init.json.result.protocolVersion, '2025-06-18');
     assert.ok(init.json.result.capabilities.tools);
+    assert.strictEqual(init.json.result.serverInfo.title, require('os').hostname()); // loopback base → computer name
     assert.strictEqual((await rpc(s.base, at, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
     const list = await rpc(s.base, at, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
     const names = list.json.result.tools.map((t) => t.name);
