@@ -27,8 +27,12 @@ restarting. Zero dependencies: it's plain Node.js.
    ```
    node bridge.js
    ```
-   The first time, it asks which folder to share. Paste or drag a project folder in. It then prints a link and an
-   approval code.
+   The first run opens a short **guided setup**:
+   - **What to share:** one project folder, or a folder that holds all your projects.
+   - **How Gemini reaches your PC:** the four link options, each with its upsides and downsides. The setup installs
+     and configures the one you choose.
+
+   It then prints a link and an approval code. Run `node bridge.js setup` at any time to change these choices.
 4. **Connect Gemini:** at [gemini.google.com](https://gemini.google.com), go to **Settings → Connected Apps → Add a
    custom app** and paste the link. A sign-in page opens: type the approval code from your terminal.
 5. **Use it:** in a chat, mention the app and ask it to work on your project. Gemini asks before writing files, and
@@ -59,21 +63,30 @@ you can review its changes with `git diff` and undo anything with `git restore`.
 ## A permanent link (add the app in Gemini only once)
 
 The default Cloudflare quick tunnel needs no account, but its address changes on every start, so you'd re-add the
-app in Gemini each time. To keep the same address, switch providers once:
+app in Gemini each time. To keep the same address, run `node bridge.js setup` and pick another option. The setup
+explains each one, as summarised here:
 
 | Provider | Cost / account | Command | Address |
 |---|---|---|---|
 | Cloudflare quick *(default)* | free, no account | `node bridge.js tunnel quick` | new random `*.trycloudflare.com` each run |
 | **Tailscale Funnel** *(recommended)* | free account | `node bridge.js tunnel tailscale` | fixed `https://<pc>.<tailnet>.ts.net` |
 | ngrok | free account (one static domain) | `node bridge.js tunnel ngrok https://<your-domain>.ngrok-free.app` | fixed |
-| Cloudflare named tunnel | free; needs your own domain on Cloudflare | `node bridge.js tunnel named https://mcp.example.com` | fixed, on your domain |
+| **Cloudflare on your own domain** *(recommended if you have one)* | free; needs a domain on Cloudflare | `node bridge.js setup` → option 2 | fixed, e.g. `https://gemini.yourdomain.com` |
+| Cloudflare named tunnel (manual) | free; needs your own domain on Cloudflare | `node bridge.js tunnel named https://mcp.example.com` | fixed, on your domain |
 
 - **Tailscale:** install Tailscale and sign in. The first run prints a link to enable Funnel for your account. The
   funnel runs only while neon-bridge runs. neon-bridge doesn't use Tailscale's background (`--bg`) mode, so nothing
   stays exposed after you stop it.
 - **ngrok:** install it, then run `ngrok config add-authtoken <token>` once. Free accounts show a one-time warning
   page in the browser during sign-in. Click through it.
-- **Cloudflare named:** create a tunnel in the Cloudflare dashboard with a public hostname pointing at
+- **Cloudflare on your own domain (automated):** the setup opens Cloudflare's login in your browser, which lists every
+  domain on your account. Click the one to use, then choose the link name: `gemini.`, `neon.`, `mcp.`, `ai.` or
+  your own. The link isn't tied to one model. The setup then creates the tunnel and its DNS record. If that name
+  already exists in your DNS, it's replaced only after you type the full hostname to confirm. Afterwards the setup
+  deletes Cloudflare's login certificate, which could manage every tunnel and DNS record on that domain. Only the
+  credential for this one tunnel stays, in `~/.neon-bridge/cloudflare/`. Only that hostname reaches the bridge;
+  any other request through the tunnel gets a 404.
+- **Cloudflare named (manual):** create a tunnel in the Cloudflare dashboard with a public hostname pointing at
   `http://127.0.0.1:8787`. Put its token in the `NEON_BRIDGE_TUNNEL_TOKEN` environment variable, never in a file.
 
 With a fixed address, Gemini stays connected across restarts with no new approval code. `node bridge.js revoke`

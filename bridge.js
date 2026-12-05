@@ -12,15 +12,17 @@ const { createServer, VERSION } = require('./lib/server');
 const { createRegistry } = require('./lib/workspace');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
+const { runSetup } = require('./lib/setup');
 
 const HELP = `neon-bridge ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
-  neon-bridge                          Start sharing (the first run asks which folder to share)
+  neon-bridge                          Start sharing (the first run opens setup)
+  neon-bridge setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
   neon-bridge add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
   neon-bridge add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
   neon-bridge remove <name|folder>     Stop sharing a project or workspace
   neon-bridge list                     Show what is shared
-  neon-bridge tunnel <kind> [url]      quick (default, no account) | tailscale | ngrok [https://your-static-domain] | named <url> | none
+  neon-bridge tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
   neon-bridge revoke                   Sign out every connected app (they must approve again)
 
 Start options: --project <name|folder> (repeatable: share only these), --read-only, --port <n>, --tunnel <kind>,
@@ -72,6 +74,11 @@ function commands(cmd, args, file) {
   switch (cmd) {
     case 'help':
       console.log(HELP); return;
+    case 'setup': {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+      const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
+      return runSetup({ configFile: file, io }).catch((e) => fail(e.message)).finally(() => rl.close());
+    }
     case 'add': {
       const f = takeFlags(args, { '--name': 'value', '--description': 'value', '--read-only': 'bool' });
       if (f._.length !== 1) fail('Usage: neon-bridge add <folder> [--name <name>] [--read-only] [--description "<text>"]');
@@ -120,6 +127,7 @@ function commands(cmd, args, file) {
     }
     case 'tunnel': {
       const [kind, url] = args;
+      if (kind === 'cloudflare') fail('A Cloudflare tunnel on your own domain is created by: neon-bridge setup');
       if (!TUNNELS.includes(kind)) fail(`Usage: neon-bridge tunnel <${TUNNELS.join('|')}> [https://url]`);
       if (kind === 'named' && !url) fail('A named Cloudflare tunnel needs its public URL: neon-bridge tunnel named https://mcp.example.com');
       if (url && !/^https:\/\/[a-z0-9.-]+\/?$/i.test(url)) fail('The URL must look like https://name.example.com');
@@ -140,9 +148,27 @@ function commands(cmd, args, file) {
   }
 }
 
+// Answers are buffered, so lines typed or pasted before a question is shown are not lost.
+const pending = new WeakMap(); // rl -> { lines, waiters }
 function ask(rl, question) {
-  return new Promise((resolve) => { process.stdout.write(question); rl.once('line', (l) => resolve(l)); });
+  let q = pending.get(rl);
+  if (!q) {
+    q = { lines: [], waiters: [], active: true, closed: false };
+    pending.set(rl, q);
+    rl.on('line', (l) => { if (!q.active) return; if (q.waiters.length) q.waiters.shift().resolve(l); else if (q.lines.length < 100) q.lines.push(l); });
+    rl.on('close', () => { q.closed = true; while (q.waiters.length) q.waiters.shift().reject(new Error('Input ended before setup finished.')); });
+  }
+  process.stdout.write(question);
+  if (q.lines.length) {
+    const l = q.lines.shift();
+    if (!process.stdin.isTTY) process.stdout.write(`${l}\n`); // show piped answers; typed ones are already on screen
+    return Promise.resolve(l);
+  }
+  if (q.closed) return Promise.reject(new Error('Input ended before setup finished.'));
+  return new Promise((resolve, reject) => q.waiters.push({ resolve, reject }));
 }
+/** Stops buffering answers (the approval prompts read lines directly afterwards). */
+function stopAsking(rl) { const q = pending.get(rl); if (q) { q.active = false; q.lines.length = 0; } }
 
 async function start(argv) {
   let settings;
@@ -152,16 +178,15 @@ async function start(argv) {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
 
-  // First run: nothing shared yet, so ask for a folder instead of failing.
+  // First run: nothing shared yet, so run the guided setup instead of failing.
   if (!settings.only && !resolveProjects(readConfigFile(settings.configFile), settings).projects.length) {
-    if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: neon-bridge add <folder>');
-    console.log(`${c.bold('Welcome to neon-bridge.')} Nothing is shared yet.`);
-    for (;;) {
-      const answer = (await ask(rl, 'Folder to share with Gemini (paste or drag it here): ')).trim();
-      if (!answer) continue;
-      try { console.log(c.green(addProject(settings.configFile, answer))); break; } catch (e) { console.log(c.red(e.message)); }
-    }
-    console.log(c.dim('Add more any time with: neon-bridge add <folder>   (no restart needed)\n'));
+    if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: neon-bridge setup');
+    console.log(`${c.bold('Welcome to neon-bridge.')} Nothing is shared yet, so let's set it up.`);
+    try { await runSetup({ configFile: settings.configFile, io: { ask: (q) => ask(rl, q), say: (t) => console.log(t) } }); } catch (e) { fail(e.message); }
+    stopAsking(rl);
+    try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
+    if (!resolveProjects(readConfigFile(settings.configFile), settings).projects.length) fail('Nothing is shared yet. Run: neon-bridge setup');
+    console.log('');
   }
 
   const auditFile = path.join(STATE_DIR, 'audit.log');
@@ -219,7 +244,7 @@ async function start(argv) {
     console.log(c.bold(c.green('Ready.')) + ' In Gemini (web): Settings → Connected Apps → Add a custom app, and paste:\n');
     console.log('    ' + c.bold(`${publicUrl}/mcp`) + '\n');
     console.log(`When the sign-in page opens, enter the approval code: ${c.bold(c.cyan(approvalCode))}`);
-    if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): neon-bridge tunnel tailscale'));
+    if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): neon-bridge setup'));
     else if (settings.tunnel !== 'none') console.log(c.dim('This address stays the same between runs; an app that already approved reconnects without a new code.'));
     console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
   }
