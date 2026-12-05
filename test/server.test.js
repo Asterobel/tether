@@ -1,4 +1,5 @@
 'use strict';
+require('./_env');
 // End to end over real HTTP: discovery, registration, approval-code gate, PKCE token exchange, refresh rotation,
 // and MCP calls in both protocol eras.
 const test = require('node:test');

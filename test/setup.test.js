@@ -1,4 +1,5 @@
 'use strict';
+require('./_env');
 // The guided setup, with cloudflared replaced by a fake so no Cloudflare account is touched.
 const test = require('node:test');
 const assert = require('node:assert');

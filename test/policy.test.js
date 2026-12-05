@@ -1,4 +1,5 @@
 'use strict';
+require('./_env');
 const test = require('node:test');
 const assert = require('node:assert');
 const { resolvePolicy, policyProblems } = require('../lib/policy');

@@ -1,4 +1,5 @@
 'use strict';
+require('./_env');
 // The owner-facing commands: add / add-workspace / remove / list / tunnel, against a throwaway config file.
 const test = require('node:test');
 const assert = require('node:assert');
