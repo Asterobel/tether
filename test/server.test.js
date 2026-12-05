@@ -54,8 +54,8 @@ async function connect(base, { approval = CODE } = {}) {
   return { reg: reg.json, verifier, params, submit };
 }
 
-async function tokens(base) {
-  const { reg, verifier, submit } = await connect(base);
+async function tokens(base, opts = {}) {
+  const { reg, verifier, submit } = await connect(base, opts);
   assert.strictEqual(submit.status, 302);
   const loc = new URL(submit.headers.get('location'));
   assert.strictEqual(loc.searchParams.get('state'), 's1');
@@ -262,5 +262,20 @@ test('connections are tracked: approval, refresh keeps the approval time, first 
     assert.strictEqual(now[0].since, c1.since);
     for (let i = 0; i < 2; i++) await rpc(s.base, r.json.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
     assert.deepStrictEqual(active, ['Test']);
+  } finally { await s.close(); }
+});
+
+test('re-adding the same app drops the old registration and its sign-in', async () => {
+  const s = await start();
+  try {
+    const first = await tokens(s.base);
+    const second = await tokens(s.base, { approval: 'ZZZZZ-ZZZZZ' }); // same name and redirect URIs, as when Gemini re-adds the app
+    assert.notStrictEqual(first.clientId, second.clientId);
+    assert.strictEqual(s.oauth.connections().length, 1);
+    assert.strictEqual(s.oauth.clientCount(), 1);
+    const old = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: first.clientId } });
+    assert.notStrictEqual(old.status, 200);
+    assert.strictEqual((await rpc(s.base, first.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' })).status, 401);
+    assert.strictEqual((await rpc(s.base, second.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' })).status, 200);
   } finally { await s.close(); }
 });

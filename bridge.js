@@ -298,10 +298,12 @@ async function start(argv) {
     oauth.useIssuer(publicUrl);
     const known = oauth.connections();
     if (known.length) {
-      // Already approved on this link: the app reconnects by itself (refresh token), no new code needed.
-      console.log(c.bold(c.green('Ready.')) + ' Already connected: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
-      console.log(c.dim('  Just use it in Gemini; it reconnects by itself. This window shows "● connected" when it does.'));
-      console.log(c.dim(`  To connect another app or account, or if Gemini asks to sign in again: add ${publicUrl}/mcp and enter the code `) + c.bold(c.cyan(approvalCode)));
+      // A stored sign-in only proves an app was approved; Gemini never says when an app is removed. "● connected"
+      // (printed on actual use) is the real signal, so the banner says "waiting", not "connected".
+      console.log(c.bold(c.green('Ready.')) + ' Waiting for Gemini. Approved before: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
+      console.log(c.dim('  Still added in Gemini? Just use it; it reconnects by itself and this window shows "● connected".'));
+      console.log(`  Removed it, or connecting for the first time? Add ${c.bold(`${publicUrl}/mcp`)} in Gemini and enter the code ${c.bold(c.cyan(approvalCode))}`);
+      console.log(c.dim('  (Gemini doesn\'t tell the bridge when an app is removed. Sign out every app: neon-bridge revoke)'));
       console.log(c.dim('Add projects any time with: neon-bridge add <folder>. Press Ctrl+C to stop sharing.\n'));
       return;
     }
