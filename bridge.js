@@ -13,6 +13,7 @@ const { createRegistry } = require('./lib/workspace');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
+const { createTerminalIO } = require('./lib/prompt');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe } = require('./lib/policy');
 
 const HELP = `neon-bridge ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
@@ -80,6 +81,10 @@ function commands(cmd, args, file) {
     case 'help':
       console.log(HELP); return;
     case 'setup': {
+      if (process.stdin.isTTY) {
+        const tio = createTerminalIO();
+        return runSetup({ configFile: file, io: tio }).catch((e) => fail(e.message)).finally(() => tio.close());
+      }
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
       const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
       return runSetup({ configFile: file, io }).catch((e) => fail(e.message)).finally(() => rl.close());
@@ -211,8 +216,6 @@ function ask(rl, question) {
   if (q.closed) return Promise.reject(new Error('Input ended before setup finished.'));
   return new Promise((resolve, reject) => q.waiters.push({ resolve, reject }));
 }
-/** Stops buffering answers (the approval prompts read lines directly afterwards). */
-function stopAsking(rl) { const q = pending.get(rl); if (q) { q.active = false; q.lines.length = 0; } }
 
 async function start(argv) {
   let settings;
@@ -220,18 +223,19 @@ async function start(argv) {
   if (settings.help) { console.log(HELP); return; }
 
   fs.mkdirSync(STATE_DIR, { recursive: true });
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
 
   // First run: nothing shared yet, so run the guided setup instead of failing.
   if (!settings.only && !resolveProjects(readConfigFile(settings.configFile), settings).projects.length) {
     if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: neon-bridge setup');
     console.log(`${c.bold('Welcome to neon-bridge.')} Nothing is shared yet, so let's set it up.`);
-    try { await runSetup({ configFile: settings.configFile, io: { ask: (q) => ask(rl, q), say: (t) => console.log(t) } }); } catch (e) { fail(e.message); }
-    stopAsking(rl);
+    const io = createTerminalIO();
+    try { await runSetup({ configFile: settings.configFile, io }); } catch (e) { fail(e.message); } finally { io.close(); }
     try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
     if (!resolveProjects(readConfigFile(settings.configFile), settings).projects.length) fail('Nothing is shared yet. Run: neon-bridge setup');
     console.log('');
   }
+  // Created after setup: the wizard reads keys in raw mode and must have the terminal to itself.
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
 
   const auditFile = path.join(STATE_DIR, 'audit.log');
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});

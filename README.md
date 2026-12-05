@@ -12,31 +12,33 @@ restarting. Zero dependencies: it's plain Node.js.
 
 ## Quick start (about 5 minutes)
 
-1. **Install Node.js 20+** and **Cloudflare's tunnel client**, once:
+1. **Install Node.js 20+ and Git**, once (open a new terminal afterwards):
 
    | Windows | macOS | Linux |
    |---|---|---|
-   | `winget install OpenJS.NodeJS.LTS`<br>`winget install --id Cloudflare.cloudflared` | `brew install node cloudflared` | Node from your package manager; cloudflared from [pkg.cloudflare.com](https://pkg.cloudflare.com/) |
+   | `winget install OpenJS.NodeJS.LTS Git.Git` | `brew install node git` | both from your package manager |
 
-2. **Get neon-bridge** (open a new terminal after step 1):
+2. **Install neon-bridge:**
    ```
-   git clone https://github.com/ItsMalikx/neon-bridge
-   cd neon-bridge
+   npm install -g github:ItsMalikx/neon-bridge
    ```
+   Run the same command later to update.
 3. **Start it:**
    ```
-   node bridge.js
+   neon-bridge
    ```
-   The first run opens a short **guided setup**:
+   The first run opens a short **guided setup** (arrow keys and Enter):
    - **What to share:** one project folder, or a folder that holds all your projects.
-   - **How Gemini reaches your PC:** the four link options, each with its upsides and downsides. The setup installs
-     and configures the one you choose.
+   - **How Gemini reaches your PC:** four link options; move through them to see each one's upsides and downsides.
+     The setup installs the tunnel program for the one you pick and configures it. For a Cloudflare link on your own
+     domain, you log in to Cloudflare, click your domain in the browser, and pick a name like `gemini.yourdomain.com`.
+   - **Approvals:** ask before builds, commits and pushes, or let Gemini do them on its own.
 
-   It then prints a link and an approval code. Run `node bridge.js setup` at any time to change these choices.
+   It then prints a link and an approval code. Run `neon-bridge setup` at any time to change these choices.
 4. **Connect Gemini:** at [gemini.google.com](https://gemini.google.com), go to **Settings → Connected Apps → Add a
    custom app** and paste the link. A sign-in page opens: type the approval code from your terminal.
-5. **Use it:** in a chat, mention the app and ask it to work on your project. Gemini asks before writing files, and
-   your terminal asks before every build or test run.
+5. **Use it:** in a chat, mention the app and ask it to work on your project. Gemini asks the first time it uses each
+   tool that changes things (choose **Always allow** to stop that).
 
 Press **Ctrl+C** to stop sharing.
 
@@ -46,11 +48,11 @@ Press **Ctrl+C** to stop sharing.
 ## Sharing more projects
 
 ```
-node bridge.js add D:\code\my-game                 share one folder (works while the bridge is running)
-node bridge.js add D:\code\notes --read-only       Gemini can read but not change it
-node bridge.js add-workspace D:\code               share every folder inside D:\code, including ones you create later
-node bridge.js remove my-game                      stop sharing
-node bridge.js list                                what is shared
+neon-bridge add D:\code\my-game                 share one folder (works while the bridge is running)
+neon-bridge add D:\code\notes --read-only       Gemini can read but not change it
+neon-bridge add-workspace D:\code               share every folder inside D:\code, including ones you create later
+neon-bridge remove my-game                      stop sharing
+neon-bridge list                                what is shared
 ```
 
 Gemini sees the projects by name, through the `list_projects` tool, and picks one in each call. It never sees your
@@ -63,16 +65,16 @@ you can review its changes with `git diff` and undo anything with `git restore`.
 ## A permanent link (add the app in Gemini only once)
 
 The default Cloudflare quick tunnel needs no account, but its address changes on every start, so you'd re-add the
-app in Gemini each time. To keep the same address, run `node bridge.js setup` and pick another option. The setup
+app in Gemini each time. To keep the same address, run `neon-bridge setup` and pick another option. The setup
 explains each one, as summarised here:
 
 | Provider | Cost / account | Command | Address |
 |---|---|---|---|
-| Cloudflare quick *(default)* | free, no account | `node bridge.js tunnel quick` | new random `*.trycloudflare.com` each run |
-| **Tailscale Funnel** *(recommended)* | free account | `node bridge.js tunnel tailscale` | fixed `https://<pc>.<tailnet>.ts.net` |
-| ngrok | free account (one static domain) | `node bridge.js tunnel ngrok https://<your-domain>.ngrok-free.app` | fixed |
-| **Cloudflare on your own domain** *(recommended if you have one)* | free; needs a domain on Cloudflare | `node bridge.js setup` → option 2 | fixed, e.g. `https://gemini.yourdomain.com` |
-| Cloudflare named tunnel (manual) | free; needs your own domain on Cloudflare | `node bridge.js tunnel named https://mcp.example.com` | fixed, on your domain |
+| Cloudflare quick *(default)* | free, no account | `neon-bridge tunnel quick` | new random `*.trycloudflare.com` each run |
+| **Tailscale Funnel** *(recommended)* | free account | `neon-bridge tunnel tailscale` | fixed `https://<pc>.<tailnet>.ts.net` |
+| ngrok | free account (one static domain) | `neon-bridge tunnel ngrok https://<your-domain>.ngrok-free.app` | fixed |
+| **Cloudflare on your own domain** *(recommended if you have one)* | free; needs a domain on Cloudflare | `neon-bridge setup` → option 2 | fixed, e.g. `https://gemini.yourdomain.com` |
+| Cloudflare named tunnel (manual) | free; needs your own domain on Cloudflare | `neon-bridge tunnel named https://mcp.example.com` | fixed, on your domain |
 
 - **Tailscale:** install Tailscale and sign in. The first run prints a link to enable Funnel for your account. The
   funnel runs only while neon-bridge runs. neon-bridge doesn't use Tailscale's background (`--bg`) mode, so nothing
@@ -89,7 +91,7 @@ explains each one, as summarised here:
 - **Cloudflare named (manual):** create a tunnel in the Cloudflare dashboard with a public hostname pointing at
   `http://127.0.0.1:8787`. Put its token in the `NEON_BRIDGE_TUNNEL_TOKEN` environment variable, never in a file.
 
-With a fixed address, Gemini stays connected across restarts with no new approval code. `node bridge.js revoke`
+With a fixed address, Gemini stays connected across restarts with no new approval code. `neon-bridge revoke`
 signs every app out.
 
 ## What Gemini can do

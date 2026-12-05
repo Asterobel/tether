@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { provisionCloudflare, chooseSubdomain, runSetup } = require('../lib/setup');
+const { provisionCloudflare, chooseSubdomain, runSetup, detectDomain } = require('../lib/setup');
 const { cloudflareConfigYaml } = require('../lib/tunnel');
 const { loadSettings } = require('../lib/config');
 
@@ -104,4 +104,45 @@ test('wizard: shares a folder and saves the cloudflare tunnel; settings then val
   assert.strictEqual(s.publicUrl, 'https://neon.example.com');
   fs.rmSync(t.credentialsFile);
   assert.throws(() => loadSettings(['--config', cfgFile]), /credential is missing/);
+});
+
+const ZONE = 'a'.repeat(32);
+const certFor = (zoneID) => `-----BEGIN ARGO TUNNEL TOKEN-----
+${Buffer.from(JSON.stringify({ zoneID, accountID: 'b'.repeat(32), apiToken: 'tok' })).toString('base64')}
+-----END ARGO TUNNEL TOKEN-----
+`;
+const zoneApi = (name) => async (url, opts) => {
+  assert.strictEqual(url, `https://api.cloudflare.com/client/v4/zones/${ZONE}`);
+  assert.strictEqual(opts.headers.Authorization, 'Bearer tok');
+  return { json: async () => ({ success: true, result: { name } }) };
+};
+
+test('the domain picked in the browser is read from the login certificate', async () => {
+  const dir = tmp();
+  const cert = path.join(dir, 'cert.pem');
+  fs.writeFileSync(cert, certFor(ZONE));
+  assert.strictEqual(await detectDomain(cert, zoneApi('Example.com')), 'example.com');
+  assert.strictEqual(await detectDomain(cert, async () => { throw new Error('offline'); }), null);
+  fs.writeFileSync(cert, 'CERT');
+  assert.strictEqual(await detectDomain(cert, zoneApi('example.com')), null);
+});
+
+test('cloudflare (terminal): log in first, R reopens the domain page, domain detected, no domain question', async () => {
+  const home = tmp();
+  const opened = [];
+  const fake = fakeCloudflared(home);
+  const run = async (cmd, args, opts = {}) => {
+    if (args[1] === 'login') {
+      opts.onOutput('Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fx\n');
+      fs.mkdirSync(path.join(home, '.cloudflared'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), certFor(ZONE));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return fake.run(cmd, args);
+  };
+  const waitWithKeys = async (promise, keys) => { keys.r(); return promise; };
+  const t = await provisionCloudflare({ cloudflared: 'c', run, say: () => {}, ask: answers('', ''), choose: async () => 1, waitWithKeys, open: (u) => opened.push(u), fetchImpl: zoneApi('example.com'), home });
+  assert.strictEqual(t.hostname, 'neon.example.com');
+  assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/login', 'https://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fx']);
+  assert.ok(!fs.existsSync(path.join(home, '.cloudflared', 'cert.pem')));
 });

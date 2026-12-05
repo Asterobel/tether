@@ -1,6 +1,6 @@
 {
   "name": "neon-bridge",
-  "version": "0.5.8",
+  "version": "0.6.0",
   "description": "Let Gemini (web) work on the project folders you choose, as a custom MCP app over an outbound-only tunnel, with owner approval for sign-in and builds.",
   "private": true,
   "license": "MIT",
@@ -15,5 +15,12 @@
   "engines": {
     "node": ">=20"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "files": [
+    "bridge.js",
+    "lib/",
+    "README.md",
+    "LICENSE",
+    "bridge.config.example.json"
+  ]
 }
