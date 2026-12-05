@@ -233,9 +233,14 @@ test('the approval page lets the browser follow the redirect back to the app', a
     const reg = await http(s.base, '/register', { method: 'POST', json: { redirect_uris: ['https://oauth-redirect.googleusercontent.com/r/gemini'], token_endpoint_auth_method: 'none' } });
     const q = { client_id: reg.json.client_id, redirect_uri: 'https://oauth-redirect.googleusercontent.com/r/gemini', response_type: 'code', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256' };
     const page = await http(s.base, '/authorize?' + new URLSearchParams(q));
-    assert.match(page.headers.get('content-security-policy'), /form-action 'self' https:\/\/oauth-redirect\.googleusercontent\.com;/);
-    const wrong = await http(s.base, '/authorize', { method: 'POST', form: { ...q, approval_code: 'WRONG-CODE1' } });
-    assert.match(wrong.headers.get('content-security-policy'), /form-action 'self' https:\/\/oauth-redirect\.googleusercontent\.com;/);
+    // form-action would be checked against every hop of the app's redirect chain and block the return (seen in Chromium).
+    for (const res of [page, await http(s.base, '/authorize', { method: 'POST', form: { ...q, approval_code: 'WRONG-CODE1' } })]) {
+      const csp = res.headers.get('content-security-policy');
+      assert.doesNotMatch(csp, /form-action/);
+      assert.match(csp, /default-src 'none'/);
+      assert.match(csp, /frame-ancestors 'none'/);
+    }
+    const wrong = await http(s.base, '/authorize', { method: 'POST', form: { ...q, approval_code: 'WRONG-CODE2' } });
     assert.match(wrong.text, /Each code works once/);
   } finally { await s.close(); }
 });
