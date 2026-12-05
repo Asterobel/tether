@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-05, at 0.10.0 (`c3cf57f`, tag `v0.10.0`).
+Last updated: 2026-12-05, at 0.10.1 (tag `v0.10.1`).
 
 ## What tether is
 
@@ -61,6 +61,10 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 - **0.10.0**: `run_command` with Claude Code-style permissions; Windows sandbox ported from OpenAI Codex's unelevated
   design (credited in NOTICE); git hardening; auto mode runs sandboxed commands without prompts and blocks risky
   categories.
+- **0.10.1**: the MCP instructions still said builds and tests only ran through `run_task`, so Gemini refused to try
+  `run_command` (e.g. `python scripts/...`). They now point it at `run_command` for anything without a task. Program
+  lookup also accepts Windows App Execution Aliases (Microsoft Store Python, winget): `stat()` fails on them with
+  EACCES, so they were reported as not found.
 
 ## Decisions the owner made (don't relitigate)
 
@@ -98,6 +102,8 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   copy lose its projects (2026-12-05). It's one-time per machine, but keep it in mind for anyone still on neon-bridge.
 - Tests must never touch the real settings folder: `test/_env.js` sets a temp `TETHER_HOME`. An earlier version wrote
   fake tunnel credentials into the real one.
+- Microsoft Store programs on PATH are App Execution Aliases: 0-byte reparse points where `fs.statSync` throws EACCES
+  but `lstatSync` works and spawning them works. `resolveProgram` relies on that.
 - Shell heredocs and inline node patch scripts in this repo have mangled `\n` and regex escapes several times. Use an
   editor tool for code edits.
 - Some agents saved files with CRLF; keep everything LF.

@@ -136,6 +136,21 @@ test('programs resolve from PATH only, never from the working folder', () => {
   assert.equal(C.resolveProgram('missing', dir, env), null);
 });
 
+test('Windows App Execution Aliases (stat fails with EACCES, lstat sees a link) resolve as programs', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-alias-'));
+  const alias = path.join(dir, 'python.exe');
+  const other = path.join(dir, 'broken.exe');
+  const { statSync, lstatSync } = fs;
+  t.mock.method(fs, 'statSync', (p, ...a) => {
+    if (p === alias || p === other) throw Object.assign(new Error('denied'), { code: p === alias ? 'EACCES' : 'ENOENT' });
+    return statSync(p, ...a);
+  });
+  t.mock.method(fs, 'lstatSync', (p, ...a) => (p === alias || p === other ? { isSymbolicLink: () => true } : lstatSync(p, ...a)));
+  const env = { PATH: dir, PATHEXT: '.exe' };
+  assert.equal(C.resolveProgram('python', dir, env), alias);
+  assert.equal(C.resolveProgram('broken', dir, env), null); // only EACCES counts, not a dangling link
+});
+
 test('rules are validated and merged: top level plus project, invalid ones skipped and reported', () => {
   assert.deepEqual(C.commandProblems({ allow: ['git log *'], deny: [] }), []);
   assert.equal(C.commandProblems({ allow: ['a && b', 5, '*'], foo: [] }, 'x').length, 4);
