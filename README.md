@@ -67,7 +67,7 @@ across all projects.
    ```
    node bridge.js                                   # every project in the config
    node bridge.js --project my-app                  # only this one (repeat --project for several)
-   node bridge.js --project D:\some\otherolder    # share a folder ad hoc (no tasks)
+   node bridge.js --project D:\some\otherolder  # share a folder ad hoc (no tasks)
    ```
    It prints a URL like `https://random-words.trycloudflare.com/mcp` and an approval code.
 5. In Gemini (web): **Settings → Connected Apps → Add a custom app**, then paste the URL. When the sign-in page opens,
