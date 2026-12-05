@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// neon-bridge: share one project folder with Gemini (web) as a custom MCP app, through an outbound-only
+// neon-bridge: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
 // Cloudflare tunnel. Run `node bridge.js --help`.
 const fs = require('fs');
 const path = require('path');
@@ -10,12 +10,15 @@ const { loadConfig, STATE_DIR } = require('./lib/config');
 const { createServer, VERSION } = require('./lib/server');
 const { newApprovalCode } = require('./lib/oauth');
 
-const HELP = `neon-bridge ${VERSION}: share one project folder with Gemini as a custom MCP app.
+const HELP = `neon-bridge ${VERSION}: share the project folders you choose with Gemini as a custom MCP app.
 
-Usage: node bridge.js [--project <folder>] [--config <file>] [--port 8787] [--read-only] [--tunnel quick|named|none] [--public-url https://…]
+Usage: node bridge.js [--project <name|folder>]... [--config <file>] [--port 8787] [--read-only] [--tunnel quick|named|none] [--public-url https://…]
 
-Config file (default ${path.join(STATE_DIR, 'config.json')}) may set: project, port, readOnly, tunnel, publicUrl,
-cloudflared, deny (extra glob patterns), tasks ({ name: { command, description, cwd, timeoutSec } }), approveTasks,
+With no --project, every project in the config is shared. --project (repeatable) limits sharing to the named
+projects, or shares a folder ad hoc.
+
+Config file (default ${path.join(STATE_DIR, 'config.json')}) may set: projects ({ name: { path, description, deny,
+tasks, readOnly } }), port, readOnly, tunnel, publicUrl, cloudflared, deny (applies to all projects), approveTasks,
 allowedOrigins, maxFileBytes. See README.md.`;
 
 const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m` };
@@ -63,8 +66,11 @@ function main() {
   server.on('error', (e) => { console.error(c.red(`Cannot listen on 127.0.0.1:${config.port}: ${e.message}`)); process.exit(1); });
   server.listen(config.port, '127.0.0.1', () => {
     console.log(`${c.bold('neon-bridge')} ${VERSION}`);
-    console.log(`  project   ${config.project}${config.readOnly ? c.yellow('  (read-only)') : ''}`);
-    console.log(`  tasks     ${Object.keys(config.tasks).join(', ') || c.dim('none')}${Object.keys(config.tasks).length && config.approveTasks ? c.dim('  (each run needs your approval here)') : ''}`);
+    console.log(`  projects  ${config.projects.length}${config.approveTasks ? c.dim('  (every task run needs your approval here)') : ''}`);
+    for (const p of config.projects) {
+      const tasks = Object.keys(p.tasks);
+      console.log(`    ${c.bold(p.name.padEnd(16))} ${p.path}${p.readOnly ? c.yellow('  read-only') : ''}${tasks.length ? c.dim(`  tasks: ${tasks.join(', ')}`) : ''}`);
+    }
     console.log(`  config    ${config.configFile || c.dim('none (defaults and flags)')}`);
     console.log(`  audit log ${auditFile}`);
     console.log(`  listening http://127.0.0.1:${config.port} (this PC only)\n`);

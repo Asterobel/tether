@@ -17,7 +17,7 @@ const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_
 async function start() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-srv-'));
   fs.writeFileSync(path.join(root, 'hello.txt'), 'hello world\n');
-  const config = { ...DEFAULTS, project: root, deny: [...BASE_DENY], tasks: {}, port: 0 };
+  const config = { ...DEFAULTS, projects: [{ name: 'demo', path: root, deny: [...BASE_DENY], tasks: {}, readOnly: false }], port: 0 };
   let base;
   let code = CODE;
   const { server } = createServer({ config, stateFile: null, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; } });
@@ -152,7 +152,7 @@ test('legacy clients: initialize, notification, tools/list, tools/call', async (
     assert.strictEqual((await rpc(s.base, at, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
     const list = await rpc(s.base, at, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
     const names = list.json.result.tools.map((t) => t.name);
-    assert.ok(names.includes('read_file') && names.includes('edit_file'));
+    assert.ok(names.includes('read_file') && names.includes('edit_file') && names.includes('list_projects'));
     assert.ok(!names.includes('run_task'), 'no tasks configured');
     const call = await rpc(s.base, at, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'hello.txt' } } });
     assert.match(call.json.result.content[0].text, /hello world/);

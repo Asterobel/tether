@@ -1,7 +1,7 @@
 {
   "name": "neon-bridge",
-  "version": "0.1.0",
-  "description": "Share one project folder with Gemini (web) as a custom MCP app, through an outbound-only Cloudflare tunnel, with owner approval for sign-in and builds.",
+  "version": "0.2.0",
+  "description": "Share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only Cloudflare tunnel, with owner approval for sign-in and builds.",
   "private": true,
   "license": "MIT",
   "main": "bridge.js",

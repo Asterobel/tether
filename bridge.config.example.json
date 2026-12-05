@@ -1,15 +1,17 @@
 {
-  "project": "D:/path/to/a-clean-clone-of-your-repo",
   "port": 8787,
-  "readOnly": false,
   "tunnel": "quick",
-  "deny": ["secrets", "**/*.env"],
-  "tasks": {
-    "test": {
-      "description": "Run the unit tests",
-      "command": "mvn -B -ntp test",
-      "timeoutSec": 1200
-    }
+  "deny": ["**/*.env"],
+  "projects": {
+    "my-app": {
+      "path": "D:/neon/my-app",
+      "description": "Web app; work on branch neon/work",
+      "deny": ["secrets"],
+      "tasks": {
+        "test": { "description": "Run the unit tests", "command": "npm test", "timeoutSec": 600 }
+      }
+    },
+    "notes": { "path": "D:/neon/notes", "readOnly": true }
   },
   "approveTasks": true
 }

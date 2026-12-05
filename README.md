@@ -1,10 +1,12 @@
 # neon-bridge
 
-Share **one project folder** on your PC with **Gemini on the web** as a custom MCP app, so the model can read,
-search and edit files and run builds you've approved, without opening any port on your machine.
+Share **the project folders you choose** on your PC with **Gemini on the web** as a custom MCP app, so the model can
+read, search and edit files and run builds you've approved, without opening any port on your machine. One bridge can
+serve many projects. Each has its own folder jail, deny list, tasks and read-only setting, and you add the app in
+Gemini only once.
 
 ```
-Gemini (web) ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel── cloudflared ──▶ neon-bridge (127.0.0.1:8787) ──▶ your project folder
+Gemini (web) ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel── cloudflared ──▶ neon-bridge (127.0.0.1:8787) ──▶ your project folders
 ```
 
 - **Nothing listens on the internet.** The bridge binds to `127.0.0.1` only. `cloudflared` opens an *outbound*
@@ -26,8 +28,11 @@ Gemini (web) ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel──
 
 ## Tools exposed
 
+Every tool takes a `project` argument, which is required when more than one project is shared.
+
 | Tool | What it does |
 |---|---|
+| `list_projects` | The shared projects, their descriptions, tasks and read-only state |
 | `list_dir` | List a folder (depth ≤ 4; skips `.git`, `node_modules`, `target`, denied paths) |
 | `read_file` | Read a text file with line numbers, paged by `offset`/`limit` |
 | `search` | Literal or regex search across files, optional glob filter |
@@ -37,8 +42,9 @@ Gemini (web) ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel──
 | `git_status`, `git_diff`, `git_log` | Read-only git views, with denied files filtered out |
 | `list_tasks`, `run_task`, `task_status` | Run owner-defined tasks with terminal approval; long runs return a job id |
 
-With `--read-only`, the write tools are not offered at all. `run_task`/`task_status` only appear when tasks are
-configured.
+Write tools are refused for read-only projects. With `--read-only`, or when every project is read-only, they are
+not offered at all. `run_task`/`task_status` only appear when some project has tasks. Only one task runs at a time
+across all projects.
 
 ## Setup (Windows)
 
@@ -46,17 +52,22 @@ configured.
    ```
    winget install --id Cloudflare.cloudflared
    ```
-2. **Share a clean clone, not your working folder.** Local files that were never committed (tool caches, notes,
+2. **Share clean clones, not your working folders.** Local files that were never committed (tool caches, notes,
    credentials) then can't be exposed at all:
    ```
    git clone https://github.com/you/your-repo D:\neon-your-repo
    cd D:\neon-your-repo && git switch -c neon/work
    ```
    Review the model's changes there with `git diff` and commit them yourself.
-3. Create `%USERPROFILE%\.neon-bridge\config.json` (see `bridge.config.example.json`), or pass `--project`.
+3. List your projects in `%USERPROFILE%\.neon-bridge\config.json` (see `bridge.config.example.json`):
+   ```json
+   { "projects": { "my-app": { "path": "D:/neon/my-app", "tasks": { "test": { "command": "npm test" } } } } }
+   ```
 4. Start the bridge:
    ```
-   node bridge.js
+   node bridge.js                                   # every project in the config
+   node bridge.js --project my-app                  # only this one (repeat --project for several)
+   node bridge.js --project D:\some\otherolder    # share a folder ad hoc (no tasks)
    ```
    It prints a URL like `https://random-words.trycloudflare.com/mcp` and an approval code.
 5. In Gemini (web): **Settings → Connected Apps → Add a custom app**, then paste the URL. When the sign-in page opens,
@@ -80,19 +91,20 @@ Press **Ctrl+C** to stop sharing. The tunnel and the server close together.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `project` | — | The one folder to share. Drive roots and your home folder are refused. |
+| `projects` | `{}` | `name → { path, description, deny, tasks, readOnly }` (or `name → "path"`). Drive roots, your home folder and duplicate folders are refused. Names use letters, digits, `_ . -`. |
+| `project` | — | Shorthand for a single project at this path, using the top-level `tasks`. |
 | `port` | `8787` | Local port (loopback only). |
-| `readOnly` | `false` | Hide every write tool. |
+| `readOnly` | `false` | Make every project read-only (per project: `projects.<name>.readOnly`). |
 | `tunnel` | `"quick"` | `quick`, `named` or `none`. |
 | `publicUrl` | — | Required for `named`. |
 | `cloudflared` | `"cloudflared"` | Path to the binary if it isn't on PATH. |
-| `deny` | `[]` | Extra glob patterns (relative to the project; `**` any depth, `*` one segment). A folder pattern blocks everything inside. |
-| `tasks` | `{}` | `name → { command, description, cwd, timeoutSec }`. Commands are yours. The model only picks a name. |
+| `deny` | `[]` | Extra glob patterns for **every** project (relative to each root; `**` any depth, `*` one segment). A folder pattern blocks everything inside. Per project: `projects.<name>.deny`. |
+| `projects.<name>.tasks` | `{}` | `name → { command, description, cwd, timeoutSec }`. Commands are yours. The model only picks a name. |
 | `approveTasks` | `true` | Ask in the terminal before each run. |
 | `allowedOrigins` | `["https://gemini.google.com"]` | Browser origins accepted on `/mcp`. Requests with no Origin header (server-to-server) are accepted. |
 | `maxFileBytes` | `2097152` | Largest file the tools read or write. |
 
-CLI flags override the config: `--project`, `--config`, `--port`, `--read-only`, `--tunnel`, `--public-url`.
+CLI flags override the config: `--project` (name or folder, repeatable), `--config`, `--port`, `--read-only`, `--tunnel`, `--public-url`.
 
 ## Terms and policy notes
 
@@ -105,11 +117,11 @@ legal advice. Read the current terms yourself.
   tokens. Gemini signs in to *the bridge* with the bridge's own OAuth server.
 - **No proxying or modification of the model or the client.** There's no browser automation, no request
   interception and no calls to Google APIs. The model is used only through Google's interface.
-- **No sharing or reselling.** It's one owner, one folder, one approval code in your own terminal. Don't hand the URL
+- **No sharing or reselling.** It's one owner, your own folders, one approval code in your own terminal. Don't hand the URL
   and code to others.
 - **You stay responsible for what the agent does.** That's why sign-in, every write (confirmed in Gemini) and every
   build (confirmed in the terminal) need you. The audit log keeps a reviewable record.
-- **Keep secrets out of reach.** Share a clean clone, keep the deny list, and never paste credentials into the chat.
+- **Keep secrets out of reach.** Share only the projects you mean to, use clean clones, keep the deny list, and never paste credentials into the chat.
 
 ## Security model and limits
 
@@ -128,7 +140,7 @@ legal advice. Read the current terms yourself.
 npm test
 ```
 
-Tests use only `node:test`. They cover the path jail (traversal, symlinks and junctions, Windows aliases), every tool,
+Tests use only `node:test`. They cover multi-project routing and isolation, config loading, the path jail (traversal, symlinks and junctions, Windows aliases), every tool,
 and the full OAuth + MCP flow over real HTTP (both legacy `initialize` and 2026-07-28 `server/discover`).
 
 ## Credits
