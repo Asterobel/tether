@@ -7,7 +7,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { createJail } = require('../lib/jail');
 const { createTools, filterDiff } = require('../lib/tools');
-const { BASE_DENY, DEFAULTS } = require('../lib/config');
+const { BASE_DENY, SETTING_DEFAULTS: DEFAULTS } = require('../lib/config');
 
 function setup(overrides = {}, approveAnswer = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-tools-'));
@@ -92,7 +92,7 @@ test('delete_file deletes files only', async () => {
 
 test('tasks run only when configured and approved', async () => {
   const none = setup();
-  assert.ok((await none.tools.call('run_task', { name: 'x' })).unknown, 'run_task is hidden without tasks');
+  assert.match((await none.tools.call('run_task', { name: 'x' })).text, /Unknown task/);
   const tasks = { hello: { command: 'node -e "console.log(41+1)"' } };
   const yes = setup({ tasks });
   const r = await yes.tools.call('run_task', { name: 'hello' });
@@ -123,4 +123,9 @@ test('filterDiff drops whole sections for denied paths', () => {
   const jail = { isDenied: (p) => p === '.env' };
   const diff = 'diff --git a/.env b/.env\n+SECRET\ndiff --git a/a.txt b/a.txt\n+ok';
   assert.strictEqual(filterDiff(diff, jail), 'diff --git a/a.txt b/a.txt\n+ok');
+});
+
+test('task approval fails closed: a missing approveTasks setting still asks', async () => {
+  const { tools } = setup({ approveTasks: undefined, tasks: { hello: { command: 'node -e "1"' } } }, false);
+  assert.match((await tools.call('run_task', { name: 'hello' })).text, /declined/);
 });

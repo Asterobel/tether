@@ -4,84 +4,120 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createWorkspace } = require('../lib/workspace');
-const { buildProjects, BASE_DENY, DEFAULTS, loadConfig } = require('../lib/config');
+const { createWorkspace, createRegistry } = require('../lib/workspace');
+const { loadSettings, resolveProjects, SETTING_DEFAULTS } = require('../lib/config');
 
-function folder(files) {
+function folder(files = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-ws-'));
   for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); }
   return root;
 }
-const project = (name, root, extra = {}) => ({ name, path: root, description: '', deny: [...BASE_DENY], tasks: {}, readOnly: false, ...extra });
-
-function workspace(projects, approve = async () => true) {
-  return createWorkspace({ config: { ...DEFAULTS, projects }, approve, log: () => {} });
+function configFile(obj) {
+  const f = path.join(folder(), 'config.json');
+  fs.writeFileSync(f, JSON.stringify(obj));
+  return f;
+}
+function workspace(cfgObj, { approve = async () => true, flags = [] } = {}) {
+  const file = configFile(cfgObj);
+  const settings = loadSettings(['--config', file, '--tunnel', 'none', ...flags]);
+  const registry = createRegistry(settings);
+  return { ws: createWorkspace({ settings, approve, log: () => {}, registry }), registry, file, settings };
 }
 
 test('one project: "project" is optional', async () => {
-  const ws = workspace([project('solo', folder({ 'a.txt': 'alpha' }))]);
+  const { ws } = workspace({ projects: { solo: folder({ 'a.txt': 'alpha' }) } });
   assert.match((await ws.call('read_file', { path: 'a.txt' })).text, /alpha/);
   assert.match((await ws.call('read_file', { project: 'solo', path: 'a.txt' })).text, /alpha/);
-  const read = ws.list().find((t) => t.name === 'read_file');
-  assert.deepStrictEqual(read.inputSchema.required, ['path']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'read_file').inputSchema.required, ['path']);
 });
 
-test('several projects: calls are routed and isolated', async () => {
+test('several projects: calls are routed and isolated, read-only is per project', async () => {
   const one = folder({ 'a.txt': 'from one' });
   const two = folder({ 'a.txt': 'from two', 'secret.txt': 's' });
-  const ws = workspace([project('one', one), project('two', two, { deny: [...BASE_DENY, 'secret.txt'], readOnly: true, description: 'docs' })]);
+  const { ws } = workspace({ projects: { one, two: { path: two, deny: ['secret.txt'], readOnly: true, description: 'docs' } } });
   assert.match((await ws.call('read_file', { project: 'one', path: 'a.txt' })).text, /from one/);
-  assert.match((await ws.call('read_file', { project: 'two', path: 'a.txt' })).text, /from two/);
+  assert.match((await ws.call('read_file', { project: 'TWO', path: 'a.txt' })).text, /from two/, 'names match case-insensitively');
   assert.match((await ws.call('read_file', { path: 'a.txt' })).text, /Say which project: one, two/);
   assert.match((await ws.call('read_file', { project: 'nope', path: 'a.txt' })).text, /Unknown project/);
   assert.match((await ws.call('read_file', { project: 'two', path: 'secret.txt' })).text, /deny list/);
-  // A path cannot climb from one project into another.
   assert.match((await ws.call('read_file', { project: 'one', path: path.relative(one, path.join(two, 'a.txt')) })).text, /outside/);
-  // Read-only is per project: writes work in "one", not in "two".
   assert.ok(!(await ws.call('write_file', { project: 'one', path: 'b.txt', content: 'x' })).isError);
   assert.match((await ws.call('write_file', { project: 'two', path: 'b.txt', content: 'x' })).text, /not available for project "two" \(read-only\)/);
   assert.ok(!fs.existsSync(path.join(two, 'b.txt')));
-  const read = ws.list().find((t) => t.name === 'read_file');
-  assert.deepStrictEqual(read.inputSchema.required, ['project', 'path']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'read_file').inputSchema.required, ['project', 'path']);
   const listed = (await ws.call('list_projects', {})).text;
-  assert.match(listed, /one\n/);
   assert.match(listed, /two \(read-only\) — docs/);
+  assert.doesNotMatch(listed, new RegExp(path.basename(one)), 'absolute folders are not revealed to the model');
 });
 
-test('tasks belong to their project and share one job queue', async () => {
-  const ws = workspace([
-    project('a', folder({}), { tasks: { hi: { command: 'node -e "console.log(\'A-ran\')"' } } }),
-    project('b', folder({})),
-  ]);
-  const r = await ws.call('run_task', { project: 'a', name: 'hi' });
-  assert.match(r.text, /A-ran/);
-  assert.match((await ws.call('run_task', { project: 'b', name: 'hi' })).text, /not available for project "b"/);
+test('projects added to the config file appear without a restart', async () => {
+  const { ws, registry, file } = workspace({ projects: { first: folder({ 'a.txt': '1' }) } });
+  const later = folder({ 'b.txt': 'later' });
+  fs.writeFileSync(file, JSON.stringify({ projects: { first: folder(), second: later } }));
+  registry.refresh();
+  assert.match((await ws.call('read_file', { project: 'second', path: 'b.txt' })).text, /later/);
+});
+
+test('workspaces share every subfolder, including new ones; explicit projects keep their settings', async () => {
+  const parent = folder({ 'alpha/a.txt': 'A', 'beta/b.txt': 'B', '.hidden/x.txt': 'x', 'node_modules/m.js': 'm', 'loose.txt': 'not a project' });
+  const { ws, registry } = workspace({ workspaces: [parent], projects: { 'beta-ro': { path: path.join(parent, 'beta'), readOnly: true } } });
+  const names = () => registry.refresh().projects.map((p) => p.name).sort();
+  assert.deepStrictEqual(names(), ['alpha', 'beta-ro']);
+  fs.mkdirSync(path.join(parent, 'gamma'));
+  fs.writeFileSync(path.join(parent, 'gamma/g.txt'), 'G');
+  assert.deepStrictEqual(names(), ['alpha', 'beta-ro', 'gamma']);
+  assert.match((await ws.call('read_file', { project: 'gamma', path: 'g.txt' })).text, /G/);
+  assert.match((await ws.call('write_file', { project: 'beta-ro', path: 'n.txt', content: 'x' })).text, /read-only/);
+});
+
+test('detected tasks: package.json scripts appear and need approval; configured tasks win', async () => {
+  const root = folder({ 'package.json': JSON.stringify({ scripts: { hello: 'node -e "console.log(\'from-script\')"', 'bad name; rm -rf': 'x', pretest: 'x' } }) });
+  const prompts = [];
+  const { ws } = workspace({ projects: { app: { path: root, tasks: { custom: 'node -e "console.log(1)"' } } } }, { approve: async (t) => { prompts.push(t); return true; } });
+  const listed = (await ws.call('list_tasks', { project: 'app' })).text;
+  assert.match(listed, /npm:hello/);
+  assert.match(listed, /custom: .*\(configured by owner\)/);
+  assert.doesNotMatch(listed, /bad name|pretest/);
+  const r = await ws.call('run_task', { project: 'app', name: 'npm:hello' });
+  assert.match(r.text, /from-script/);
+  assert.match(prompts[0], /Runs project script → hello: node -e/, 'approval shows the script body');
+  const off = workspace({ projects: { app: { path: root, autoTasks: false } } }).ws;
+  assert.match((await off.call('list_tasks', {})).text, /No tasks found/);
+});
+
+test('tasks share one job queue across projects', async () => {
+  const { ws } = workspace({ projects: { a: { path: folder(), tasks: { hi: 'node -e "console.log(\'A-ran\')"' } }, b: folder() } });
+  assert.match((await ws.call('run_task', { project: 'a', name: 'hi' })).text, /A-ran/);
+  assert.match((await ws.call('run_task', { project: 'b', name: 'hi' })).text, /Unknown task/);
   assert.match((await ws.call('task_status', { job_id: 'job1' })).text, /A-ran/);
 });
 
-test('config: projects map, shorthand and --project selection', () => {
-  const one = folder({});
-  const two = folder({});
-  const cfg = { ...DEFAULTS, deny: ['global-deny'], projects: { one: { path: one, deny: ['own-deny'], tasks: { t: { command: 'x' } } }, two } };
-  const all = buildProjects(cfg);
-  assert.deepStrictEqual(all.map((p) => p.name), ['one', 'two']);
-  assert.ok(all[0].deny.includes('global-deny') && all[0].deny.includes('own-deny') && all[0].deny.includes('.git'));
-  assert.ok(!all[1].deny.includes('own-deny'));
-  assert.deepStrictEqual(buildProjects(cfg, ['two']).map((p) => p.name), ['two']);
-  assert.deepStrictEqual(buildProjects(cfg, [one]).map((p) => p.name), ['one'], 'a configured folder keeps its name and tasks');
-  const adhoc = folder({});
-  const picked = buildProjects(cfg, [adhoc]);
-  assert.strictEqual(picked[0].path, adhoc);
-  assert.deepStrictEqual(picked[0].tasks, {});
-  assert.throws(() => buildProjects(cfg, ['missing-name']), /not a configured project/);
-  assert.strictEqual(buildProjects({ ...DEFAULTS, project: one, tasks: { t: { command: 'x' } } })[0].tasks.t.command, 'x');
+test('no projects yet: the model is told how to ask for one', async () => {
+  const { ws } = workspace({});
+  assert.match((await ws.call('list_projects', {})).text, /neon-bridge add/);
+  assert.match((await ws.call('read_file', { path: 'x' })).text, /neon-bridge add/);
 });
 
-test('config file: refuses home folder and duplicate folders', () => {
-  const dir = folder({});
-  const write = (obj) => { const f = path.join(dir, 'c.json'); fs.writeFileSync(f, JSON.stringify(obj)); return f; };
-  assert.throws(() => loadConfig(['--config', write({ projects: { home: os.homedir() } }), '--tunnel', 'none']), /home folder/);
-  const p = folder({});
-  assert.throws(() => loadConfig(['--config', write({ projects: { a: p, b: p } }), '--tunnel', 'none']), /listed twice/);
-  assert.strictEqual(loadConfig(['--config', write({ projects: { a: p } }), '--tunnel', 'none']).projects[0].name, 'a');
+test('config: bad entries are skipped and reported, never fatal', () => {
+  const ok = folder();
+  const { projects, errors } = resolveProjects({
+    projects: { good: ok, 'bad name!': ok, missing: path.join(ok, 'nope'), home: os.homedir(), dup: ok, notask: { path: folder(), tasks: { 'x y': 'z' } } },
+    workspaces: [path.join(ok, 'not-here')],
+  }, { ...SETTING_DEFAULTS });
+  assert.deepStrictEqual(projects.map((p) => p.name).sort(), ['good', 'notask']);
+  const text = errors.join('\n');
+  for (const want of [/bad name!/, /missing.*not found/, /home folder/, /dup.*already shared/, /task name "x y"/, /workspace .*not found/]) assert.match(text, want);
+});
+
+test('config: --project picks by name or folder, or shares a folder ad hoc', () => {
+  const one = folder();
+  const adhoc = folder();
+  const file = configFile({ projects: { one } });
+  const pick = (...items) => resolveProjects(JSON.parse(fs.readFileSync(file, 'utf8')), loadSettings(['--config', file, ...items.flatMap((i) => ['--project', i])])).projects;
+  assert.deepStrictEqual(pick('one').map((p) => p.name), ['one']);
+  assert.deepStrictEqual(pick(one).map((p) => p.name), ['one']);
+  const picked = pick(adhoc);
+  assert.strictEqual(picked.length, 1);
+  assert.strictEqual(picked[0].path, path.resolve(adhoc));
+  assert.deepStrictEqual(picked[0].tasks, {});
 });

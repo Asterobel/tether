@@ -1,17 +1,13 @@
 {
-  "port": 8787,
-  "tunnel": "quick",
-  "deny": ["**/*.env"],
   "projects": {
     "my-app": {
-      "path": "D:/neon/my-app",
+      "path": "D:/code/my-app",
       "description": "Web app; work on branch neon/work",
-      "deny": ["secrets"],
-      "tasks": {
-        "test": { "description": "Run the unit tests", "command": "npm test", "timeoutSec": 600 }
-      }
+      "deny": ["secrets/**"]
     },
-    "notes": { "path": "D:/neon/notes", "readOnly": true }
+    "notes": { "path": "D:/code/notes", "readOnly": true }
   },
-  "approveTasks": true
+  "workspaces": ["D:/code/experiments"],
+  "deny": ["**/*.sqlite"],
+  "tunnel": "quick"
 }

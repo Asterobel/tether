@@ -1,138 +1,204 @@
 # neon-bridge
 
-Share **the project folders you choose** on your PC with **Gemini on the web** as a custom MCP app, so the model can
-read, search and edit files and run builds you've approved, without opening any port on your machine. One bridge can
-serve many projects. Each has its own folder jail, deny list, tasks and read-only setting, and you add the app in
-Gemini only once.
+Let **Gemini on the web** work on code on your own computer: read, search and edit files, and run builds and tests.
+You choose which folders it can see. Nothing on your PC is opened to the internet.
 
 ```
-Gemini (web) ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel── cloudflared ──▶ neon-bridge (127.0.0.1:8787) ──▶ your project folders
+Gemini (web) ──HTTPS──▶ tunnel provider's edge ◀──outbound only── tunnel client ──▶ neon-bridge (127.0.0.1) ──▶ your folders
 ```
 
-- **Nothing listens on the internet.** The bridge binds to `127.0.0.1` only. `cloudflared` opens an *outbound*
-  connection to Cloudflare, so there's no port forwarding and no inbound firewall rule. Your IP address is not
-  revealed.
-- **You approve the connection.** Signing in from Gemini opens a page that asks for a code shown only in your
-  terminal. Knowing the tunnel URL is not enough. Five wrong codes lock approval for 15 minutes. Each code works
-  once and is replaced after use.
-- **You approve every build.** The model can only run *tasks you wrote* in the config, by name, and each run waits
-  for you to type `y` in the terminal. The prompt shows which files have uncommitted changes.
-- **The model can't leave the folder.** Every path is resolved through a jail that follows symlinks and junctions,
-  rejects Windows alternate-stream, device-name and trailing-dot spellings, and applies a deny list (`.git`, `.env*`,
-  keys, keystores, SSH/AWS/npm credentials, plus your own patterns).
-- **What the model can't do:** run arbitrary shell commands, fetch URLs, commit, push or touch git internals. It can't
-  read denied files, even through `search`, `list_dir` or `git_diff`.
-- **Zero dependencies.** It runs on plain Node.js 20+, with nothing to `npm install`. Every line can be reviewed in a
-  few minutes.
-- **Everything is logged** to `~/.neon-bridge/audit.log` (JSON lines) and shown live in the terminal.
+It works with any project, in any language and with any folder layout. You can add projects at any time without
+restarting. Zero dependencies: it's plain Node.js.
 
-## Tools exposed
+## Quick start (about 5 minutes)
 
-Every tool takes a `project` argument, which is required when more than one project is shared.
+1. **Install Node.js 20+** and **Cloudflare's tunnel client**, once:
+
+   | Windows | macOS | Linux |
+   |---|---|---|
+   | `winget install OpenJS.NodeJS.LTS`<br>`winget install --id Cloudflare.cloudflared` | `brew install node cloudflared` | Node from your package manager; cloudflared from [pkg.cloudflare.com](https://pkg.cloudflare.com/) |
+
+2. **Get neon-bridge** (open a new terminal after step 1):
+   ```
+   git clone https://github.com/ItsMalikx/neon-bridge
+   cd neon-bridge
+   ```
+3. **Start it:**
+   ```
+   node bridge.js
+   ```
+   The first time, it asks which folder to share. Paste or drag a project folder in. It then prints a link and an
+   approval code.
+4. **Connect Gemini:** at [gemini.google.com](https://gemini.google.com), go to **Settings → Connected Apps → Add a
+   custom app** and paste the link. A sign-in page opens: type the approval code from your terminal.
+5. **Use it:** in a chat, mention the app and ask it to work on your project. Gemini asks before writing files, and
+   your terminal asks before every build or test run.
+
+Press **Ctrl+C** to stop sharing.
+
+> Gemini's custom apps currently need a personal Google account, age 18+, the US, and Gemini Apps Activity turned on.
+> Google sets these rules and may change them.
+
+## Sharing more projects
+
+```
+node bridge.js add D:\code\my-game                 share one folder (works while the bridge is running)
+node bridge.js add D:\code\notes --read-only       Gemini can read but not change it
+node bridge.js add-workspace D:\code               share every folder inside D:\code, including ones you create later
+node bridge.js remove my-game                      stop sharing
+node bridge.js list                                what is shared
+```
+
+Gemini sees the projects by name, through the `list_projects` tool, and picks one in each call. It never sees your
+folder paths. With a workspace, a new project is just a new folder: create it or `git clone` into it, and Gemini can
+use it a few seconds later.
+
+**Tip:** for work you care about, share a git clone on its own branch. You can then review everything Gemini changed
+with `git diff` and commit it yourself.
+
+## A permanent link (add the app in Gemini only once)
+
+The default Cloudflare quick tunnel needs no account, but its address changes on every start, so you'd re-add the
+app in Gemini each time. To keep the same address, switch providers once:
+
+| Provider | Cost / account | Command | Address |
+|---|---|---|---|
+| Cloudflare quick *(default)* | free, no account | `node bridge.js tunnel quick` | new random `*.trycloudflare.com` each run |
+| **Tailscale Funnel** *(recommended)* | free account | `node bridge.js tunnel tailscale` | fixed `https://<pc>.<tailnet>.ts.net` |
+| ngrok | free account (one static domain) | `node bridge.js tunnel ngrok https://<your-domain>.ngrok-free.app` | fixed |
+| Cloudflare named tunnel | free; needs your own domain on Cloudflare | `node bridge.js tunnel named https://mcp.example.com` | fixed, on your domain |
+
+- **Tailscale:** install Tailscale and sign in. The first run prints a link to enable Funnel for your account. The
+  funnel runs only while neon-bridge runs. neon-bridge doesn't use Tailscale's background (`--bg`) mode, so nothing
+  stays exposed after you stop it.
+- **ngrok:** install it, then run `ngrok config add-authtoken <token>` once. Free accounts show a one-time warning
+  page in the browser during sign-in. Click through it.
+- **Cloudflare named:** create a tunnel in the Cloudflare dashboard with a public hostname pointing at
+  `http://127.0.0.1:8787`. Put its token in the `NEON_BRIDGE_TUNNEL_TOKEN` environment variable, never in a file.
+
+With a fixed address, Gemini stays connected across restarts with no new approval code. `node bridge.js revoke`
+signs every app out.
+
+## What Gemini can do
 
 | Tool | What it does |
 |---|---|
-| `list_projects` | The shared projects, their descriptions, tasks and read-only state |
-| `list_dir` | List a folder (depth ≤ 4; skips `.git`, `node_modules`, `target`, denied paths) |
-| `read_file` | Read a text file with line numbers, paged by `offset`/`limit` |
-| `search` | Literal or regex search across files, optional glob filter |
-| `write_file` | Create or overwrite a file (atomic) |
-| `edit_file` | Replace an exact, unique snippet (LF/CRLF aware) |
-| `delete_file` | Delete one file |
-| `git_status`, `git_diff`, `git_log` | Read-only git views, with denied files filtered out |
-| `list_tasks`, `run_task`, `task_status` | Run owner-defined tasks with terminal approval; long runs return a job id |
+| `list_projects` | The shared projects: names, descriptions, tasks, read-only state |
+| `list_dir` | List a folder (depth ≤ 4). Generated folders like `node_modules` or `target` are shown but not expanded |
+| `read_file` | Read a text file with line numbers, page by page |
+| `search` | Literal or regex search. In git repos, files ignored by `.gitignore` are skipped |
+| `write_file`, `edit_file`, `delete_file` | Change files (atomic writes; exact-match edits) |
+| `git_status`, `git_diff`, `git_log` | Read-only git views |
+| `list_tasks`, `run_task`, `task_status` | Build/test tasks. **You approve each run in your terminal** |
 
-Write tools are refused for read-only projects. With `--read-only`, or when every project is read-only, they are
-not offered at all. `run_task`/`task_status` only appear when some project has tasks. Only one task runs at a time
-across all projects.
+**Tasks are detected automatically** from the project's own files: `package.json` scripts (npm, pnpm, yarn or bun,
+chosen by lockfile), `deno.json`, Maven (`mvnw`), Gradle (`gradlew`), Cargo, Go, .NET, pytest (uv, poetry or plain),
+Composer, Makefile targets and CMake. A project needs no setup to be built and tested. The approval prompt shows the
+exact command, and for scripts the script text itself, plus which files have uncommitted changes.
 
-## Setup (Windows)
+**What Gemini can't do:** run arbitrary commands, browse the web, commit, push, read files outside the shared folders,
+or read secrets. `.env*`, keys, keystores and SSH, AWS, npm, PyPI, Docker and Terraform credentials are blocked by
+default. It can't change neon-bridge's settings either. Only you can add projects, from your terminal.
 
-1. Install Node.js 20+ and Cloudflare's tunnel client (once):
-   ```
-   winget install --id Cloudflare.cloudflared
-   ```
-2. **Share clean clones, not your working folders.** Local files that were never committed (tool caches, notes,
-   credentials) then can't be exposed at all:
-   ```
-   git clone https://github.com/you/your-repo D:\neon-your-repo
-   cd D:\neon-your-repo && git switch -c neon/work
-   ```
-   Review the model's changes there with `git diff` and commit them yourself.
-3. List your projects in `%USERPROFILE%\.neon-bridge\config.json` (see `bridge.config.example.json`):
-   ```json
-   { "projects": { "my-app": { "path": "D:/neon/my-app", "tasks": { "test": { "command": "npm test" } } } } }
-   ```
-4. Start the bridge:
-   ```
-   node bridge.js                                   # every project in the config
-   node bridge.js --project my-app                  # only this one (repeat --project for several)
-   node bridge.js --project D:\some\other\folder  # share a folder ad hoc (no tasks)
-   ```
-   It prints a URL like `https://random-words.trycloudflare.com/mcp` and an approval code.
-5. In Gemini (web): **Settings → Connected Apps → Add a custom app**, then paste the URL. When the sign-in page opens,
-   type the approval code.
-6. In a chat, mention the app and ask it to work in the project. Gemini asks you to confirm write actions, and the
-   bridge asks you to confirm every task run.
+## Settings file
 
-Press **Ctrl+C** to stop sharing. The tunnel and the server close together.
+`~/.neon-bridge/config.json` (on Windows `%USERPROFILE%\.neon-bridge\config.json`). The commands above edit it for
+you, and a running bridge picks up changes immediately. If an entry is broken, that project is skipped with a
+warning and the rest keep working.
 
-### Quick tunnel vs named tunnel
-
-- `tunnel: "quick"` (default) needs no Cloudflare account. You get a new random URL each run, so you re-add the app
-  in Gemini each time. Registrations and tokens from a previous URL are discarded automatically.
-- `tunnel: "named"` gives you a stable hostname on your own Cloudflare domain. Create a tunnel in the Cloudflare
-  dashboard (Zero Trust → Networks → Tunnels) with a public hostname pointing at `http://127.0.0.1:8787`. Then set
-  `"publicUrl": "https://mcp.example.com"` and put the tunnel token in the `NEON_BRIDGE_TUNNEL_TOKEN` environment
-  variable, never in the config file.
-- `tunnel: "none"` serves on loopback only, for local testing.
-
-## Config reference
+```json
+{
+  "projects": {
+    "my-game": {
+      "path": "D:/code/my-game",
+      "description": "Godot game; work on branch neon/work",
+      "deny": ["assets/private/**"],
+      "tasks": { "export": { "command": "godot --headless --export-release Web build/web", "timeoutSec": 600 } }
+    },
+    "notes": { "path": "D:/code/notes", "readOnly": true }
+  },
+  "workspaces": ["D:/code/experiments"],
+  "deny": ["**/*.sqlite"],
+  "tunnel": "tailscale"
+}
+```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `projects` | `{}` | `name → { path, description, deny, tasks, readOnly }` (or `name → "path"`). Drive roots, your home folder and duplicate folders are refused. Names use letters, digits, `_ . -`. |
-| `project` | — | Shorthand for a single project at this path, using the top-level `tasks`. |
-| `port` | `8787` | Local port (loopback only). |
-| `readOnly` | `false` | Make every project read-only (per project: `projects.<name>.readOnly`). |
-| `tunnel` | `"quick"` | `quick`, `named` or `none`. |
-| `publicUrl` | — | Required for `named`. |
-| `cloudflared` | `"cloudflared"` | Path to the binary if it isn't on PATH. |
-| `deny` | `[]` | Extra glob patterns for **every** project (relative to each root; `**` any depth, `*` one segment). A folder pattern blocks everything inside. Per project: `projects.<name>.deny`. |
-| `projects.<name>.tasks` | `{}` | `name → { command, description, cwd, timeoutSec }`. Commands are yours. The model only picks a name. |
-| `approveTasks` | `true` | Ask in the terminal before each run. |
-| `allowedOrigins` | `["https://gemini.google.com"]` | Browser origins accepted on `/mcp`. Requests with no Origin header (server-to-server) are accepted. |
-| `maxFileBytes` | `2097152` | Largest file the tools read or write. |
+| `projects.<name>` | — | `path` (required), `description`, `deny` (extra glob patterns), `tasks` (`name → command` or `{ command, description, cwd, timeoutSec }`), `readOnly`, `autoTasks` (default `true`) |
+| `workspaces` | `[]` | Folders whose subfolders are each a project (folders starting with `.` are skipped). Entries are a path or `{ path, readOnly, deny, autoTasks }` |
+| `deny` | `[]` | Glob patterns blocked in every project (`**` any depth, `*` within a name). A blocked folder blocks everything inside it |
+| `tunnel` / `publicUrl` | `quick` | See [A permanent link](#a-permanent-link-add-the-app-in-gemini-only-once) |
+| `readOnly` | `false` | Make every project read-only |
+| `approveTasks` | `true` | Ask before each task run |
+| `autoTasks` | `true` | Detect tasks from project files |
+| `port` | `8787` | Local port (loopback only) |
+| `allowedOrigins` | `["https://gemini.google.com"]` | Browser origins accepted on `/mcp` |
+| `maxFileBytes` | `2097152` | Largest file read or written |
+| `cloudflared`, `tailscale`, `ngrok` | program name | Full path, if the program isn't on PATH |
 
-CLI flags override the config: `--project` (name or folder, repeatable), `--config`, `--port`, `--read-only`, `--tunnel`, `--public-url`.
+Start-time flags: `--project <name|folder>` (repeatable; share only these this time), `--read-only`, `--port`,
+`--tunnel`, `--public-url`, `--config <file>`.
 
-## Terms and policy notes
+## Security model
 
-This tool is meant to stay within Google's terms for Gemini and Antigravity, and those terms come first. It's not
-legal advice. Read the current terms yourself.
+- **No inbound connections.** The bridge listens on `127.0.0.1` only, and the tunnel client dials out. There's no port
+  forwarding or firewall change, and your IP isn't revealed. The Host header is checked, which blocks DNS rebinding.
+- **You approve every connection.** Sign-in is OAuth 2.1 with PKCE (S256), `iss` and resource binding, and audience
+  checks on every request. It's gated by a one-time code shown only in your terminal, so knowing the URL isn't
+  enough. Five wrong codes lock approval for 15 minutes. Access tokens last 1 hour and live in memory. Refresh tokens
+  rotate on every use, expire after 30 days, and are stored hashed. Apps can identify themselves by dynamic
+  registration or by a client metadata document. Metadata fetches are https-only, public-address-only (checked at
+  connect time), 16 KB and 5 s at most, with no redirects.
+- **You approve every build.** A build runs project code that Gemini may have edited, so the prompt shows what will
+  run and what changed. Unanswered prompts are declined after 2 minutes. Only one task runs at a time.
+- **Each project has its own jail.** Paths are resolved through symlinks and junctions and must stay inside the
+  project. Windows aliases (`file::$DATA`, trailing dots, `CON`) are refused. The deny list applies to reads, writes,
+  search, listings and diffs. Drive roots, your home folder and neon-bridge's own settings folder can't be shared.
+- **Settings live outside every shared folder**, so Gemini can't widen its own access. Some MCP servers let the model
+  change its allowed folders; neon-bridge deliberately doesn't.
+- **Audit log:** every connection, write, approval and task run goes to `~/.neon-bridge/audit.log` (JSON lines).
+- **Limits:** file edits apply as soon as you confirm them in Gemini, so use git. The tunnel provider terminates TLS
+  and can see the traffic, as with any site behind it.
 
-- **It uses Gemini's own custom-app feature.** Gemini on the web lets you add a remote MCP server by URL. The bridge is
-  such a server, and Gemini is the client. Antigravity's terms likewise allow connecting MCP servers.
-- **No Google credentials are touched.** The bridge never sees, stores or reuses your Google or Antigravity OAuth
-  tokens. Gemini signs in to *the bridge* with the bridge's own OAuth server.
-- **No proxying or modification of the model or the client.** There's no browser automation, no request
-  interception and no calls to Google APIs. The model is used only through Google's interface.
-- **No sharing or reselling.** It's one owner, your own folders, one approval code in your own terminal. Don't hand the URL
-  and code to others.
-- **You stay responsible for what the agent does.** That's why sign-in, every write (confirmed in Gemini) and every
-  build (confirmed in the terminal) need you. The audit log keeps a reviewable record.
-- **Keep secrets out of reach.** Share only the projects you mean to, use clean clones, keep the deny list, and never paste credentials into the chat.
+## Terms and policies
 
-## Security model and limits
+This section isn't legal advice. Google's current terms come first; read them.
 
-- The approval code (about 50 bits) and refresh tokens protect access. Access tokens live only in memory and expire
-  after 1 hour. Refresh tokens rotate on every use, last 30 days, and are stored hashed in `~/.neon-bridge/oauth.json`.
-  Delete that file to revoke every client.
-- **Approving a task means trusting the code in the folder.** A build runs project code (tests, build plugins) that
-  the model may have edited. Read the change summary in the prompt and run `git diff` when unsure.
-- File edits happen immediately (after Gemini's own confirmation). Use a clone on a branch so `git` can undo
-  anything.
-- Cloudflare terminates TLS for the tunnel, so it can see the traffic, the same as for any site behind Cloudflare.
+- It uses **Gemini's own custom-app feature**: Gemini is the MCP client and neon-bridge is a remote MCP server.
+  Antigravity's terms also allow connecting MCP servers.
+- **No Google credentials are touched or reused.** Gemini signs in to *neon-bridge's* own OAuth server.
+- **No automation, interception or proxying** of Gemini or Google's services. The model is used only through
+  Google's own interface.
+- **One person, one bridge.** Each friend runs their own copy on their own PC with their own Google account. Don't
+  share your link or approval code, and don't run one bridge for several people.
+- **You're responsible for what the agent does.** That's why sign-in, file changes and builds all wait for you, and
+  the audit log keeps a record.
+
+## How it was designed
+
+neon-bridge borrows established patterns from tools that solve parts of this problem:
+
+- **Owner-registered roots**, as in the MCP filesystem server's
+  [allowed directories](https://unpkg.com/@modelcontextprotocol/server-filesystem@2.3.0/README.md) and Serena's
+  [registered projects](https://glama.ai/mcp/servers/oraios/serena/tools/activate_project). MCP's own client "roots"
+  mechanism is [deprecated in the 2026-07-28 protocol](https://ruby.sdk.modelcontextprotocol.io/server/roots/), so
+  the server keeps its allow-list itself. Unlike Desktop Commander's
+  [runtime-editable `allowedDirectories`](https://instagit.com/wonderwhy-er/DesktopCommanderMCP/desktop-commander-mcp-alloweddirectories-security/),
+  the model can't change it.
+- **Task providers**, as in [VS Code's task auto-detection](https://code.visualstudio.com/api/extension-guides/task-provider):
+  build and test commands are found from marker files, so no folder layout is assumed.
+- **MCP security guidance**, following the [MCP security best practices](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices.md)
+  and the [OWASP MCP cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/MCP_Security_Cheat_Sheet.html): per-client
+  consent, audience-checked tokens with no token passthrough, least privilege, and no sessions.
+- **Client ID Metadata Documents**, the [MCP-preferred client registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration),
+  with dynamic registration kept as a fallback.
+- **Tunnels.** For stable URLs without a domain, it follows the published comparisons of
+  [Tailscale Funnel, ngrok and Cloudflare Tunnel](https://dev.to/mechcloud_academy/cloudflare-tunnel-vs-ngrok-vs-tailscale-choosing-the-right-secure-tunneling-solution-4inm),
+  using Funnel in [foreground mode](https://tailscale.com/kb/1311/funnel) so the exposure ends with the process.
+- **Prior art:** [mrkaylabs/easy-mcp](https://github.com/mrkaylabs/easy-mcp) (MIT) showed that Gemini's web app can use
+  a local MCP server through a tunnel. neon-bridge is a separate implementation. It adds owner approval for sign-in
+  and builds, a symlink-safe jail and deny list, multiple live projects, and no free-form shell.
 
 ## Development
 
@@ -140,14 +206,8 @@ legal advice. Read the current terms yourself.
 npm test
 ```
 
-Tests use only `node:test`. They cover multi-project routing and isolation, config loading, the path jail (traversal, symlinks and junctions, Windows aliases), every tool,
-and the full OAuth + MCP flow over real HTTP (both legacy `initialize` and 2026-07-28 `server/discover`).
-
-## Credits
-
-Inspired by [mrkaylabs/easy-mcp](https://github.com/mrkaylabs/easy-mcp) (MIT), which showed that Gemini's web app
-could use a local MCP server through a tunnel. neon-bridge is a separate, smaller implementation. It adds owner
-approval for sign-in and builds, a symlink-safe path jail and deny list, and no free-form shell.
+`node:test` only, with no dependencies. Tests cover the jail, every tool, task detection, live project
+registration, workspaces, the CLI, and the full OAuth (DCR + CIMD) and MCP flows over real HTTP.
 
 ## License
 

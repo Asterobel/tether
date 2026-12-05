@@ -8,19 +8,21 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { createServer } = require('../lib/server');
-const { BASE_DENY, DEFAULTS } = require('../lib/config');
+const { loadSettings } = require('../lib/config');
 
 const CODE = 'ABCDE-FGHJK';
 const REDIRECT = 'https://client.example/callback';
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-async function start() {
+async function start(opts = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-srv-'));
   fs.writeFileSync(path.join(root, 'hello.txt'), 'hello world\n');
-  const config = { ...DEFAULTS, projects: [{ name: 'demo', path: root, deny: [...BASE_DENY], tasks: {}, readOnly: false }], port: 0 };
+  const cfgFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-cfg-')), 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ projects: { demo: root } }));
+  const config = loadSettings(['--config', cfgFile, '--tunnel', 'none']);
   let base;
   let code = CODE;
-  const { server } = createServer({ config, stateFile: null, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; } });
+  const { server } = createServer({ config, stateFile: null, approvalCode: () => code, getBase: () => base, onApproved: () => { code = 'ZZZZZ-ZZZZZ'; }, fetchClientMetadata: opts.fetchClientMetadata });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   config.port = server.address().port;
   base = `http://127.0.0.1:${config.port}`;
@@ -153,7 +155,7 @@ test('legacy clients: initialize, notification, tools/list, tools/call', async (
     const list = await rpc(s.base, at, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
     const names = list.json.result.tools.map((t) => t.name);
     assert.ok(names.includes('read_file') && names.includes('edit_file') && names.includes('list_projects'));
-    assert.ok(!names.includes('run_task'), 'no tasks configured');
+    assert.ok(names.includes('run_task') && names.includes('list_tasks'));
     const call = await rpc(s.base, at, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'hello.txt' } } });
     assert.match(call.json.result.content[0].text, /hello world/);
     assert.strictEqual(call.json.result.isError, false);
@@ -199,5 +201,28 @@ test('foreign Host headers and browser origins are refused; GET is 405', async (
     assert.strictEqual(origin.status, 403);
     const get = await http(s.base, '/mcp', { headers: { Authorization: `Bearer ${at}` } });
     assert.strictEqual(get.status, 405);
+  } finally { await s.close(); }
+});
+
+test('apps identified by a client metadata document (CIMD) can connect without registering', async () => {
+  const CID = 'https://gemini.example/oauth/client.json';
+  const s = await start({ fetchClientMetadata: async (url) => ({ client_id: url, client_name: 'Gemini', redirect_uris: [REDIRECT] }) });
+  try {
+    const as = await http(s.base, '/.well-known/oauth-authorization-server');
+    assert.strictEqual(as.json.client_id_metadata_document_supported, true);
+    const verifier = b64url(crypto.randomBytes(32));
+    const params = { client_id: CID, redirect_uri: REDIRECT, response_type: 'code', code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'c' };
+    const pageRes = await http(s.base, '/authorize?' + new URLSearchParams(params));
+    assert.match(pageRes.text, /Gemini/);
+    assert.match(pageRes.text, /return to <b>client\.example<\/b>/);
+    const submit = await http(s.base, '/authorize', { method: 'POST', form: { ...params, approval_code: CODE } });
+    assert.strictEqual(submit.status, 302);
+    const code = new URL(submit.headers.get('location')).searchParams.get('code');
+    const tok = await http(s.base, '/token', { method: 'POST', form: { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: CID, code_verifier: verifier } });
+    assert.strictEqual(tok.status, 200, tok.text);
+    const list = await rpc(s.base, tok.json.access_token, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.ok(list.json.result.tools.length > 5);
+    const bad = await http(s.base, '/authorize?' + new URLSearchParams({ ...params, redirect_uri: 'https://evil.example/cb' }));
+    assert.strictEqual(bad.status, 400);
   } finally { await s.close(); }
 });
