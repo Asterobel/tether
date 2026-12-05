@@ -174,3 +174,23 @@ test('replacing a link removes the old DNS record (only if it points at the old 
   assert.deepStrictEqual(deleted, ['old-tid']);
   assert.ok(!fs.existsSync(oldCred));
 });
+
+test('step 1 (terminal): add a folder, repeat it, then Continue; menu leads with Continue once something is shared', async () => {
+  const cfgFile = path.join(tmp(), 'config.json');
+  const ws = tmp();
+  fs.mkdirSync(path.join(ws, 'a')); fs.mkdirSync(path.join(ws, 'b')); fs.mkdirSync(path.join(ws, '.hidden'));
+  const said = [];
+  const menus = [];
+  const picks = [1, 2, 2, 0]; // first menu: folder of projects; then add-folder-of-projects twice (same folder); then Continue
+  const choose = async (title, items) => { menus.push([title, items.map((i) => i.label)]); return picks.shift(); };
+  const io = { say: (t) => said.push(t), ask: answers(ws, ws.toUpperCase(), ''), choose };
+  // Stop after step 1: step 2's menu throws so the test doesn't need a tunnel.
+  const stop = new Error('stop');
+  const guarded = { ...io, choose: async (t, items) => { if (/Step 2/.test(t)) throw stop; return choose(t, items); } };
+  await assert.rejects(runSetup({ configFile: cfgFile, run: fakeCloudflared(tmp()).run, io: guarded }), (e) => e === stop);
+  assert.deepStrictEqual(menus[0][1], ['Share one project folder', 'Share a folder of projects']);
+  assert.deepStrictEqual(menus[1][1], ['Continue', 'Add a project folder', 'Add a folder of projects']);
+  assert.match(said.join('\n'), /Added .*: 2 projects inside/);
+  assert.match(said.join('\n'), /is already shared/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).workspaces.length, 1);
+});
