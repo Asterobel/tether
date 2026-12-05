@@ -16,6 +16,7 @@ const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
+const { checkForUpdate, installRelease } = require('./lib/update');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe } = require('./lib/policy');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
@@ -223,6 +224,24 @@ async function start(argv) {
   let settings;
   try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
   if (settings.help) { console.log(HELP); return; }
+
+  // Offer a newer release before starting. Interactive terminals only; quiet when offline or unreachable.
+  if (process.stdin.isTTY && settings.updateCheck !== false) {
+    const update = await checkForUpdate({ version: VERSION, root: __dirname });
+    if (update) {
+      const io = createTerminalIO();
+      const answer = (await io.ask(`tether ${update.latest} is available (you have ${update.current}). Update now? [Y/n] `)).trim().toLowerCase();
+      io.close();
+      if (answer !== 'n' && answer !== 'no') {
+        if (installRelease(update.latest)) {
+          console.log(c.green(`Updated to ${update.latest}. Starting it…\n`));
+          const r = require('child_process').spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
+          process.exit(r.status === null ? 1 : r.status);
+        }
+        console.log(c.yellow('The update did not finish; starting the current version.'));
+      }
+    }
+  }
 
   fs.mkdirSync(STATE_DIR, { recursive: true });
 

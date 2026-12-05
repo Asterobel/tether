@@ -28,7 +28,7 @@ Open a new terminal and install tether:
 npm install -g github:Asterobel/tether
 ```
 
-You'll need to be a member of the Asterobel GitHub organization to install it. To update, simply run the same command again.
+Tether checks for updates each time you start it and offers to install them.
 
 ## Getting started
 
@@ -113,7 +113,3 @@ For more detailed logs, check:
 See the [reference documentation](docs/reference.md) for a complete list of commands, configuration options, and details on tether's security model.
 
 Each user should run their own instance of tether and connect using their own Google account. Keep your connection URL and approval code private.
-
-## License
-
-MIT

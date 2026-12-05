@@ -82,6 +82,7 @@ Other keys:
 - `allowedOrigins`: browser origins allowed on `/mcp`, default Gemini's
 - `maxFileBytes`: largest file it will read or write, default 2 MB
 - `cloudflared`, `tailscale`, `ngrok`: full path to the program if it isn't on PATH
+- `updateCheck`: look for a newer release at start (default on; `TETHER_NO_UPDATE_CHECK=1` also turns it off)
 
 ## Tunnels
 
@@ -128,3 +129,5 @@ win.
 ## Development
 
 `npm test`. Uses `node:test`, no dependencies.
+
+Releases: bump `version` in package.json, commit, then `git tag vX.Y.Z` and `git push --tags`. The update check offers the newest `vX.Y.Z` tag. Running from a git checkout skips the check.
