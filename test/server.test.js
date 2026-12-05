@@ -313,3 +313,14 @@ test('request log: one metadata line per request, never tokens or bodies', async
     assert.ok(!text.includes(t.access_token) && !text.includes(t.refresh_token) && !text.includes('hello world'));
   } finally { await s.close(); }
 });
+
+test('401 for a presented token carries error="invalid_token" (RFC 6750), so clients refresh', async () => {
+  const s = await start();
+  try {
+    const bad = await rpc(s.base, 'x'.repeat(43), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
+    assert.strictEqual(bad.status, 401);
+    assert.match(bad.headers.get('www-authenticate'), /error="invalid_token"/);
+    const none = await http(s.base, '/mcp', { method: 'POST', json: {} });
+    assert.doesNotMatch(none.headers.get('www-authenticate'), /error=/);
+  } finally { await s.close(); }
+});
