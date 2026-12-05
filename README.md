@@ -53,8 +53,8 @@ Gemini sees the projects by name, through the `list_projects` tool, and picks on
 folder paths. With a workspace, a new project is just a new folder: create it or `git clone` into it, and Gemini can
 use it a few seconds later.
 
-**Tip:** for work you care about, share a git clone on its own branch. You can then review everything Gemini changed
-with `git diff` and commit it yourself.
+Gemini works directly in the folders you share; there are no copies and no extra folders. Keep projects in git so
+you can review its changes with `git diff` and undo anything with `git restore`.
 
 ## A permanent link (add the app in Gemini only once)
 
