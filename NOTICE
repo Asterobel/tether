@@ -1,0 +1,17 @@
+tether
+Copyright (c) the tether authors. Licensed under the license in LICENSE.
+
+This product includes ideas and ported lists from OpenAI Codex (https://github.com/openai/codex),
+Copyright OpenAI, licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+Upstream commit studied and ported from: dba4920b862478979ea97a4cc77b9e0a4fd8b0af
+(codex-rs/windows-sandbox-rs and codex-rs/shell-command).
+
+  * lib/sandbox/TetherSandbox.cs and lib/sandbox.js: the Windows sandbox design (a write-restricted token whose restricting
+    SIDs are a per-project capability SID, the logon SID and Everyone; a default DACL limited to the logon SID; a private
+    desktop; a kill-on-close job object; inheritable grant/revoke ACEs) follows Codex's "unelevated" Windows sandbox
+    (cap.rs, token.rs, acl.rs, desktop.rs, process.rs). It is rewritten in C# with P/Invoke, not copied.
+  * lib/commands.js: parts of the built-in deny list (forced rm, del /f, URL launches through browsers and explorer, and
+    unwrapping env/sudo-style wrappers) follow is_dangerous_command.rs and windows_dangerous_commands.rs.
+
+Not ported: Codex's elevated setup helper, sandbox user accounts, firewall rules, read-root restrictions and its shell /
+PowerShell script parsers (tether never runs a shell).

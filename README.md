@@ -75,6 +75,8 @@ To disconnect, press `Ctrl+C` in the tether terminal.
 | `tether list` | List shared projects |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |
+| `tether commands` | Show which commands Gemini may run, and your saved rules |
+| `tether sandbox check` | Test the Windows sandbox that commands run in |
 | `tether revoke` | Revoke all Gemini sessions |
 
 Gemini works directly with your local files, so keeping your projects under version control is recommended. You can review changes with `git diff` and revert unstaged changes with `git restore`.
@@ -85,7 +87,7 @@ Gemini only has access to the projects you explicitly share with tether.
 
 It cannot:
 
-- Execute arbitrary shell commands.
+- Run commands you haven't approved. Read-only commands like `git status` run freely; anything else asks you in the tether terminal, and you can choose to always allow it. In auto mode, commands run without asking inside the sandbox, and risky ones (deploys, remote access, credential files, force pushes) are blocked. On Windows, commands run in a sandbox: they can write inside the project but not elsewhere.
 - Access files outside shared directories.
 - Browse the web through tether.
 - Force-push or delete Git branches.

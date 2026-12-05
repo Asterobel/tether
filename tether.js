@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const {
-  loadSettings, resolveProjects, readConfigFile, editConfig, folderProblem, slug, STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
+  loadSettings, resolveProjects, readConfigFile, editConfig, changeCommandRule, folderProblem, slug, STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
 } = require('./lib/config');
 const { createServer, VERSION } = require('./lib/server');
 const { createRegistry } = require('./lib/workspace');
@@ -17,7 +17,9 @@ const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { checkForUpdate, installRelease } = require('./lib/update');
-const { ACTIONS, MODES, VALUES, resolvePolicy, describe } = require('./lib/policy');
+const cmdRules = require('./lib/commands');
+const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
+const { defaultSandbox } = require('./lib/sandbox');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
@@ -30,7 +32,13 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
   tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
   tether approvals [<action> <ask|auto|deny>] [--project <name>]
-                                       Fine-tune one action: edit, branch, commit, push, merge, task
+                                       Fine-tune one action: edit, branch, commit, push, merge, task, command
+  tether commands                 Show the commands Gemini may run (run_command): built-in lists and your saved rules
+  tether commands allow|deny|remove "<rule>" [--project <name>] [--force]
+                                       Rules: "git log" is exact, "mvn test *" is any command starting with mvn test
+  tether sandbox check            Prove the Windows sandbox works (builds its launcher, tests an allowed and a refused write)
+  tether sandbox remove [--project <name>]
+                                       Undo the sandbox's access changes on project folders and delete its temp folders
   tether name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
   tether revoke                   Sign out every connected app (they must approve again)
 
@@ -162,7 +170,10 @@ function commands(cmd, args, file) {
       const f = takeFlags(args, { '--project': 'value' });
       const cfg = readConfigFile(file);
       if (!f._.length) {
-        const show = (label, policy) => console.log(`${label}\n${Object.entries(ACTIONS).map(([k, d]) => `  ${k.padEnd(7)} ${policy[k].padEnd(5)} ${c.dim(d)}`).join('\n')}`);
+        const sandboxOn = defaultSandbox().active({ sandbox: cfg.sandbox || 'auto' });
+        const show = (label, policy) => console.log(`${label}\n${Object.entries(ACTIONS).map(([k, d]) => (k === 'command'
+          ? `  ${k.padEnd(7)} ${commandPolicyLabel(policy[k], sandboxOn)}`
+          : `  ${k.padEnd(7)} ${policy[k].padEnd(5)} ${c.dim(d)}`)).join('\n')}`);
         const top = { mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks };
         show(`Mode: ${cfg.mode || 'ask'}`, resolvePolicy(top));
         for (const [name, p] of Object.entries(cfg.projects || {})) if (p && p.approvals) show(`\nProject ${name}:`, resolvePolicy(top, p.approvals));
@@ -182,6 +193,75 @@ function commands(cmd, args, file) {
         c2.approvals = { ...(c2.approvals || {}), [action]: value };
         return `${action} → ${value} (all projects). A running tether uses it right away.`;
       }));
+      return;
+    }
+    case 'commands': {
+      const [sub, ...rest] = args;
+      const cfg = readConfigFile(file);
+      if (!sub) {
+        const rules = (label, cm) => {
+          const a = cm && Array.isArray(cm.allow) ? cm.allow : [];
+          const d = cm && Array.isArray(cm.deny) ? cm.deny : [];
+          console.log(`${label}${a.length || d.length ? '' : c.dim('  (none)')}`);
+          for (const x of a) console.log(`  ${c.green('allow')} ${x}`);
+          for (const x of d) console.log(`  ${c.red('deny ')} ${x}`);
+        };
+        console.log(c.bold('Read-only commands (run without asking):'));
+        for (const x of cmdRules.READ_ONLY) console.log(`  ${x}`);
+        console.log(`\n${c.bold('Always refused (cannot be overridden):')}`);
+        for (const x of cmdRules.DENY_SUMMARY) console.log(`  ${x}`);
+        console.log(`\n${c.bold('Anything else asks you in this terminal, even in auto mode.')} Saved rules:`);
+        rules('All projects', cfg.commands);
+        for (const [name, p] of Object.entries(cfg.projects || {})) if (p && typeof p === 'object' && p.commands) rules(`Project ${name}`, p.commands);
+        for (const e of cmdRules.commandProblems(cfg.commands)) console.log(c.yellow(`! ${e}`));
+        return;
+      }
+      if (!['allow', 'deny', 'remove'].includes(sub)) fail('Usage: tether commands [allow|deny|remove "<rule>"] [--project <name>] [--force]');
+      const f = takeFlags(rest, { '--project': 'value', '--force': 'bool' });
+      if (f._.length !== 1) fail(`Usage: tether commands ${sub} "<rule>" [--project <name>]${sub === 'remove' ? '' : ' [--force]'}`);
+      const rule = f._[0].trim();
+      const problem = cmdRules.ruleProblem(rule);
+      if (problem) fail(`Bad rule: ${problem}`);
+      if (sub === 'allow') {
+        if (cmdRules.dangerousPrefix(rule) && !f.force) {
+          fail(`"${rule}" would let Gemini run any code through that program (an interpreter, shell or launcher). Allow an exact command instead, e.g. "node build.js", or repeat with --force if you really mean it.`);
+        }
+        const base = cmdRules.parseRule(rule);
+        if (base && cmdRules.builtinDeny(base.fixed)) console.log(c.yellow('Note: that command is always refused by tether; the rule will have no effect.'));
+      }
+      try {
+        const out = changeCommandRule(file, { project: f.project || null, list: sub === 'deny' ? 'deny' : 'allow', rule, remove: false, ...(sub === 'remove' ? { remove: true } : {}) });
+        if (sub === 'remove') {
+          // Remove from the deny list too, so one command clears the rule wherever it is.
+          const again = changeCommandRule(file, { project: f.project || null, list: 'deny', rule, remove: true });
+          console.log(out.changed || again.changed ? `Removed "${rule}"${f.project ? ` from ${out.where}` : ''}.` : `No saved rule "${rule}"${f.project ? ` for ${out.where}` : ''}.`);
+        } else console.log(out.changed ? `Saved ${sub} rule "${rule}"${out.where ? ` for ${out.where}` : ' for all projects'}. A running tether uses it right away.` : `Already saved: "${rule}".`);
+      } catch (e) { fail(e.message); }
+      return;
+    }
+    case 'sandbox': {
+      const [sub, ...rest] = args;
+      const sb = defaultSandbox();
+      if (sub === 'check') {
+        if (!sb.supported()) { console.log('The sandbox is Windows-only for now; on this system commands run without it.'); return; }
+        console.log('Checking the sandbox (the first run builds its launcher; this can take a few seconds)…');
+        return sb.check({ log: (t) => console.log(`  ${t}`) }).then((r) => {
+          console.log(r.ok ? c.green('The sandbox works.') : c.red('The sandbox does not work on this computer. run_command will refuse to run until you fix it or set "sandbox": "off" in the config.'));
+          if (!r.ok) process.exitCode = 1;
+        });
+      }
+      if (sub === 'remove') {
+        const f = takeFlags(rest, { '--project': 'value' });
+        let roots = null;
+        if (f.project) {
+          const p = resolveProjects(readConfigFile(file), loadSettings(['--config', file])).projects.find((x) => x.name.toLowerCase() === f.project.toLowerCase());
+          if (!p) fail(`No project named "${f.project}"`);
+          roots = [p.path];
+        }
+        return sb.remove(roots).then((done) => console.log(done.length ? `Removed the sandbox's access from ${done.length} project${done.length === 1 ? '' : 's'}:\n  ${done.join('\n  ')}` : 'Nothing to remove.'))
+          .catch((e) => fail(e.message));
+      }
+      fail('Usage: tether sandbox check | tether sandbox remove [--project <name>]');
       return;
     }
     case 'name': {
@@ -262,6 +342,7 @@ async function start(argv) {
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});
   const log = (kind, what, detail) => {
     audit({ kind, what, detail });
+    if (kind === 'blocked') { console.log(c.yellow(`${c.dim(time())} ⊘ blocked ${what}${detail ? ` (${detail})` : ''}`)); return; }
     const color = kind === 'auth' ? c.cyan : kind === 'task' ? c.yellow : c.green;
     console.log(`${c.dim(time())} ${color(kind.padEnd(7))} ${what}${detail ? c.dim('  ' + detail) : ''}`);
   };
@@ -272,12 +353,40 @@ async function start(argv) {
   const askNext = () => {
     if (asking || !queue.length) return;
     asking = queue.shift();
-    console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} ${asking.text}\n${c.bold('Type y and press Enter to allow')} (anything else, or 2 minutes of silence, declines):`);
-    asking.timer = setTimeout(() => { console.log(c.dim('  … no answer, declined.')); done(false); }, 120_000);
+    if (asking.cmd) {
+      const o = asking.cmd;
+      const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f]/g, '?');
+      console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} run a command${o.project ? ` in project ${c.bold(clean(o.project))}` : ''}\n  command  ${c.bold(clean(o.command))}\n  cwd      ${clean(o.cwd)}${o.note ? `\n  ${c.yellow('note')}     ${clean(o.note)}` : ''}`);
+      console.log(`${c.bold('[y]')} run once  ${c.bold('[a]')} always allow "${clean(o.exact)}"${o.allowPrefix ? `  ${c.bold('[p]')} always allow "${clean(o.allowPrefix)}"` : ''}  ${c.bold('[n]')} deny   (Enter, anything else, or 2 minutes of silence denies)`);
+    } else console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} ${asking.text}\n${c.bold('Type y and press Enter to allow')} (anything else, or 2 minutes of silence, declines):`);
+    asking.timer = setTimeout(() => { console.log(c.dim('  … no answer, declined.')); done(asking.cmd ? 'deny' : false); }, 120_000);
   };
-  const done = (ok) => { const a = asking; asking = null; clearTimeout(a.timer); audit({ kind: 'approval', what: a.text, detail: ok ? 'allowed' : 'declined' }); a.resolve(ok); askNext(); };
-  rl.on('line', (line) => { if (asking) done(line.trim().toLowerCase() === 'y'); });
+  const done = (result) => {
+    const a = asking; asking = null; clearTimeout(a.timer);
+    audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
+    a.resolve(result); askNext();
+  };
+  rl.on('line', (line) => {
+    if (!asking) return;
+    const ans = line.trim().toLowerCase();
+    if (asking.cmd) done(ans === 'y' ? 'once' : ans === 'a' ? 'exact' : ans === 'p' && asking.cmd.allowPrefix ? 'prefix' : 'deny');
+    else done(ans === 'y');
+  });
   const approve = (text) => new Promise((resolve) => { queue.push({ text, resolve }); askNext(); });
+  const approveCommand = async (text, options = {}) => {
+    const choice = await new Promise((resolve) => { queue.push({ text, resolve, cmd: options }); askNext(); });
+    if (choice !== 'exact' && choice !== 'prefix') return choice;
+    const rule = choice === 'prefix' && options.allowPrefix ? options.allowPrefix : options.exact;
+    if (!rule) return 'once';
+    // The project's own list when it is registered by name; workspace and flag projects have none, so the global list.
+    try {
+      let out;
+      try { out = changeCommandRule(settings.configFile, { project: options.project, list: 'allow', rule }); }
+      catch { out = changeCommandRule(settings.configFile, { project: null, list: 'allow', rule }); }
+      console.log(c.green(`  ✔ saved rule "${rule}" for ${out.where || (options.project ? `${options.project} (all projects)` : 'all projects')}`));
+    } catch (e) { console.log(c.yellow(`  Could not save the rule (${e.message}); it ran once.`)); }
+    return choice;
+  };
 
   let started = false;
   const showProjects = (projects, errors) => {
@@ -290,7 +399,7 @@ async function start(argv) {
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
   const { server, oauth } = createServer({
-    config: settings, registry, log, approve,
+    config: settings, registry, log, approve, approveCommand,
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     requestLog: path.join(STATE_DIR, 'requests.log'),
     approvalCode: () => approvalCode,
@@ -316,6 +425,14 @@ async function start(argv) {
     const live = readConfigFile(settings.configFile);
     const mode = live.mode || 'ask';
     console.log(`  approvals mode ${mode === 'auto' ? c.yellow('auto (nothing is asked)') : 'ask'}  ${c.dim(describe(resolvePolicy({ mode, approvals: live.approvals, approveTasks: live.approveTasks })))}`);
+  }
+  {
+    const live = readConfigFile(settings.configFile);
+    const policy = resolvePolicy({ mode: live.mode, approvals: live.approvals, approveTasks: live.approveTasks });
+    const sb = defaultSandbox();
+    const on = sb.active(settings);
+    console.log(`  command   ${commandPolicyLabel(policy.command, on)}`);
+    console.log(`  sandbox   ${!sb.supported() ? 'Windows-only for now (commands run without one on this system)' : on ? 'on (commands can write only inside the project and a private temp folder)' : 'off ("sandbox": "off")'}`);
   }
   console.log(`  settings  ${settings.configFile}`);
   console.log(`  audit log ${auditFile}`);

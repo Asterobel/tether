@@ -10,7 +10,9 @@ tether add-workspace <folder>  share every folder inside it
 tether remove <name>           stop sharing
 tether list                    show what's shared and the current link
 tether mode ask|auto           approval mode
+tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
 tether approvals               show approvals; or: approvals <action> ask|auto|deny [--project x]
+tether commands                show the command rules; or: commands allow|deny|remove "<rule>" [--project x] [--force]
 tether name <text>             the name Gemini shows for the app
 tether tunnel <kind> [url]     switch tunnel: quick, tailscale, ngrok, named, none
 tether revoke                  sign out every connected app
@@ -21,7 +23,7 @@ Flags when starting: `--project <name|folder>` (only share these this time, repe
 
 ## Approvals
 
-Actions are `edit`, `branch`, `commit`, `push`, `merge` and `task`. Each one is `ask`, `auto` or `deny`.
+Actions are `edit`, `branch`, `commit`, `push`, `merge`, `task` and `command`. Each one is `ask`, `auto` or `deny`.
 
 In `ask` mode (the default) commits, pushes, merges and tasks wait for a "y" in the tether window, and edits and
 branch changes go straight through. In `auto` mode nothing waits. You can override single actions globally or per
@@ -37,6 +39,7 @@ Gemini has its own per-tool permission prompt on top of this. That one's control
 - `git_status`, `git_diff`, `git_log`, `git_branches`, `git_create_branch`, `git_switch_branch`, `git_commit`,
   `git_push`, `git_merge`
 - `list_tasks`, `run_task`, `task_status`
+- `run_command` (see Commands below)
 
 Commits use your own git identity and never include blocked files. Pushes are never forced. A merge that hits
 conflicts is undone and the conflicting files are listed. Switching branches never throws away uncommitted work.
@@ -44,6 +47,108 @@ Git hooks don't run.
 
 Tasks are found automatically from package.json scripts (npm/pnpm/yarn/bun), deno.json, Maven, Gradle, Cargo, Go,
 .NET, pytest (uv, poetry or plain), Composer, Makefile targets and CMake. You can also define your own (below).
+
+## Commands
+
+`run_command` runs one program with arguments in the project folder, for things the other tools can't do
+(builds, scripts, CLIs). It never uses a shell: `&&`, `||`, `;`, `|`, `&`, `>`, `<`, backticks, `$(`, `%`, `^`,
+`!` outside quotes and line breaks are rejected, so Gemini runs commands one at a time. Output is combined stdout and
+stderr; the default timeout is 300 s (max 1800). The environment is passed without `TETHER_TUNNEL_TOKEN` and anything
+named like `*TOKEN*`, `*SECRET*`, `*PASSWORD*` or `*API_KEY*`. Programs are found on PATH, never in the project folder
+by bare name, and a program inside the project always asks, even if a rule matches it.
+
+Each command is decided in this order:
+
+1. Built-in deny: always refused, no prompt, no rule can override it.
+2. Your deny rules.
+3. Built-in read-only list: runs without asking, even in ask mode.
+4. Your allow rules.
+5. Anything else asks in the tether terminal: `[y]` run once, `[a]` always allow this exact command, `[p]` always
+   allow commands starting with its first two words, `[n]` deny. No answer in 2 minutes denies. `[p]` isn't
+   offered for interpreters, shells and launchers (node, python, java, npx, powershell, cmd, bash, env, ...), since
+   a prefix rule there would allow any code.
+
+Rules are strings. `git log` matches exactly those words; `git log *` matches any command starting with them. The
+program name ignores case, directory and `.exe`/`.cmd`/`.bat` (`C:\x\mvn.cmd` matches `mvn`); arguments are
+compared exactly. A quoted `"*"` is a literal asterisk. Rules are saved in the settings file, globally and per
+project (a project adds to the global list):
+
+```json
+{ "commands": { "allow": ["git log *"], "deny": ["mvn deploy *"] },
+  "projects": { "game": { "path": "D:/code/game", "commands": { "allow": ["mvn test *"] } } } }
+```
+
+Manage them with `tether commands`, `tether commands allow "<rule>" [--project x]`, `deny` and `remove`. The CLI
+refuses a prefix rule for an interpreter or launcher (e.g. `node *`) unless you add `--force`.
+
+Built-in read-only: `git status *`, `git log *`, `git diff *`, `git show *`, `git branch` (only with no arguments,
+`-a`, `-v` or `--list`), `git remote -v`, `git rev-parse *`, `node --version`, `npm --version`, `java -version`,
+`java --version`, `mvn -v`, `mvn --version`, `python --version`, `where *`, `which *`. The git ones refuse
+`--output`, `--ext-diff`, `--textconv` and `--no-index`. In a read-only project only these can run.
+
+Built-in deny: `cmd`, `wsl`, `powershell`/`pwsh` unless run with `-File`, `bash`/`sh`/`zsh` unless given a script
+file, `node -e/-p`, `python -c`, `perl -e`, `ruby -e`, `php -r`, `git push --force/-f/--force-with-lease`,
+`git reset --hard`, `git clean`, `git checkout -- / -f / .`, `git restore`, `rm -r`/`rm -f`, `rmdir /s`, `del /s`/`/f`, browsers or `explorer` with a web address, `format`,
+`diskpart`, `shutdown`, `reg`, `netsh`, `curl`, `wget`, `Invoke-WebRequest`, and wrappers like `env` or `xargs` around
+any of these. Running a script file (`node build.js`, `powershell -File build.ps1`) isn't denied; it asks.
+
+Auto mode (`tether mode auto`, or `tether approvals command auto`) doesn't prompt for commands, but only while the
+sandbox is on (see Sandbox below). A command that passes the built-in deny list and your deny rules runs without asking
+unless it is on the auto-blocked list; your allow rules still win over that list, and the built-in deny list can never be
+overridden. Without the sandbox (not Windows, or `"sandbox": "off"`) auto mode falls back to asking, except for commands
+your allow rules or the read-only list already cover. `tether approvals` and the startup banner show which one applies:
+`command  auto (sandboxed, no prompts; risky commands blocked)` or `command  ask (sandbox unavailable)`.
+
+Auto-blocked (refused in auto mode with "Blocked in auto mode: ...", a yellow `⊘ blocked` line in the terminal, and the
+exact `tether commands allow "<rule>"` to run it anyway; ask mode prompts for these as usual):
+
+- remote access and copying off the computer: `ssh`, `scp`, `sftp`, `rsync`, `plink`, `pscp`, `putty`, `telnet`, `nc`/`ncat`/`netcat`, `socat`, `ftp`, `tftp`
+- publishing and deploying: `npm`/`pnpm`/`yarn publish`, `mvn deploy`, `gradle publish*`, `cargo publish`, `twine upload`,
+  `gem push`, `dotnet nuget push`, any `gh`, `docker push`/`login`, `kubectl apply/delete/edit/patch/scale/drain/exec/port-forward`,
+  `helm install/upgrade/uninstall`, `terraform`/`pulumi`/`cdk`/`terragrunt apply/destroy/deploy`, `az`, `aws`, `gcloud`
+- git network and history operations: `git push`, `git remote add/set-url/remove`, `git commit --amend`,
+  `git stash drop/clear`, `git config --global/--system` (use the `git_*` tools for normal git work)
+- tunnels: `cloudflared`, `ngrok`, `tailscale funnel/serve`
+- credential locations outside the project (any argument, resolved against the project folder): `.ssh`, `.aws`, `.azure`,
+  `.config/gcloud`, `.kube`, `.gnupg`, `.docker/config.json`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, tether's own
+  settings folder, the Windows credential stores, browser profiles, and `.env` files
+- flags that switch off safety checks: `--insecure`, `--no-verify`, `--dangerously*`, `--yes-always`, `--unsafe*`,
+  `--allow-root`, `--disable-sandbox`, `--no-sandbox`
+- deleting (`rm`, `rmdir`, `del`, `erase`, `rd`, `shred`, `srm`) anything outside the project, the project folder itself, or a bare `*`
+
+If 3 commands in a row, or 20 in one tether run, are auto-blocked, auto mode for commands pauses (the terminal says so) and
+commands ask until you approve one, which resumes it.
+
+Every `git` run through `run_command` starts with `core.fsmonitor`, hooks, the pager and external diff/textconv helpers
+switched off. A repository whose own config defines something that can run programs (`core.fsmonitor`, `core.pager`,
+`core.sshCommand`, `pager.*`, `diff.*`, `filter.*`, `alias.*`, `include.*`, `merge.*`, `gpg.*`, `credential.*`, ...) is never
+auto-allowed: even `git status` asks, and the prompt says which key it found.
+
+## Sandbox
+
+On Windows, every `run_command` child runs in a sandbox ported from OpenAI Codex's unelevated Windows sandbox (see
+`NOTICE`). Each project gets a random capability SID (`S-1-5-21-...`, kept in `~/.tether/sandbox.json`). The child gets a
+write-restricted token whose restricting SIDs are that SID, your logon SID and Everyone, runs on a private desktop in a job
+object that kills the whole process tree, and can write only where the SID has been granted access: the project folder,
+a private temp folder (`TEMP`/`TMP` point at it), and any folders in `"sandboxWritable"` (for example your Maven or npm
+cache, which builds need). It also cannot write `.git/config` or `.git/hooks`. The launcher is C# built on first use with
+the compiler that ships with Windows (`csc.exe`) into `~/.tether/bin/`, named by the hash of its source and checked against
+a recorded hash before every start.
+
+`"sandbox": "auto"` (default) turns it on for Windows; `"off"` runs commands normally. If setup or the build fails,
+`run_command` refuses to run (it never silently runs unsandboxed): run `tether sandbox check`, which builds the launcher and
+proves that a write into a granted folder works and a write into another folder is refused. On other systems the sandbox is
+not available yet.
+
+Limits: reads are not restricted (a command can still read any file you can), there is no network restriction, and a
+process can still use anything it can reach without writing (GUI, other users' files you can read, the clipboard). It changes
+the ACL of the project folder: the SID gets an inheritable modify entry, and that can take a while on a very large tree the
+first time. Undo it with `tether sandbox remove [--project <name>]`, which revokes the entries, deletes the sandbox temp
+folders and forgets the SIDs. `run_task` (your own configured tasks) is not sandboxed.
+
+A command can read any file you can read, including the ones tether blocks for Gemini's file tools, and a script or
+build tool runs whatever code the project contains. Approving a command, or a rule, means approving what it does.
+Even the read-only git commands show tracked files without the blocked-file filter that `git_diff` has.
 
 ## Settings file
 
@@ -82,6 +187,7 @@ Other keys:
 - `allowedOrigins`: browser origins allowed on `/mcp`, default Gemini's
 - `maxFileBytes`: largest file it will read or write, default 2 MB
 - `cloudflared`, `tailscale`, `ngrok`: full path to the program if it isn't on PATH
+- `sandbox`: `auto` (default) or `off`; `sandboxWritable`: extra folders the sandbox may write to (see Sandbox)
 - `updateCheck`: look for a newer release at start (default on; `TETHER_NO_UPDATE_CHECK=1` also turns it off)
 
 ## Tunnels
