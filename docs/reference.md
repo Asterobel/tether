@@ -8,7 +8,9 @@ tether setup                   rerun setup
 tether add <folder>            share a folder   [--name x] [--read-only] [--description "..."]
 tether add-workspace <folder>  share every folder inside it
 tether remove <name>           stop sharing
-tether list                    show what's shared and the current link
+tether list                    show what's shared (the active project is marked)
+tether use <name>              make a project the active one; every other project is read-only
+tether skills [list|enable <name>|disable <name>]   which skills Gemini may load
 tether mode ask|auto           approval mode
 tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
 tether approvals               show approvals; or: approvals <action> ask|auto|deny [--project x]
@@ -34,7 +36,7 @@ Gemini has its own per-tool permission prompt on top of this. That one's control
 
 ## Tools Gemini gets
 
-- `list_projects`, `list_dir`, `read_file`, `search`
+- `list_projects`, `list_dir`, `read_file`, `search`, `load_skill`
 - `write_file`, `edit_file`, `delete_file`
 - `git_status`, `git_diff`, `git_log`, `git_branches`, `git_create_branch`, `git_switch_branch`, `git_commit`,
   `git_push`, `git_merge`
@@ -180,6 +182,16 @@ Other keys:
 - `tunnel`, `publicUrl`: how Gemini reaches you; setup fills these in
 - `mode`, `approvals`: see above
 - `readOnly`: make everything read-only
+- `active`: the remembered active project (setup, `tether use`). The folder you start tether in wins for that run when
+  it is inside a shared project (deepest match); a `tether use` while running wins until restart. Every other project is read-only (reads,
+  search, `git_status`/`git_diff`/`git_log`, `list_dir` still work; writes, git changes, `run_task` and non-read-only
+  `run_command` are refused with a hint to run `tether use <name>`). With neither a start folder nor `active`: a single shared
+  project is active, with several none is, so all are read-only until you run `tether use`. A read-only project
+  nested inside the active one cannot be written through the active one's file tools
+- `skills`: names of skills Gemini may load (default none). `skillSources`: folders that hold skill folders (default
+  `~/.tether/skills`, `~/.claude/skills`, `~/.claude/plugins/**/skills`). A skill is a folder with `SKILL.md`
+  (`name`, `description` in its frontmatter); Gemini sees only enabled ones, listed in the server instructions, and
+  reads them with `load_skill` (files inside the skill folder only)
 - `appName`: name shown in Gemini. Defaults to your domain (`gemini.example.com` gives `example`), or the PC name
 - `activity`: print a line per action in the tether window (default on)
 - `autoTasks`: detect tasks from project files (default on)

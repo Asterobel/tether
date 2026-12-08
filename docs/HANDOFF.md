@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-05, at 0.10.1 (tag `v0.10.1`).
+Last updated: 2026-12-08, at 0.11.0 (tag `v0.11.0`).
 
 ## What tether is
 
@@ -26,6 +26,9 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/commands.js` | Command parsing (no shell), rule matching, built-in read-only / deny / auto-blocked lists, env scrubbing, PATH lookup |
 | `lib/sandbox.js`, `lib/sandbox/TetherSandbox.cs` | Windows sandbox: state, grants, launcher build (in-box `csc.exe`) and wrapping |
 | `lib/policy.js` | Approval actions (edit, branch, commit, push, merge, task, command), modes (ask, auto), values (ask, auto, deny) |
+| `lib/activity.js` | One event stream for tool calls and log lines: read-only runs collapse into one summary, `subscribe()` for closed events (phase 2 supervisor feed reuses it), terminal renderer |
+| `lib/banner.js` | Ready-line rules: full add steps only when no sign-in or the newest is past 14 days; `h` prints them |
+| `lib/skills.js` | Skill discovery (SKILL.md folders), enabled list, instructions block, `load_skill` text behind a per-skill jail |
 | `lib/oauth.js` | OAuth 2.1 + PKCE, dynamic registration and CIMD, hashed refresh and access tokens, revoke, supersede |
 | `lib/config.js` | Settings file, defaults, project resolution (projects + workspaces), live reload |
 | `lib/jail.js` | Path containment and deny globs for file tools |
@@ -66,6 +69,13 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   lookup also accepts Windows App Execution Aliases (Microsoft Store Python, winget): `stat()` fails on them with
   EACCES, so they were reported as not found.
 
+- **0.11.0 (phase 1 of agent supervision)**: active project (`active` in config, `tether use`; every other project
+  read-only through one access-class gate in `createTools`; `run_task` was missing from the read-only check before);
+  active project resolution: start folder inside a project (deepest) > remembered `active` > single project > none; a live
+  `tether use` (stamps `activeSetAt`) beats the start folder until restart; nested reference projects are protected from
+  writes through the active project (`protectedRoots`); quieter ready line with `h`; activity consolidation (`lib/activity.js`); skills for Gemini (`skills`, `skillSources`,
+  `tether skills`, `load_skill`). The supervisor channel itself is phase 2 and not built.
+
 ## Decisions the owner made (don't relitigate)
 
 - Gemini may commit, push and merge. Approval modes control whether it asks first.
@@ -79,6 +89,10 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 - README is short and plain, written like a person wrote it. Details go in reference.md. No License section in the
   README (LICENSE file stays, MIT).
 - Every user runs their own tether with their own Google account.
+- Only the active project is writable; the rest are read-only references (owner decision, 2026-12). No `active` key: a
+  single project is active, several means none (fail closed). Switching needs `tether use`.
+- Skills are opt-in: none enabled by default; Gemini sees only enabled ones; delivery is tool + instructions, not MCP
+  prompts (Gemini web documents tools and instructions, not prompts).
 
 ## Security model in one place
 
@@ -120,6 +134,19 @@ newest tag to installed copies. A git checkout (the owner's) skips the check and
 global `tether` is `npm link`ed to the checkout.
 
 ## Open items
+
+- **Status (2026-12-08): phase 1 released as 0.11.0 (tag `v0.11.0`).** **Phase 2 (supervisor channel, planned 0.12.0) is next**: loopback
+  listener, `supervise watch|send|answer|pause|resume|status`, `supervisor_inbox` tool, pause enforcement, reuse
+  `activity.subscribe()`, Windows sandbox deny-read ACE on `~/.tether`, and multi-session routing without extra subdomains; design in the research report "Tether agent supervision architecture".
+- Not covered: `run_command` and `run_task` start in the active project's root and can still write into a nested
+  reference project (the sandbox allows the whole project folder). Only the file tools and `git_commit` paths are guarded.
+
+- Phase 1 is unverified on Gemini's side: whether it follows the instructions block and calls `load_skill`, and how it
+  reacts to the `tether use` refusals. The in-place summary line was tested with a fake terminal stream, not on a real TTY.
+- Phase 2: supervisor channel (loopback listener, `supervise watch|send|...`), reusing `activity.subscribe()`.
+- Every new tool must declare `access: read|write|command` in `lib/tools.js` (construction fails otherwise) and get
+  arguments in `WRITE_ARGS` in `test/active.test.js` if it writes.
+- Existing configs with several projects and no `active` are read-only until `tether use <name>` (setup also asks).
 
 - Sandbox first-run grant on very large project trees can be slow (it sets an inheritable ACE). Consider a progress
   line or granting lazily.

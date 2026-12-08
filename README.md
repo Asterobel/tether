@@ -73,6 +73,8 @@ To disconnect, press `Ctrl+C` in the tether terminal.
 | `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
 | `tether remove my-game` | Stop sharing a project |
 | `tether list` | List shared projects |
+| `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
+| `tether skills` | Choose which skills (SKILL.md folders) Gemini may load; none by default |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |
 | `tether commands` | Show which commands Gemini may run, and your saved rules |

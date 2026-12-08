@@ -35,7 +35,7 @@ test('one project: "project" is optional', async () => {
 test('several projects: calls are routed and isolated, read-only is per project', async () => {
   const one = folder({ 'a.txt': 'from one' });
   const two = folder({ 'a.txt': 'from two', 'secret.txt': 's' });
-  const { ws } = workspace({ projects: { one, two: { path: two, deny: ['secret.txt'], readOnly: true, description: 'docs' } } });
+  const { ws } = workspace({ active: 'one', projects: { one, two: { path: two, deny: ['secret.txt'], readOnly: true, description: 'docs' } } });
   assert.match((await ws.call('read_file', { project: 'one', path: 'a.txt' })).text, /from one/);
   assert.match((await ws.call('read_file', { project: 'TWO', path: 'a.txt' })).text, /from two/, 'names match case-insensitively');
   assert.match((await ws.call('read_file', { path: 'a.txt' })).text, /Say which project: one, two/);
@@ -87,8 +87,11 @@ test('detected tasks: package.json scripts appear and need approval; configured 
 });
 
 test('tasks share one job queue across projects', async () => {
-  const { ws } = workspace({ projects: { a: { path: folder(), tasks: { hi: 'node -e "console.log(\'A-ran\')"' } }, b: folder() } });
+  const cfg = { active: 'a', projects: { a: { path: folder(), tasks: { hi: 'node -e "console.log(\'A-ran\')"' } }, b: folder() } };
+  const { ws, registry, file } = workspace(cfg);
   assert.match((await ws.call('run_task', { project: 'a', name: 'hi' })).text, /A-ran/);
+  fs.writeFileSync(file, JSON.stringify({ ...cfg, active: 'b' })); // `tether use b`: b is now the one that can run tasks
+  registry.refresh();
   assert.match((await ws.call('run_task', { project: 'b', name: 'hi' })).text, /Unknown task/);
   assert.match((await ws.call('task_status', { job_id: 'job1' })).text, /A-ran/);
 });

@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const {
-  loadSettings, resolveProjects, readConfigFile, editConfig, changeCommandRule, folderProblem, slug, STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
+  loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug, STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
 } = require('./lib/config');
 const { createServer, VERSION } = require('./lib/server');
 const { createRegistry } = require('./lib/workspace');
@@ -20,6 +20,9 @@ const { checkForUpdate, installRelease } = require('./lib/update');
 const cmdRules = require('./lib/commands');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
 const { defaultSandbox } = require('./lib/sandbox');
+const { createActivity, attachTerminal } = require('./lib/activity');
+const banner = require('./lib/banner');
+const skillsLib = require('./lib/skills');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
@@ -28,7 +31,10 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
   tether add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
   tether remove <name|folder>     Stop sharing a project or workspace
-  tether list                     Show what is shared
+  tether list                     Show what is shared (the active project is marked)
+  tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
+  tether skills [list|enable <name>|disable <name>]
+                                       Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
   tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
   tether approvals [<action> <ask|auto|deny>] [--project <name>]
@@ -138,13 +144,39 @@ function commands(cmd, args, file) {
     case 'list': {
       const settings = loadSettings(['--config', file]);
       const cfg = readConfigFile(file);
-      const { projects, errors } = resolveProjects(cfg, settings);
+      const { projects, errors, active, activeSource } = resolveProjects(cfg, settings);
       if (!projects.length) console.log('Nothing is shared yet. Run: tether add <folder>');
-      for (const p of projects) console.log(`${c.bold(p.name.padEnd(20))} ${p.path}${p.readOnly ? c.yellow('  read-only') : ''}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`);
+      else if (!active) console.log(c.yellow('No active project: start tether in a project folder or run `tether use <name>`. Until then every project is read-only for Gemini.'));
+      for (const p of projects) console.log(`${c.bold(p.name.padEnd(20))} ${p.path}${p.name === active ? c.green(`  active${activeSource === 'cwd' ? ' (this folder)' : activeSource === 'remembered' ? ' (remembered)' : ''}`) : ''}${p.readOnly ? c.yellow('  read-only') : ''}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`);
       for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
       for (const e of errors) console.log(c.yellow(`! ${e}`));
       console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
       console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} → ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
+      return;
+    }
+    case 'use': {
+      if (args.length !== 1) fail('Usage: tether use <name>   (see tether list)');
+      try { console.log(`Active project: ${setActive(file, args[0])}. Every other project is read-only for Gemini. A running tether uses it right away.`); } catch (e) { fail(e.message); }
+      return;
+    }
+    case 'skills': {
+      const [sub, name] = args;
+      const cfg = readConfigFile(file);
+      const sources = Array.isArray(cfg.skillSources) ? cfg.skillSources : skillsLib.defaultSources();
+      if (!sub || sub === 'list') {
+        const found = skillsLib.discover(sources);
+        const on = new Set((Array.isArray(cfg.skills) ? cfg.skills : []).map((n) => n.toLowerCase()));
+        if (!found.length) console.log('No skills found. A skill is a folder with a SKILL.md, inside one of:\n  ' + sources.join('\n  '));
+        for (const sk of found) console.log(`${on.has(sk.name.toLowerCase()) ? c.green('enabled ') : c.dim('        ')} ${c.bold(sk.name.padEnd(28))} ${c.dim(sk.description.slice(0, 80))}`);
+        for (const n of on) if (!found.some((sk) => sk.name.toLowerCase() === n)) console.log(c.yellow(`enabled  ${n}  (folder not found)`));
+        if (found.length) console.log(c.dim('Gemini can load only the enabled ones. Change with: tether skills enable|disable <name>'));
+        return;
+      }
+      if ((sub !== 'enable' && sub !== 'disable') || !name || args.length !== 2) fail('Usage: tether skills [list] | tether skills enable <name> | tether skills disable <name>');
+      try {
+        const r = skillsLib.setEnabled(file, name, sub === 'enable', sources);
+        console.log(r.changed ? `Skill "${r.name}" ${sub}d. A running tether uses it right away.` : `Skill "${r.name}" was already ${sub}d.`);
+      } catch (e) { fail(e.message); }
       return;
     }
     case 'tunnel': {
@@ -340,12 +372,25 @@ async function start(argv) {
 
   const auditFile = path.join(STATE_DIR, 'audit.log');
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});
-  const log = (kind, what, detail) => {
-    audit({ kind, what, detail });
-    if (kind === 'blocked') { console.log(c.yellow(`${c.dim(time())} ⊘ blocked ${what}${detail ? ` (${detail})` : ''}`)); return; }
-    const color = kind === 'auth' ? c.cyan : kind === 'task' ? c.yellow : c.green;
-    console.log(`${c.dim(time())} ${color(kind.padEnd(7))} ${what}${detail ? c.dim('  ' + detail) : ''}`);
+  // One event stream for the screen (and, later, a supervisor feed). audit.log still gets every raw event first.
+  let accessOf = () => undefined; // set once the server (and its tool registry) exists
+  const activity = createActivity({ classify: (name) => accessOf(name) });
+  const logEvent = (kind, what, detail) => activity.publish({ kind: 'log', logKind: kind, name: what, detail: detail || '' });
+  const log = (kind, what, detail) => { audit({ kind, what, detail }); logEvent(kind, what, detail); };
+  const lineFor = (e) => {
+    if (e.type === 'summary') return c.dim(`  · ${new Date(e.lastAt).toLocaleTimeString()} ${e.text}${e.open ? ' …' : ''}`);
+    if (e.kind === 'log') {
+      if (e.logKind === 'blocked') return c.yellow(`${c.dim(time())} ⊘ blocked ${e.name}${e.detail ? ` (${e.detail})` : ''}`);
+      const color = e.logKind === 'auth' ? c.cyan : e.logKind === 'task' ? c.yellow : c.green;
+      return `${c.dim(time())} ${color(e.logKind.padEnd(7))} ${e.name}${e.detail ? c.dim('  ' + e.detail) : ''}`;
+    }
+    const took = e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`;
+    return c.dim(`  · ${new Date(e.at).toLocaleTimeString()} ${e.name}${e.project ? ` [${e.project}]` : ''}${e.target ? ` ${e.target}` : ''} `) + (e.error ? c.yellow(`failed: ${e.error}`) : c.dim(took));
   };
+  attachTerminal(activity, { write: (t) => process.stdout.write(t), isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
+  // Any other console output closes the open summary line first, so nothing is printed on top of it.
+  const rawLog = console.log.bind(console);
+  console.log = (...a) => { activity.flush(); rawLog(...a); };
 
   // Terminal approvals: one question at a time, auto-decline after 2 minutes.
   const queue = [];
@@ -366,8 +411,9 @@ async function start(argv) {
     audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
     a.resolve(result); askNext();
   };
+  let steps = () => {}; // prints the add steps; set once the link is known
   rl.on('line', (line) => {
-    if (!asking) return;
+    if (!asking) { if (line.trim().toLowerCase() === 'h') steps(); return; }
     const ans = line.trim().toLowerCase();
     if (asking.cmd) done(ans === 'y' ? 'once' : ans === 'a' ? 'exact' : ans === 'p' && asking.cmd.allowPrefix ? 'prefix' : 'deny');
     else done(ans === 'y');
@@ -389,16 +435,24 @@ async function start(argv) {
   };
 
   let started = false;
+  // Only the active project is listed: it is the one Gemini can change. The rest stay readable (list_projects).
   const showProjects = (projects, errors) => {
-    console.log(`${started ? `${c.dim(time())} ${c.green('config ')} ` : '  '}${c.bold(`${projects.length} project${projects.length === 1 ? '' : 's'} shared`)}${!started && settings.approveTasks ? c.dim('  (every build/test run needs your approval here)') : ''}`);
-    for (const p of projects) console.log(`    ${c.bold(p.name.padEnd(20))} ${p.path}${p.readOnly ? c.yellow('  read-only') : ''}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`);
+    const active = projects.find((p) => !p.inactive);
+    const from = { cwd: ' (this folder)', remembered: ' (remembered)' }[registry.current().activeSource] || '';
+    const others = projects.length - (active ? 1 : 0);
+    const prefix = started ? `${c.dim(time())} ${c.green('config ')} ` : '  ';
+    if (!projects.length) console.log(`${prefix}${c.bold('no projects shared')}`);
+    else if (active) {
+      console.log(`${prefix}${c.bold('Active:')} ${c.bold(active.name)}${c.dim(from)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}${!started && settings.approveTasks ? c.dim('  (every build/test run needs your approval here)') : ''}`);
+      if (others) console.log(c.dim(`    +${others} more available read-only (tether list)`));
+    } else console.log(`${prefix}${c.yellow(`No active project: start tether in a project folder or run \`tether use <name>\` (all ${projects.length} are read-only for Gemini until then)`)}`);
     for (const e of errors) console.log(c.yellow(`    ! skipped ${e}`));
   };
   const registry = createRegistry(settings, { onChange: (p, e) => { if (started) showProjects(p, e); }, onError: (m) => console.log(c.yellow(m)) });
 
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
-  const { server, oauth } = createServer({
+  const { server, oauth, tools: toolRegistry } = createServer({
     config: settings, registry, log, approve, approveCommand,
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     requestLog: path.join(STATE_DIR, 'requests.log'),
@@ -409,11 +463,11 @@ async function start(argv) {
     onSignedOut: (name) => console.log(c.yellow(`  ○ ${name} signed out (app removed or disconnected in Gemini)`)),
     // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
     // Gemini sent nothing. Turn off with "activity": false in the config.
-    onCall: settings.activity === false ? null : ({ name, project, target, ms, error }) => console.log(
-      c.dim(`  · ${new Date().toLocaleTimeString()} ${name}${project ? ` [${project}]` : ''}${target ? ` ${target}` : ''} `) + (error ? c.yellow(`failed: ${error}`) : c.dim(`${ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`}`))),
+    onCall: ({ name, project, target, ms, error }) => activity.publish({ name, project, target, ms, error }),
     onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
   });
 
+  accessOf = toolRegistry.accessOf;
   server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is tether already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
   await new Promise((r) => server.listen(settings.port, '127.0.0.1', r));
   console.log(`${c.bold('tether')} ${VERSION}`);
@@ -438,29 +492,23 @@ async function start(argv) {
   console.log(`  audit log ${auditFile}`);
   console.log(`  listening http://127.0.0.1:${settings.port} (this PC only)\n`);
 
-  const ago = (t) => {
-    const m = Math.round((Date.now() - t) / 60000);
-    return !t ? 'earlier' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  // The full add steps (URL and approval code). `h` prints them any time.
+  const showSteps = () => {
+    for (const line of banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c })) console.log(line);
   };
+  steps = showSteps;
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
     const known = oauth.connections();
-    if (known.length) {
+    if (banner.needsFullSteps(known)) {
+      console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
+      showSteps();
+    } else {
       // A stored sign-in only proves an app was approved; Gemini never says when an app is removed. "● connected"
       // (printed on actual use) is the real signal, so the banner says "waiting", not "connected".
-      console.log(c.bold(c.green('Ready.')) + ' Waiting for Gemini. Approved before: ' + known.map((k) => `${c.bold(k.name)} (last active ${ago(k.used)})`).join(', '));
-      console.log(c.dim('  Still added in Gemini? Just use it; it reconnects by itself and this window shows "● connected".'));
-      console.log(`  Removed it, or connecting for the first time? Add ${c.bold(`${publicUrl}/mcp`)} in Gemini and enter the code ${c.bold(c.cyan(approvalCode))}`);
-      console.log(c.dim('  (A removed app\'s sign-in ends by itself after 14 days unused. To end it now: tether revoke)'));
-      console.log(c.dim('Add projects any time with: tether add <folder>. Press Ctrl+C to stop sharing.\n'));
-      return;
+      console.log(c.bold(c.green('Ready.')) + banner.readyLine(known).slice('Ready.'.length));
     }
-    console.log(c.bold(c.green('Ready.')) + ' Not connected yet. In Gemini (web): Settings → Connected Apps → Add a custom app, and paste:\n');
-    console.log('    ' + c.bold(`${publicUrl}/mcp`) + '\n');
-    console.log(`When the sign-in page opens, enter the approval code: ${c.bold(c.cyan(approvalCode))}`);
-    if (settings.tunnel === 'quick') console.log(c.dim('This address changes every run. For a permanent one (add the app once): tether setup'));
-    else if (settings.tunnel !== 'none') console.log(c.dim('This address stays the same between runs; an app that already approved reconnects without a new code.'));
     console.log(c.dim('Add projects any time with: tether add <folder>. Press Ctrl+C to stop sharing.\n'));
   }
 
