@@ -26,7 +26,7 @@ test('running header: aligned rows, status, keybar with p pause', () => {
 
 test('paused header: status is "paused" and the keybar offers resume', () => {
   const text = screen.renderHeader({ ...base, paused: true }, t).join('\n');
-  assert.match(text, /ctrl\+c quit\n  \u23f8 paused$/);
+  assert.match(text, /ctrl\+c quit\n\n  \u23f8 paused$/);
   assert.match(text, /\u23f8 paused/);
   assert.match(text, /r resume/);
   assert.doesNotMatch(text, /p pause/);
