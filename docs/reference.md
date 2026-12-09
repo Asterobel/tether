@@ -106,7 +106,7 @@ your allow rules or the read-only list already cover. `tether approvals` and the
 
 Gemini sees the mode in each tool's hints: a write or command tool is marked destructive only when it asks you
 first, so in auto mode (with the sandbox on) none is, and in ask mode commit, push, merge, run_task and run_command
-are. Read tools are never destructive. Gemini caches these hints, so press "Sync schema" after `tether mode ...`.
+are. Read tools are never destructive. Gemini caches these hints and re-syncs on its own (its app page shows "Last synced"); restart tether after `tether mode ...` takes effect there on the next sync, and Disconnect then reconnect in Gemini forces one.
 
 Auto-blocked (refused in auto mode with "Blocked in auto mode: ...", a yellow `⊘ blocked` line in the terminal, and the
 exact `tether commands allow "<rule>"` to run it anyway; ask mode prompts for these as usual):
