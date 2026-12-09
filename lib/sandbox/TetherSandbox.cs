@@ -18,7 +18,8 @@
 //   tether-sandbox deny      --cap <SID> --path <path>                         deny write/delete to the SID (directories inherit)
 //   tether-sandbox deny-read --cap <SID[,SID...]> --path <path>                protected DACL with cap-SID deny + S-1-5-4 XA allow
 //   tether-sandbox unprotect --path <path>                                     restore normal inherited DACL on ~/.tether
-//   tether-sandbox revoke    --cap <SID> --path <dir>                          remove every ACE of the SID from the path
+//   tether-sandbox protect-process --pid <pid>                                 owner-only (INTERACTIVE) DACL on a process object
+//   tether-sandbox revoke    --cap <SID> --path <dir>                        remove every ACE of the SID from the path
 //   tether-sandbox quote -- <args...>                                          print the command line the arguments would get
 // Plain C# 5 so the .NET Framework 4 compiler that ships with Windows can build it.
 using System;
@@ -41,6 +42,29 @@ internal static class TetherSandbox
     private const uint SE_GROUP_ENABLED = 0x00000004, SE_GROUP_LOGON_ID = 0xC0000000;
     private const int WinWorldSid = 1;
     private const string InteractiveSid = "S-1-5-4";
+    // The logon-type SIDs a token carries depending on how its session started: INTERACTIVE (console, RDP), BATCH
+    // (scheduled task), SERVICE, NETWORK (SSH and other network logons), REMOTE INTERACTIVE. The owner's own token holds
+    // one of them enabled; the sandbox token gets every one it has switched to deny-only, so an ACE that needs any of
+    // them in Member_of_Any is true for the owner and false for a sandboxed command, in every kind of session.
+    private static readonly string[] BaseLogonTypeSids = new string[] { "S-1-5-4", "S-1-5-3", "S-1-5-6", "S-1-5-2", "S-1-5-14" };
+    // Test hook: one more SID treated as a logon-type SID (a stand-in for BATCH/SERVICE/NETWORK in tests that cannot get such a token).
+    // Sound by symmetry: whatever is in this list is both accepted by the ACE condition and switched to deny-only in the sandbox token.
+    private static string[] LogonTypeSids
+    {
+        get
+        {
+            string extra = Environment.GetEnvironmentVariable("TETHER_SANDBOX_EXTRA_LOGON_SID");
+            if (string.IsNullOrEmpty(extra) || !Regex.IsMatch(extra, @"^S-1-\d+(-\d+)+$")) return BaseLogonTypeSids;
+            List<string> all = new List<string>(BaseLogonTypeSids); all.Add(extra); return all.ToArray();
+        }
+    }
+
+    private static string LogonTypeCondition()
+    {
+        StringBuilder sb = new StringBuilder("(Member_of_Any {");
+        for (int i = 0; i < LogonTypeSids.Length; i++) { if (i > 0) sb.Append(","); sb.Append("SID(").Append(LogonTypeSids[i]).Append(")"); }
+        return sb.Append("})").ToString();
+    }
     private const uint GENERIC_ALL = 0x10000000, READ_CONTROL = 0x20000;
     private const int GRANT_ACCESS = 1, SET_ACCESS = 2, DENY_ACCESS = 3, REVOKE_ACCESS = 4;
     private const uint OBJECT_INHERIT_ACE = 0x1, CONTAINER_INHERIT_ACE = 0x2;
@@ -149,6 +173,8 @@ internal static class TetherSandbox
     private static extern int SetNamedSecurityInfo(string path, int type, uint info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
     [DllImport("advapi32.dll")]
     private static extern int SetSecurityInfo(IntPtr handle, int type, uint info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")]
@@ -196,7 +222,7 @@ internal static class TetherSandbox
             if (args.Length == 0) { Console.Error.WriteLine("usage: tether-sandbox run|grant|grant-tmp|deny|deny-read|unprotect|revoke|quote ... (see the source header)"); return LauncherError; }
             string cmd = args[0];
             int rest = 1;
-            if (cmd != "run" && cmd != "grant" && cmd != "grant-tmp" && cmd != "deny" && cmd != "deny-read" && cmd != "unprotect" && cmd != "revoke" && cmd != "quote" && cmd != "version")
+            if (cmd != "run" && cmd != "grant" && cmd != "grant-tmp" && cmd != "deny" && cmd != "deny-read" && cmd != "unprotect" && cmd != "protect-process" && cmd != "revoke" && cmd != "quote" && cmd != "version")
             {
                 cmd = "run"; rest = 0;
             }
@@ -204,6 +230,7 @@ internal static class TetherSandbox
             {
                 case "version": Console.Out.WriteLine("tether-sandbox 3"); return 0;
                 case "quote": return Quote(args, rest);
+                case "protect-process": return ProtectProcess(args, rest);
                 case "grant": case "grant-tmp": case "deny": case "deny-read": case "unprotect": case "revoke": return AclCommand(cmd, args, rest);
                 default: return Run(args, rest);
             }
@@ -342,11 +369,17 @@ internal static class TetherSandbox
         }
     }
 
+    /// True when the current token carries at least one enabled logon-type SID, i.e. the owner can be told apart from a
+    /// sandboxed child by the conditional ACEs. A token with none would lock the owner out, so callers refuse then.
     private static bool CurrentProcessHasInteractive()
     {
         IntPtr token;
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token)) throw Fail("OpenProcessToken");
-        try { return HasEnabledSid(token, InteractiveSid); }
+        try
+        {
+            foreach (string s in LogonTypeSids) if (HasEnabledSid(token, s)) return true;
+            return false;
+        }
         finally { CloseHandle(token); }
     }
 
@@ -368,6 +401,112 @@ internal static class TetherSandbox
         finally { LocalFree(sd); }
     }
 
+    // ---- process protection ----
+    // A write-restricted token does not restrict reads, so a sandboxed command running as the same user could
+    // OpenProcess(PROCESS_VM_READ) on tether and scrape its memory (every token). protect-process replaces the target
+    // process object's DACL (kernel object, SE_KERNEL_OBJECT = 6) with: SYSTEM full; the owner full only through a
+    // Conditional ACE that needs INTERACTIVE (S-1-5-4) enabled (sandboxed tokens carry it deny-only); and an OWNER RIGHTS
+    // ACE (S-1-3-4) holding only SYNCHRONIZE, which suppresses the implicit READ_CONTROL/WRITE_DAC owner rights.
+    private const uint PROCESS_ALL = 0x1FFFFF, WRITE_DAC = 0x40000, SE_KERNEL_OBJECT = 6;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenThread(uint access, bool inherit, uint tid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool Thread32First(IntPtr snap, ref THREADENTRY32 te);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool Thread32Next(IntPtr snap, ref THREADENTRY32 te);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct THREADENTRY32 { public uint dwSize, cntUsage, th32ThreadID, th32OwnerProcessID; public int tpBasePri, tpDeltaPri; public uint dwFlags; }
+
+    private static void SetTokenDefaultDacl(uint pid, IntPtr dacl)
+    {
+        IntPtr proc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (proc == IntPtr.Zero) throw Fail("OpenProcess(query " + pid + ")");
+        try
+        {
+            IntPtr token;
+            if (!OpenProcessToken(proc, TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, out token)) throw Fail("OpenProcessToken(" + pid + ")");
+            try
+            {
+                IntPtr buf = Marshal.AllocHGlobal(IntPtr.Size);
+                try
+                {
+                    Marshal.WriteIntPtr(buf, dacl); // TOKEN_DEFAULT_DACL { PACL DefaultDacl }
+                    if (!SetTokenInformation(token, TokenDefaultDacl, buf, IntPtr.Size)) throw Fail("SetTokenInformation(TokenDefaultDacl)");
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            finally { CloseHandle(token); }
+        }
+        finally { CloseHandle(proc); }
+    }
+
+    private static void ProtectThreads(uint pid, IntPtr dacl)
+    {
+        IntPtr snap = CreateToolhelp32Snapshot(0x4, 0); // TH32CS_SNAPTHREAD
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) throw Fail("CreateToolhelp32Snapshot");
+        try
+        {
+            THREADENTRY32 te = new THREADENTRY32();
+            te.dwSize = (uint)Marshal.SizeOf(typeof(THREADENTRY32));
+            if (!Thread32First(snap, ref te)) throw Fail("Thread32First");
+            do
+            {
+                if (te.th32OwnerProcessID != pid) continue;
+                IntPtr th = OpenThread(WRITE_DAC | READ_CONTROL, false, te.th32ThreadID);
+                if (th == IntPtr.Zero) continue; // exited meanwhile
+                try
+                {
+                    int code = SetSecurityInfo(th, (int)SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+                    if (code != 0) throw FailCode("SetSecurityInfo(thread " + te.th32ThreadID + ")", code);
+                }
+                finally { CloseHandle(th); }
+            } while (Thread32Next(snap, ref te));
+        }
+        finally { CloseHandle(snap); }
+    }
+
+    private static int ProtectProcess(string[] args, int start)
+    {
+        List<string> after;
+        Dictionary<string, string> opts = ParseOptions(args, start, out after);
+        uint pid;
+        if (!uint.TryParse(Need(opts, "pid"), out pid) || pid == 0) throw new Exception("bad --pid");
+        // Same refusal as deny-read: without INTERACTIVE the owner would lock itself out of its own process.
+        if (!CurrentProcessHasInteractive())
+            throw new Exception("current session has no logon-type SID (INTERACTIVE, BATCH, SERVICE, NETWORK) enabled; refusing to protect the process");
+        string userSid = CurrentUserSidString();
+        string sddl = "D:P(A;;0x1fffff;;;SY)(XA;;0x1fffff;;;" + userSid + ";" + LogonTypeCondition() + ")(A;;0x100000;;;OW)";
+        IntPtr proc = OpenProcess(WRITE_DAC | READ_CONTROL, false, pid);
+        if (proc == IntPtr.Zero) throw Fail("OpenProcess(" + pid + ")");
+        try
+        {
+            IntPtr sd;
+            uint sdSize;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out sd, out sdSize))
+                throw Fail("ConvertStringSecurityDescriptorToSecurityDescriptor(" + sddl + ")");
+            try
+            {
+                bool present, defaulted;
+                IntPtr dacl;
+                if (!GetSecurityDescriptorDacl(sd, out present, out dacl, out defaulted) || !present) throw Fail("GetSecurityDescriptorDacl");
+                int code = SetSecurityInfo(proc, (int)SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+                if (code != 0) throw FailCode("SetSecurityInfo(process " + pid + ")", code);
+                // Threads (and child processes) are created with the creator token's default DACL. Make it the same
+                // protected DACL so threads created later (libuv pool, workers) are born protected, then cover the
+                // threads that already exist.
+                SetTokenDefaultDacl(pid, dacl);
+                ProtectThreads(pid, dacl);
+            }
+            finally { LocalFree(sd); }
+        }
+        finally { CloseHandle(proc); }
+        return 0;
+    }
+
     // ---- ACLs ----
     private static int AclCommand(string mode, string[] args, int start)
     {
@@ -381,7 +520,7 @@ internal static class TetherSandbox
         {
             // Guard against locking out a non-interactive session (service/SSH) where S-1-5-4 is absent.
             if (!CurrentProcessHasInteractive())
-                throw new Exception("current session does not have INTERACTIVE (" + InteractiveSid + ") enabled; refusing to apply deny-read");
+                throw new Exception("current session has no logon-type SID (INTERACTIVE, BATCH, SERVICE, NETWORK) enabled; refusing to apply deny-read");
             string rawCaps = Need(opts, "cap");
             string[] parts = rawCaps.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0) throw new Exception("missing --cap");
@@ -396,7 +535,7 @@ internal static class TetherSandbox
             string userSid = CurrentUserSidString();
             // Normal interactive owner processes have S-1-5-4 enabled and pass the XA condition;
             // sandboxed children have S-1-5-4 disabled (SE_GROUP_USE_FOR_DENY_ONLY) and are denied by the kernel.
-            sb.Append("(XA;").Append(inh).Append(";FA;;;").Append(userSid).Append(";(Member_of {SID(").Append(InteractiveSid).Append(")}))");
+            sb.Append("(XA;").Append(inh).Append(";FA;;;").Append(userSid).Append(";").Append(LogonTypeCondition()).Append(")");
             sb.Append("(A;").Append(inh).Append(";FA;;;SY)");
             sb.Append("(A;").Append(inh).Append(";FA;;;BA)");
             ApplySddlDacl(path, sb.ToString(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION);
@@ -526,14 +665,16 @@ internal static class TetherSandbox
     }
 
     /// Restricted token: restricting SIDs are [capability, logon, Everyone] at normal Medium integrity,
-    /// with NT AUTHORITY\INTERACTIVE (S-1-5-4) disabled so Conditional Allow ACEs on ~/.tether evaluate FALSE.
+    /// with every logon-type SID (INTERACTIVE, BATCH, SERVICE, NETWORK, REMOTE INTERACTIVE) deny-only so the conditional
+    /// ACEs on ~/.tether and on tether's own process evaluate FALSE for it.
     private static IntPtr MakeRestrictedToken(string capSid)
     {
         IntPtr baseToken;
         uint want = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID | TOKEN_ADJUST_PRIVILEGES;
         if (!OpenProcessToken(GetCurrentProcess(), want, out baseToken)) throw Fail("OpenProcessToken");
         IntPtr groups = IntPtr.Zero, cap = IntPtr.Zero, logon = IntPtr.Zero, everyone = IntPtr.Zero, list = IntPtr.Zero;
-        IntPtr interactive = IntPtr.Zero, disableList = IntPtr.Zero;
+        IntPtr disableList = IntPtr.Zero;
+        List<IntPtr> disabledSids = new List<IntPtr>();
         try
         {
             cap = SidFromString(capSid);
@@ -550,15 +691,25 @@ internal static class TetherSandbox
                 Marshal.WriteIntPtr(list, i * stride, sids[i]);
                 Marshal.WriteInt32(list, i * stride + IntPtr.Size, 0);
             }
+            // Every logon-type SID the owner's token has enabled goes deny-only, whatever kind of session this is.
             uint disableCount = 0;
-            if (HasEnabledSid(baseToken, InteractiveSid))
+            List<IntPtr> present = new List<IntPtr>();
+            try
             {
-                interactive = SidFromString(InteractiveSid);
-                disableList = Marshal.AllocHGlobal(stride);
-                Marshal.WriteIntPtr(disableList, 0, interactive);
-                Marshal.WriteInt32(disableList, IntPtr.Size, 0);
-                disableCount = 1;
+                foreach (string s in LogonTypeSids) if (HasEnabledSid(baseToken, s)) present.Add(SidFromString(s));
+                if (present.Count > 0)
+                {
+                    disableList = Marshal.AllocHGlobal(stride * present.Count);
+                    for (int i = 0; i < present.Count; i++)
+                    {
+                        Marshal.WriteIntPtr(disableList, i * stride, present[i]);
+                        Marshal.WriteInt32(disableList, i * stride + IntPtr.Size, 0);
+                    }
+                    disableCount = (uint)present.Count;
+                }
             }
+            catch { foreach (IntPtr p in present) LocalFree(p); throw; }
+            disabledSids = present;
             IntPtr restricted;
             if (!CreateRestrictedToken(baseToken, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED, disableCount, disableList, 0, IntPtr.Zero,
                 (uint)sids.Length, list, out restricted)) throw Fail("CreateRestrictedToken");
@@ -578,7 +729,7 @@ internal static class TetherSandbox
             if (logon != IntPtr.Zero) Marshal.FreeHGlobal(logon);
             if (everyone != IntPtr.Zero) Marshal.FreeHGlobal(everyone);
             if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
-            if (interactive != IntPtr.Zero) LocalFree(interactive);
+            foreach (IntPtr p in disabledSids) LocalFree(p);
             if (disableList != IntPtr.Zero) Marshal.FreeHGlobal(disableList);
         }
     }

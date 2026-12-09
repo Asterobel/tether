@@ -89,7 +89,7 @@ Gemini works directly with your local files, so keeping your projects under vers
 
 Claude Code (or any local agent) can watch and steer Gemini over a loopback-only supervisor channel: run `tether supervise watch`, `send <text>`, `answer <id> <text>`, `pause [reason]`, `resume`, or `status`. In Claude Code, a single permission rule — `Bash(tether supervise *)` — covers the CLI without extra MCP configuration or tokens in project files. The supervisor listener never passes through the tunnel and cannot approve actions or change tether's config.
 
-You can open more than one tether terminal at the same time in different project folders with no extra subdomains or tunnels. The first terminal runs the tunnel as the hub; additional terminals attach over loopback as worker sessions, each with its own active project, approvals, and dedicated chat URL on the same domain (`/s/<session>/mcp`), while the shared `/mcp` endpoint also routes project-specific calls to the terminal that owns that project.
+You can open more than one tether terminal at the same time. This is on by default; set `"hub": false` in the settings file to turn it off (then a second terminal fails on the busy port, as before 0.12). The first terminal runs the tunnel as the hub and additional terminals attach over loopback as worker sessions, each with its own active project, approvals, and its own chat link on the same domain (`/s/<session>/mcp`). The shared `/mcp` link is served by the first terminal only. A session link works only while that terminal is open, and you add it in Gemini again after the terminal restarts.
 
 ## Security and limitations
 

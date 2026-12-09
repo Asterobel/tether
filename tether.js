@@ -27,6 +27,7 @@ const { createActivity, attachTerminal } = require('./lib/activity');
 const banner = require('./lib/banner');
 const skillsLib = require('./lib/skills');
 const supervisorLib = require('./lib/supervisor');
+const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
@@ -408,7 +409,7 @@ async function runSuperviseCli(args) {
     console.log(`supervisor 127.0.0.1:${s.port}  pid=${s.pid}${s.sessionId ? `  session=${s.sessionId}` : ''}  active=${s.active || '(none)'}`);
     console.log(`pause: ${s.pause.paused ? s.pause.state : 'none'}${s.pause.ownerPaused ? ` (owner: ${s.pause.ownerReason || 'paused'})` : ''}${s.pause.supervisorPaused ? ` (supervisor: ${s.pause.supervisorReason || 'paused'})` : ''}`);
     console.log(`unread: ${s.unread}  open questions: ${s.openQuestions.length}`);
-    for (const q of s.openQuestions) console.log(`  ${q.id}: ${q.question}`);
+    for (const q of s.openQuestions) console.log(`  ${stripControl(q.id)}: ${stripControl(q.question)}`); // Gemini wrote these
     return;
   }
   if (sub === 'send') {
@@ -503,6 +504,20 @@ async function start(argv) {
 
   fs.mkdirSync(STATE_DIR, { recursive: true });
 
+  // Sandboxed commands run as this user and can read other processes' memory unless the process object says no.
+  // Every tether process (hub or worker) protects itself before it holds any token. Commands stay refused if this fails.
+  if (defaultSandbox().active(settings)) {
+    try {
+      await defaultSandbox().protectSelf();
+      // Descriptor files (supervisor*.json, hub.json) are born protected, even while a sandboxed command is running.
+      supervisorLib.setPrivateJsonProtector(defaultSandbox().descriptorProtector());
+    } catch (e) {
+      // The sandbox cannot work in this session, so run_command is refused (ensure() fails the same way) and no sandboxed
+      // child can exist; descriptors fall back to owner-only files and tether itself keeps starting.
+      console.log(c.yellow(`  ! ${e.message}\n    run_command is refused until this works (or set "sandbox": "off").`));
+    }
+  }
+
   // First run: nothing shared yet, so run the guided setup instead of failing.
   if (!settings.only && !resolveProjects(readConfigFile(settings.configFile), settings).projects.length) {
     if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: tether setup');
@@ -523,15 +538,18 @@ async function start(argv) {
   const activity = createActivity({ classify: (name) => accessOf(name) });
   const logEvent = (kind, what, detail) => activity.publish({ kind: 'log', logKind: kind, name: what, detail: detail || '' });
   const log = (kind, what, detail) => { audit({ kind, what, detail }); logEvent(kind, what, detail); };
+  // Every field below can carry text Gemini chose (file names, search terms, error text): strip control characters and
+  // escape sequences before it reaches the terminal. The colours are added after, by tether itself.
   const lineFor = (e) => {
-    if (e.type === 'summary') return c.dim(`  · ${new Date(e.lastAt).toLocaleTimeString()} ${e.text}${e.open ? ' …' : ''}`);
+    const s = stripControl;
+    if (e.type === 'summary') return c.dim(`  · ${new Date(e.lastAt).toLocaleTimeString()} ${s(e.text)}${e.open ? ' …' : ''}`);
     if (e.kind === 'log') {
-      if (e.logKind === 'blocked') return c.yellow(`${c.dim(time())} ⊘ blocked ${e.name}${e.detail ? ` (${e.detail})` : ''}`);
+      if (e.logKind === 'blocked') return c.yellow(`${c.dim(time())} ⊘ blocked ${s(e.name)}${e.detail ? ` (${s(e.detail)})` : ''}`);
       const color = e.logKind === 'auth' ? c.cyan : e.logKind === 'task' ? c.yellow : e.logKind === 'super' ? c.magenta : c.green;
-      return `${c.dim(time())} ${color(e.logKind.padEnd(7))} ${e.name}${e.detail ? c.dim('  ' + e.detail) : ''}`;
+      return `${c.dim(time())} ${color(s(e.logKind).padEnd(7))} ${s(e.name)}${e.detail ? c.dim('  ' + s(e.detail)) : ''}`;
     }
     const took = e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`;
-    return c.dim(`  · ${new Date(e.at).toLocaleTimeString()} ${e.name}${e.project ? ` [${e.project}]` : ''}${e.target ? ` ${e.target}` : ''} `) + (e.error ? c.yellow(`failed: ${e.error}`) : c.dim(took));
+    return c.dim(`  · ${new Date(e.at).toLocaleTimeString()} ${s(e.name)}${e.project ? ` [${s(e.project)}]` : ''}${e.target ? ` ${s(e.target)}` : ''} `) + (e.error ? c.yellow(`failed: ${s(e.error)}`) : c.dim(took));
   };
   attachTerminal(activity, { write: (t) => process.stdout.write(t), isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
@@ -546,10 +564,10 @@ async function start(argv) {
     asking = queue.shift();
     if (asking.cmd) {
       const o = asking.cmd;
-      const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f]/g, '?');
+      const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?'); // visible marker, C0 and C1
       console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} run a command${o.project ? ` in project ${c.bold(clean(o.project))}` : ''}\n  command  ${c.bold(clean(o.command))}\n  cwd      ${clean(o.cwd)}${o.note ? `\n  ${c.yellow('note')}     ${clean(o.note)}` : ''}`);
       console.log(`${c.bold('[y]')} run once  ${c.bold('[a]')} always allow "${clean(o.exact)}"${o.allowPrefix ? `  ${c.bold('[p]')} always allow "${clean(o.allowPrefix)}"` : ''}  ${c.bold('[n]')} deny   (Enter, anything else, or 2 minutes of silence denies)`);
-    } else console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} ${asking.text}\n${c.bold('Type y and press Enter to allow')} (anything else, or 2 minutes of silence, declines):`);
+    } else console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} ${String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?')}\n${c.bold('Type y and press Enter to allow')} (anything else, or 2 minutes of silence, declines):`);
     asking.timer = setTimeout(() => { console.log(c.dim('  … no answer, declined.')); done(asking.cmd ? 'deny' : false); }, 120_000);
   };
   const done = (result) => {
@@ -630,7 +648,8 @@ async function start(argv) {
   // Multi-session routing: if a tether hub is already running for this port/config, attach as a worker session
   // over loopback so the owner can open multiple terminals across projects without extra subdomains or tunnels.
   const explicitPort = argv.includes('--port');
-  const probedHub = await hubLib.probeHub(hubFile);
+  const hubEnabled = settings.hub !== false; // default on; "hub": false means no hub listener, no hub.json, and a second terminal is refused as before 0.12
+  const probedHub = hubEnabled ? await hubLib.probeHub(hubFile) : null;
   const attachAsWorker = !!(probedHub && (!explicitPort || probedHub.desc.mainPort === settings.port));
 
   if (attachAsWorker) {
@@ -675,7 +694,7 @@ async function start(argv) {
     if (reg.sessionUrl) {
       console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub (no extra subdomain or tunnel needed).`);
       console.log(`  Dedicated chat URL: ${c.bold(reg.sessionUrl)}`);
-      if (registry.current().active) console.log(c.dim(`  Shared ${hubPublicUrl}/mcp also routes calls for "${registry.current().active}" here.`));
+      console.log(c.dim('  Only this URL reaches this terminal; the shared /mcp link is served by the hub terminal alone.'));
     } else {
       console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub as session "${sessionId}".`);
     }
@@ -700,7 +719,7 @@ async function start(argv) {
 
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
-  const hub = hubLib.createHub({
+  const hub = !hubEnabled ? null : hubLib.createHub({
     hubFile,
     mainPort: settings.port,
     getPublicUrl: () => publicUrl || `http://127.0.0.1:${settings.port}`,
@@ -716,7 +735,7 @@ async function start(argv) {
       logEvent('config', `sessions: ${sessions.length} open`, workers.length ? workers.map((w) => `${w.id}(${w.project || '-'})`).join(', ') : 'hub only');
     },
   });
-  onActiveChanged = (activeName) => { hub.setLocalProject(activeName); };
+  if (hub) onActiveChanged = (activeName) => { hub.setLocalProject(activeName); };
 
   const { server, oauth, tools: toolRegistry } = createServer({
     config: settings, registry, log, approve, approveCommand, supervisor, hub,
@@ -737,7 +756,7 @@ async function start(argv) {
   accessOf = toolRegistry.accessOf;
   server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is tether already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
   await new Promise((r) => server.listen(settings.port, '127.0.0.1', r));
-  await hub.listen(0);
+  if (hub) await hub.listen(0);
   if (supervisorEnabled) await supervisor.listen(0);
   console.log(`${c.bold('tether')} ${VERSION}`);
   if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
@@ -770,7 +789,7 @@ async function start(argv) {
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
-    hub.writeDescriptor();
+    if (hub) hub.writeDescriptor();
     const known = oauth.connections();
     if (banner.needsFullSteps(known)) {
       console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
@@ -791,7 +810,7 @@ async function start(argv) {
     console.log(c.dim('\nStopping: closing the tunnel and the local server.'));
     if (tunnel) tunnel.stop();
     registry.stop();
-    await hub.close();
+    if (hub) await hub.close();
     await supervisor.close();
     server.close();
     rl.close();

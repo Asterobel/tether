@@ -70,7 +70,7 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
   const port = await freePort();
   const base = `http://${LOOPBACK}:${port}`;
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
-    port, tunnel: 'none', updateCheck: false, projects: { alpha, beta, gamma },
+    port, tunnel: 'none', updateCheck: false, hub: true, projects: { alpha, beta, gamma },
   }));
   fs.writeFileSync(path.join(home, 'usage.json'), JSON.stringify({ gamma: Date.now() - 60_000 }));
 
@@ -189,12 +189,14 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
     assert.strictEqual(wAlpha.json.result.isError, false);
     assert.strictEqual(fs.readFileSync(path.join(alpha, 'a.txt'), 'utf8'), 'from-hub\n');
 
+    // H1: shared /mcp is served by the hub terminal only. Beta is another terminal's project, so the hub refuses the write
+    // (it is a read-only reference here) instead of forwarding it to the worker.
     const wBetaShared = await httpReq(base, '/mcp', {
       method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
-      json: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'beta', path: 'b.txt', content: 'from-worker\n' } } },
+      json: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'beta', path: 'b.txt', content: 'from-worker' } } },
     });
-    assert.strictEqual(wBetaShared.json.result.isError, false);
-    assert.strictEqual(fs.readFileSync(path.join(beta, 'b.txt'), 'utf8'), 'from-worker\n');
+    assert.strictEqual(wBetaShared.json.result.isError, true);
+    assert.ok(!fs.existsSync(path.join(beta, 'b.txt')), 'shared /mcp must not write into another terminal project');
 
     const wGamma = await httpReq(base, '/mcp', {
       method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },

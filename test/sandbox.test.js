@@ -177,7 +177,7 @@ test('sandbox launcher stays Medium integrity and never writes LABEL_SECURITY_IN
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sandbox', 'TetherSandbox.cs'), 'utf8');
   assert.doesNotMatch(src, /\bLABEL_SECURITY_INFORMATION\b/);
   assert.doesNotMatch(src, /\bTokenIntegrityLevel\b/);
-  assert.match(src, /Member_of \{SID\(/);
+  assert.match(src, /Member_of_Any \{/); // the owner-only conditional ACE is keyed on the logon-type SID set, not INTERACTIVE alone
 });
 
 test('sandbox: stateDir (~/.tether) and supervisor.json cannot be read from inside (Windows only)', { skip: !win }, async () => {
