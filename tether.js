@@ -854,12 +854,16 @@ async function start(argv) {
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive,
     };
   };
-  const printHeader = () => {
+  const headerLines = () => {
     let lines = screen.renderHeader(currentModel(), c);
     if (io) {
       if (lines.length > termRows() - 3) lines = lines.filter((l) => l !== ''); // small terminal: drop the spacing
       lines = lines.map((l) => fit(l, cols()));
     }
+    return lines;
+  };
+  const printHeader = () => {
+    const lines = headerLines();
     home.live = false;
     say(lines);
     home.header = io ? lines : [];
@@ -873,20 +877,36 @@ async function start(argv) {
     if (holding) { homeRefreshPending = true; return; }
     homeRefreshPending = false;
     activity.flush();
-    let events = home.events.slice();
+    const header = headerLines();
+    const events = home.events.slice();
+    let first = 0;
+    let rows;
     if (home.trimmed) {
-      // The original header has scrolled away. Leave older events in scrollback and reclaim only
-      // the tail that fits with a fresh header, so subsequent toggles cannot keep scrolling it.
-      let header = screen.renderHeader(currentModel(), c);
-      if (header.length > termRows() - 3) header = header.filter((l) => l !== '');
       const room = Math.max(0, termRows() - 1 - header.length);
       while (sumRows(events) > room && events.length) events.shift();
-      const n = sumRows(events);
-      if (n) process.stdout.write(`\x1b[${n}A\x1b[0J`);
-      home.live = false;
-    } else eraseHome();
-    printHeader();
-    for (const line of events) write(`${line}\n`);
+      rows = sumRows(events);
+    } else {
+      while (first < header.length && header[first] === home.header[first]) first++;
+      if (first === header.length && first === home.header.length) return;
+      rows = sumRows(home.header.slice(first)) + sumRows(events);
+    }
+    const move = rows ? `\x1b[${rows}A` : '';
+    // For equal-height changes, overwrite only changed rows and return to the idle cursor.
+    if (!home.trimmed && home.header.length === header.length && sumRows(home.header) === header.length) {
+      let frame = '';
+      for (let i = first; i < header.length; i++) {
+        if (home.header[i] === header[i]) continue;
+        const up = header.length - i + sumRows(events);
+        frame += `\x1b[${up}A\r\x1b[2K${header[i]}\r\x1b[${up}B`;
+      }
+      process.stdout.write(frame);
+    } else {
+      process.stdout.write(`${move}\x1b[0J${[...header.slice(first), ...events].join('\n')}\n`);
+    }
+    home.header = header;
+    home.events = events;
+    home.trimmed = false;
+    trimHome();
   };
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,

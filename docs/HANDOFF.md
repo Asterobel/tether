@@ -3,7 +3,9 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.3.
+Last updated: 2026-12-09, at 0.15.4.
+
+0.15.4 moves the live state below the shortcut row and removes the extra blank line before shutdown.
 
 ## What tether is
 

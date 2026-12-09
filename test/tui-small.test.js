@@ -176,10 +176,10 @@ test('pause and resume replace the home status without flooding scrollback', asy
       const home = s.lines();
       for (let i = 0; i < 5; i++) {
         s.child.stdin.write('p');
-        await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused header');
+        await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused header');
         assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
         assert.ok(!/super.*owner pause/.test(s.text()), 'no duplicate supervisor output');
-        assert.match(s.vs.visible().join('\n'), /\u23f8.*session:/);
+        assert.match(s.vs.visible().join('\n'), /\u23f8 paused/);
         assert.match(s.vs.visible().join('\n'), /r resume/);
         assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
         s.child.stdin.write('r');
@@ -208,9 +208,9 @@ test('supervisor pause updates the indicator after an overlay closes; owner resu
     await change('/pause');
     assert.strictEqual(blocks(s, 'Session'), 1, 'remote pause leaves help intact');
     await s.key('\x1b', 200);
-    await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused header after help');
+    await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused header after help');
     await s.key('r');
-    assert.match(s.vs.visible().join('\n'), /status.*paused/);
+    assert.match(s.vs.visible().join('\n'), /\u23f8 paused/);
     assert.match(s.vs.visible().join('\n'), /r resume/);
     assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
     await change('/resume');
@@ -236,13 +236,13 @@ test('pause after activity scrolls the header away preserves events and repeated
     }
     await s.until(() => s.lines().some((l) => l.includes('event-24')), 'activity');
     await s.key('p');
-    await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused');
+    await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused');
     const count = s.lines().filter((l) => HOME_HEADER.test(l)).length;
     for (let i = 0; i < 3; i++) {
       await s.key('r');
       await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'running');
       await s.key('p');
-      await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused again');
+      await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused again');
       assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, count);
     }
     for (let i = 0; i < 25; i++) {

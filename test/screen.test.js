@@ -15,10 +15,10 @@ const base = {
 
 test('running header: aligned rows, status, keybar with p pause', () => {
   const text = screen.renderHeader(base, t).join('\n');
-  assert.match(text, /tether 0\.14\.0  \u25cf session: tether/);
+  assert.match(text, /tether 0\.14\.0  session: tether/);
   assert.match(text, /\n {2}project {3}tether {2}D:\\code\\tether {2}\(\+23 read-only\)/);
   assert.match(text, /\n {2}mode {6}auto \u00b7 sandbox on/);
-  assert.match(text, /\n {2}status {4}ready/);
+  assert.match(text, /\n {2}\u25cf ready/);
   assert.match(text, /h help {2}\u00b7 {2}p pause {2}\u00b7 {2}a add folder {2}\u00b7 {2}u switch project {2}\u00b7 {2}ctrl\+c quit/);
   assert.doesNotMatch(text, /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
   assert.doesNotMatch(text, /r resume/);
@@ -26,8 +26,8 @@ test('running header: aligned rows, status, keybar with p pause', () => {
 
 test('paused header: status is "paused" and the keybar offers resume', () => {
   const text = screen.renderHeader({ ...base, paused: true }, t).join('\n');
-  assert.match(text, /\u23f8 session: tether/);
-  assert.match(text, /status {4}paused/);
+  assert.match(text, /ctrl\+c quit\n  \u23f8 paused$/);
+  assert.match(text, /\u23f8 paused/);
   assert.match(text, /r resume/);
   assert.doesNotMatch(text, /p pause/);
 });
@@ -42,7 +42,7 @@ test('not-connected header shows url, code, project, mode and the short keybar',
 
 test('pausing before any app is connected still shows status and the resume key', () => {
   const text = screen.renderHeader({ ...base, connected: false, paused: true }, t).join('\n');
-  assert.match(text, /status {4}paused/);
+  assert.match(text, /\u23f8 paused/);
   assert.match(text, /r resume/);
 });
 

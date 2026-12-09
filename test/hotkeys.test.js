@@ -43,8 +43,8 @@ test('raw hotkeys: h opens help and any key closes it (erased), c prints the con
     assert.match(strip(raw.slice(mark)), /url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/);
     assert.match(strip(raw.slice(mark)), /code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
     child.stdin.write('p');
-    await until(/status\s+paused/);
-    assert.match(strip(raw), /\u23f8 session: proj/);
+    await until(/\u23f8 paused/);
+    assert.match(strip(raw), /\u23f8 paused/);
     assert.match(strip(raw), /r resume/);
     child.stdin.write('\x03'); // ctrl+c in raw mode
     assert.strictEqual(await Promise.race([exited, sleep(10_000).then(() => 'timeout')]), 0);
