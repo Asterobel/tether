@@ -79,6 +79,15 @@ test('a thrown error leaves the alternate screen first, then prints the error on
   assert.strictEqual(count(f.out(), '\x1b[?1049l'), 1, 'still once after the exit event');
 });
 
+test('an unhandled promise rejection also leaves the alternate screen before printing', () => {
+  const f = fakeEnv();
+  make(f).enter();
+  f.proc.emit('unhandledRejection', new Error('rejected'));
+  assert.strictEqual(count(f.out(), '\x1b[?1049l'), 1);
+  assert.strictEqual(f.proc.exitCode, 1);
+  assert.match(f.errors.join('\n'), /rejected/);
+});
+
 test('errors printed while the screen is up are shown in the session and repeated after leaving', () => {
   const f = fakeEnv();
   const shown = [];
