@@ -104,6 +104,10 @@ overridden. Without the sandbox (not Windows, or `"sandbox": "off"`) auto mode f
 your allow rules or the read-only list already cover. `tether approvals` and the startup banner show which one applies:
 `command  auto (sandboxed, no prompts; risky commands blocked)` or `command  ask (sandbox unavailable)`.
 
+Gemini sees the mode in each tool's hints: a write or command tool is marked destructive only when it asks you
+first, so in auto mode (with the sandbox on) none is, and in ask mode commit, push, merge, run_task and run_command
+are. Read tools are never destructive. Gemini caches these hints, so press "Sync schema" after `tether mode ...`.
+
 Auto-blocked (refused in auto mode with "Blocked in auto mode: ...", a yellow `⊘ blocked` line in the terminal, and the
 exact `tether commands allow "<rule>"` to run it anyway; ask mode prompts for these as usual):
 

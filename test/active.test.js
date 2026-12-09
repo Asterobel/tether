@@ -295,17 +295,47 @@ test('a reference project nested in the active project cannot be written through
   assert.match((await ws.call('read_file', { project: 'act', path: 'vendor-ref/n.txt' })).text, /orig/, 'reading is still fine');
 });
 
-// Gemini web groups tools by their annotations, and a missing destructiveHint means "destructive" in MCP,
-// so every read-class tool must say readOnlyHint: true and destructiveHint: false, or it is filed under "Write / delete".
-test('annotations match the access class: read tools are read-only and non-destructive', () => {
-  const { ws } = setup();
-  for (const t of ws.list()) {
-    const a = t.annotations || {};
-    if (ws.accessOf(t.name) === 'read') {
-      assert.strictEqual(a.readOnlyHint, true, `${t.name}: readOnlyHint`);
-      assert.strictEqual(a.destructiveHint, false, `${t.name}: destructiveHint must be false, not missing`);
-    } else {
-      assert.strictEqual(a.readOnlyHint, false, `${t.name}: a write/command tool must not claim readOnlyHint`);
+// Gemini web groups tools by their annotations, and a missing destructiveHint means "destructive" in MCP.
+// destructiveHint says whether the owner is asked first, from the live approval policy of the active project:
+// in auto mode nothing is destructive; in ask mode exactly the tools that prompt the owner are.
+const destructiveOf = (ws) => Object.fromEntries(ws.list().map((t) => [t.name, t.annotations.destructiveHint]));
+const sandboxOn = process.platform === 'win32';
+
+test('annotations: read tools are read-only and never destructive; write tools are not read-only', () => {
+  for (const mode of ['ask', 'auto']) {
+    const { ws } = setup({ mode });
+    for (const t of ws.list()) {
+      const a = t.annotations || {};
+      assert.strictEqual(typeof a.destructiveHint, 'boolean', `${t.name}: destructiveHint must be set`);
+      if (ws.accessOf(t.name) === 'read') {
+        assert.strictEqual(a.readOnlyHint, true, `${t.name}: readOnlyHint`);
+        assert.strictEqual(a.destructiveHint, false, `${t.name}: a read tool is never destructive`);
+      } else assert.strictEqual(a.readOnlyHint, false, `${t.name}: a write/command tool must not claim readOnlyHint`);
     }
   }
+});
+
+test('annotations: auto mode marks nothing destructive (run_command only while the sandbox is on)', () => {
+  const d = destructiveOf(setup({ mode: 'auto' }).ws);
+  for (const [name, v] of Object.entries(d)) assert.strictEqual(v, name === 'run_command' ? !sandboxOn : false, name);
+  const off = destructiveOf(setup({ mode: 'auto', sandbox: 'off' }).ws);
+  assert.strictEqual(off.run_command, true, 'without the sandbox run_command asks, so it is destructive');
+  assert.strictEqual(off.git_push, false);
+});
+
+test('annotations: ask mode marks exactly the tools that prompt the owner', () => {
+  const d = destructiveOf(setup({ mode: 'ask' }).ws);
+  for (const n of ['git_commit', 'git_push', 'git_merge', 'run_task', 'run_command']) assert.strictEqual(d[n], true, n);
+  for (const n of ['write_file', 'edit_file', 'delete_file', 'git_create_branch', 'git_switch_branch']) assert.strictEqual(d[n], false, n);
+  const custom = destructiveOf(setup({ mode: 'ask', approvals: { edit: 'ask', push: 'auto' } }).ws);
+  assert.strictEqual(custom.write_file, true, 'an approvals override that asks makes the tool destructive');
+  assert.strictEqual(custom.git_push, false, 'an approvals override that auto-runs makes it non-destructive');
+});
+
+test('annotations follow a live mode change without a restart', () => {
+  const { ws, file, cfg, registry } = setup({ mode: 'ask' });
+  assert.strictEqual(destructiveOf(ws).git_commit, true);
+  fs.writeFileSync(file, JSON.stringify({ ...cfg, mode: 'auto' }));
+  registry.refresh();
+  assert.strictEqual(destructiveOf(ws).git_commit, false);
 });

@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.13.1 (released on `main`).
+Last updated: 2026-12-09, at 0.13.2 (released on `main`).
 
 ## What tether is
 
@@ -94,6 +94,7 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   - H1: shared `/mcp` never forwards by project; `resolveByProject` is gone. H2: session tokens carry the registration nonce, authorize refuses sessions that are not open, `resolveSession` is exact-id only, the approval page names session and project; after a restart or a new registration, session apps must be added again. H3: `"hub"` config (default `true`; `false` = no hub listener, no `hub.json`). P1: batches go through the same `mcp.dispatch` checks (tested). Tests: `test/hub-security.test.js`, `test/hub.test.js`.
   - P2: ack only for already-returned items, delivery marked only for what fits the reply, full queue refuses new notes (HTTP 429). P3: one authority wording (`AUTHORITY_CONTRACT`) in the `supervisor_inbox` description, the pointer and the instructions. P4: NFKC/zero-width/whitespace/case tolerant neutralization of tags, the note label and the pointer phrase (matched spans only). P5: `lib/termsafe.js stripControl` on watch lines, `supervise status`, activity lines, client names. P6: `createSupervisor` refuses any interface key outside `SUPERVISOR_INTERFACE_KEYS`, activity is reduced to `recent/subscribe`, and the static scan allows only built-ins plus `./termsafe`. Also: wider env scrub (`ACCESS_KEY`, `CRED`, ...), `/events` capped at 8 watchers with slow readers dropped. Tests: `test/review-fixes.test.js`.
 - **0.13.1**: read tools are advertised with `destructiveHint: false`, derived from each tool's `access` class in `lib/workspace.js`. MCP reads a missing `destructiveHint` as true, so Gemini had filed every read tool except `supervisor_inbox` under "Write / delete". Test: `test/active.test.js`, annotations match the access class (it failed first).
+- **0.13.2** (owner decision): `destructiveHint` on write and command tools means "the owner is asked first". It comes from the live approval policy of the active project via `asksOwner` in `lib/tools.js`. In auto mode nothing is destructive; `run_command` is the exception while the sandbox is off, because it then asks. In ask mode exactly the prompting tools are destructive (commit, push, merge, run_task, run_command, plus any `approvals` override set to ask). Read tools are always read-only and non-destructive. Gemini caches the hints, so press "Sync schema" after `tether mode ...`. Tests: `test/active.test.js` (they failed first; a mutated `asksOwner` fails 2).
 
 ## Decisions the owner made (don't relitigate)
 
