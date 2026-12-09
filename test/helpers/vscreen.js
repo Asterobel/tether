@@ -32,6 +32,12 @@ class VScreen {
     else if (final === 'J') { if (n === 0 || params === '') { this.grid[this.r] = this.grid[this.r].slice(0, this.c); for (let k = this.r + 1; k < this.rows; k++) this.grid[k] = ''; } else if (n === 2) this.grid = this.grid.map(() => ''); }
     else if (final === 'K') { if (n === 2) this.grid[this.r] = ''; else this.grid[this.r] = this.grid[this.r].slice(0, this.c); }
   }
+  /** The window was resized: rows are cropped or added, the cursor is kept inside. (tether clears the screen itself.) */
+  resize(rows, columns) {
+    this.rows = rows; this.columns = columns;
+    this.grid = Array.from({ length: rows }, (_, i) => (this.grid[i] || '').slice(0, columns));
+    this.r = Math.min(this.r, rows - 1); this.c = Math.min(this.c, columns);
+  }
   /** Private modes: 1049 is the alternate screen (the main screen is saved and restored untouched), 25 the cursor. */
   mode(param, final) {
     const on = final === 'h';

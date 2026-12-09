@@ -33,6 +33,7 @@ const supervisorLib = require('./lib/supervisor');
 const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
 const { createTheme, GLYPHS, kv, fit, keybar } = require('./lib/ui');
+const listview = require('./lib/listview');
 const screen = require('./lib/screen');
 const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
@@ -739,7 +740,7 @@ async function start(argv) {
   const termRows = () => process.stdout.rows || 24;
   const rowsOfLine = (l) => Math.max(1, Math.ceil(screen.plainLength(l) / cols()));
   const sumRows = (ls) => ls.reduce((n, l) => n + rowsOfLine(l), 0);
-  const home = { live: false, header: [], events: [], trimmed: false, parts: { top: [], footer: [] }, open: null };
+  const home = { dupKey: '', dupN: 0, live: false, header: [], events: [], trimmed: false, parts: { top: [], footer: [] }, open: null };
   const homeRows = () => (home.trimmed ? 0 : sumRows(home.header)) + sumRows(home.events);
   const trimHome = () => {
     while (homeRows() > termRows() - 1 && home.events.length) { home.events.shift(); home.trimmed = true; } // scrolled out of reach
@@ -748,14 +749,24 @@ async function start(argv) {
   // Full screen: events are kept in a list and the whole frame is repainted (changed rows only) through fsx.
   const paintHome = () => {
     if (!fsx.active() || !home.live) return;
+    if (listview.tooSmall(process.stdout)) { fsx.paint(listview.tooSmallFrame(termRows(), cols())); return; }
     const events = home.open ? [...home.events, home.open] : home.events;
     fsx.paint(screen.layoutHome({ ...home.parts, events, rows: termRows(), cols: cols() }));
   };
+  // Identical consecutive event lines (ignoring the clock) become one line with a count.
+  const evKey = (l) => String(l).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/^\s*\d\d:\d\d:\d\d\s+/, '');
+  const pushEvent = (l) => {
+    const k = evKey(l);
+    if (k.trim() && home.events.length && k === home.dupKey) { home.dupN++; home.events[home.events.length - 1] = `${l}${c.dim(` \u00d7${home.dupN}`)}`; return; }
+    home.dupKey = k; home.dupN = 1; home.events.push(l);
+  };
+  // Full-screen screens start on row 1 and end on their last content row; inline ones keep their spacing.
+  const flow = (lines) => (fsx.active() ? screen.trimBlankEdges(lines) : lines);
   const trackFull = (t) => {
     let text = String(t);
     if (text.startsWith('\r\x1b[2K')) { text = text.slice(5); home.open = null; }
     if (text === '') { /* an open line was cleared */ }
-    else if (text.endsWith('\n')) { home.open = null; for (const l of text.slice(0, -1).split('\n')) home.events.push(l); }
+    else if (text.endsWith('\n')) { home.open = null; for (const l of text.slice(0, -1).split('\n')) pushEvent(l); }
     else home.open = text;
     if (home.events.length > 1000) home.events.splice(0, home.events.length - 1000);
     paintHome();
@@ -814,7 +825,12 @@ async function start(argv) {
   const note = (glyph, text) => { const l = screen.statusLine(glyph, text); console.log(io && !fsx.active() ? fit(l, cols()) : l); };
   if (io && fsx.enter()) {
     home.live = true; // the home frame owns the screen from the first line
-    fsx.setRedraw(paintHome);
+    // After a resize (screen already cleared): the approval prompt prints again, or home lays out at the new size.
+    fsx.setRedraw(() => {
+      if (asking && !home.live) { if (asking.shown) process.stdout.write(`${asking.shown.join('\n')}\n`); return; }
+      if (home.ready) home.parts = headerParts();
+      paintHome();
+    });
     home.parts = { top: [], footer: [keybar([['ctrl+c', 'quit']], { theme: c })] }; // until the header is ready
     paintHome();
   }
@@ -827,14 +843,15 @@ async function start(argv) {
   const askNext = () => {
     if (asking || stack.length || !queue.length) return;
     asking = queue.shift();
-    const shown = asking.cmd
+    const shown = flow(asking.cmd
       ? screen.renderApproval(asking.cmd, { theme: c, clean })
-      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String });
+      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String }));
     // On a terminal the prompt replaces the home block and is erased once answered (a one-line result replaces it);
     // other output waits meanwhile. Never truncated: a prompt with a line that would wrap stays in the scrollback.
     const fits = !!io && (fsx.active() || (shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows()));
     if (fits) eraseHome();
     say(shown);
+    asking.shown = shown;
     stack = modal.open(stack, 'approval');
     asking.erase = fits ? shown.length : 0;
     if (io) holding = true;
@@ -859,6 +876,7 @@ async function start(argv) {
   let onActiveChanged = () => {};
   let linked = false; // an app approved or connected during this run
   let conn = () => ({ url: '', dedicatedUrl: '', code: '', known: [], first: true }); // set per run mode
+  let canRotate = () => true; // a hub from an older tether has no new-code route: the key is hidden there
   let rotateCode = async () => {}; // set per run mode: standalone rotates here, a worker asks the hub
   let hubText = '';
   let extraRows = [];
@@ -882,7 +900,7 @@ async function start(argv) {
       paused: !!ps.paused, pausedNote: ps.ownerReason || ps.supervisorReason || '',
       connected: linked || !cn.first || !banner.needsFullSteps(cn.known),
       url: cn.url, code: cn.code, lastActive: cn.known.length ? banner.ago(banner.newest(cn.known)) : '',
-      extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive,
+      extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive, cols: cols(),
     };
   };
   const headerLines = () => {
@@ -898,7 +916,7 @@ async function start(argv) {
     return { top: p.top, footer: p.status ? [p.status, p.keybar] : [p.keybar] };
   };
   const printHeader = () => {
-    if (fsx.active()) { home.parts = headerParts(); paintHome(); return; }
+    if (fsx.active()) { home.ready = true; home.parts = headerParts(); paintHome(); return; }
     const lines = headerLines();
     home.live = false;
     say(lines);
@@ -955,7 +973,9 @@ async function start(argv) {
       dedicatedUrl: current.dedicatedUrl || '',
       code: current.code || '',
       tunnel: settings.tunnel,
+      cols: cols(),
       known: current.known || [],
+      canRotate: canRotate() && !currentModel().connected, // once an app is connected (the header's own signal) a new code is pointless
     };
   };
   const withOverlay = async (kind, fn) => {
@@ -981,15 +1001,18 @@ async function start(argv) {
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
   const showConnect = async () => {
-    const draw = () => screen.renderConnect(connectModel(), c);
+    const draw = () => flow(screen.renderConnect(connectModel(), c));
     if (!io) { say(draw()); return false; }
     let back = false;
-    await withOverlay('connect', () => io.showOverlay(draw(), {
+    let rotating = false;
+    await withOverlay('connect', () => io.showOverlay(draw, {
       closeKeys: ['escape', 'enter'],
       onKey: async (str, key = {}) => {
         if (key.name === 'escape') back = true;
-        if (!key.ctrl && !key.meta && String(str).toLowerCase() === 'r') {
-          try { await rotateCode(); return draw(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); }
+        // One attempt at a time: key repeat while a request is in flight does nothing.
+        if (!key.ctrl && !key.meta && String(str).toLowerCase() === 'r' && connectModel().canRotate && !rotating) {
+          rotating = true;
+          try { await rotateCode(); return draw(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); } finally { rotating = false; }
         }
         return null;
       },
@@ -997,8 +1020,8 @@ async function start(argv) {
     return back;
   };
   const showHelp = async () => {
-    const lines = screen.renderHelp(helpModel(), c);
-    if (!io) { say(lines); return; }
+    const lines = () => flow(screen.renderHelp({ ...helpModel(), cols: cols() }, c));
+    if (!io) { say(lines()); return; }
     for (;;) {
       let openConnect = false;
       await withOverlay('help', () => io.showOverlay(lines, {
@@ -1205,6 +1228,8 @@ async function start(argv) {
       connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
     };
     conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, dedicatedUrl: reg.sessionUrl || '', code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
+    const hubCaps = Array.isArray(curHub.health && curHub.health.capabilities) ? curHub.health.capabilities : [];
+    canRotate = () => hubCaps.includes('rotate-code');
     // The hub owns the code: ask it for a new one; the answer (and the hub's event) update this copy.
     rotateCode = async () => { hubState.approvalCode = await hubLib.rotateApprovalCode(curHub.desc); refreshHome(); };
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
@@ -1222,6 +1247,7 @@ async function start(argv) {
       printHeader();
     };
 
+    if (!canRotate()) note(c.yellow(GLYPHS.err), 'the hub is from an older tether; quit every tether window and start again to update it');
     if (hubState.ready) printReady();
     else if (settings.tunnel !== 'none') console.log(c.dim(`  Starting the ${settings.tunnel} tunnel${GLYPHS.ellipsis}`));
 

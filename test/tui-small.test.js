@@ -73,11 +73,11 @@ test('help (h): any key closes it without leaking, Esc restores home', async () 
   try {
     const home = s.lines();
     await s.key('h');
-    await s.until(() => blocks(s, 'Session') === 1, 'help');
+    await s.until(() => blocks(s, 'Keys') === 1, 'help');
     await s.key('\x1b', 150); // esc closes help; must not pause
     assert.deepStrictEqual(s.lines(), home);
     assert.ok(!/paused/.test(s.text()));
-    await s.key('h'); await s.until(() => blocks(s, 'Session') === 1, 'help again');
+    await s.key('h'); await s.until(() => blocks(s, 'Keys') === 1, 'help again');
     await s.key('\r', 200);
     assert.deepStrictEqual(s.lines(), home);
   } finally { await s.stop(); }
@@ -187,7 +187,7 @@ test('pause and resume replace the home status without flooding scrollback', asy
         assert.deepStrictEqual(s.lines(), home, 'resume restores the original block without scrollback growth');
       }
       await s.key('h');
-      await s.until(() => blocks(s, 'Session') === 1, 'help');
+      await s.until(() => blocks(s, 'Keys') === 1, 'help');
       await s.key('\x1b', 200);
       assert.deepStrictEqual(s.lines(), home, 'overlay restores the updated home');
     } finally { await s.stop(); }
@@ -204,9 +204,9 @@ test('supervisor pause updates the indicator after an overlay closes; owner resu
       assert.strictEqual(r.status, 200);
     };
     await s.key('h');
-    await s.until(() => blocks(s, 'Session') === 1, 'help');
+    await s.until(() => blocks(s, 'Keys') === 1, 'help');
     await change('/pause');
-    assert.strictEqual(blocks(s, 'Session'), 1, 'remote pause leaves help intact');
+    assert.strictEqual(blocks(s, 'Keys'), 1, 'remote pause leaves help intact');
     await s.key('\x1b', 200);
     await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused header after help');
     await s.key('r');
