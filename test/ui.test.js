@@ -46,6 +46,13 @@ test('every event line uses the same gutter and HH:MM:SS clock', () => {
   assert.strictEqual(ui.duration(1400), '1.4s');
 });
 
+test('stamp is plain by default and dims only the clock when given a theme', () => {
+  const at = new Date(2026, 11, 9, 2, 18, 4).getTime();
+  assert.strictEqual(ui.stamp(at, '\u203a', 'read_file'), '  02:18:04  \u203a  read_file');
+  assert.strictEqual(ui.stamp(at, '\u203a', 'read_file', ui.createTheme(true)), '  \x1b[2m02:18:04\x1b[0m  \u203a  read_file');
+  assert.strictEqual(ui.stamp(at, '\u203a', 'read_file', ui.createTheme(false)), '  02:18:04  \u203a  read_file');
+});
+
 test('keybar joins pairs with the separator', () => {
   const t = ui.createTheme(false);
   assert.strictEqual(ui.keybar([['h', 'help'], ['p', 'pause']], { theme: t }), '  h help  \u00b7  p pause');

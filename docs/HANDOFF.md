@@ -3,7 +3,9 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.6.
+Last updated: 2026-12-09, at 0.15.7.
+
+0.15.7 adds a connect submenu with reliable help/Esc navigation in both hub-worker and standalone modes, and restores dim timestamps/durations plus per-event accent colours.
 
 0.15.6 caps chooser windows at twelve items, leaves space for the shell prompt and separates controls from list navigation hints.
 
@@ -62,6 +64,8 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+- **0.15.7**: The `c` connect submenu reads the initialized per-mode connection model instead of reaching into later block-scoped hub or standalone variables. Hub workers show their dedicated session URL; standalone mode shows the shared URL. Fake-TTY tests cover direct connect and `h` → `c` → Esc → Esc in both modes, including exact home-screen restoration. Event lines dim clocks and durations, with cyan reads/summaries/auth, green writes/git/tasks, magenta supervisor lines and yellow blocks/errors; plain `stamp()` and `NO_COLOR`/`TERM=dumb`/non-TTY output stay unstyled.
 
 - **0.15.3**: Pause/resume refreshes the live home region instead of appending headers and duplicate event lines. Running uses steady green `●`; paused uses steady yellow `⏸` with a plain `paused` status and only the `r resume` hint. Supervisor changes defer redraw while an overlay owns the screen. Audit records and supervisor events remain intact; piped owner commands print one status line. Regression tests replay repeated toggles and remote pauses into small virtual terminals.
 

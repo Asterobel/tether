@@ -8,49 +8,94 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { VScreen } = require('./helpers/vscreen');
 
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const strip = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
 
-test('raw hotkeys: h opens help and any key closes it (erased), c prints the connect block, p pauses, ctrl+c quits', async () => {
+async function checkHotkeys(hub) {
+  const mode = hub ? 'hub worker' : 'standalone';
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-hk-'));
-  const home = path.join(root, 'home');
+  const homeDir = path.join(root, 'home');
   const proj = path.join(root, 'proj');
-  fs.mkdirSync(home); fs.mkdirSync(proj);
+  fs.mkdirSync(homeDir); fs.mkdirSync(proj);
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, LOOPBACK, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, tunnel: 'none', updateCheck: false, sandbox: 'off', projects: { proj } }));
-  const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], { cwd: proj, env: { ...process.env, TETHER_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
+  fs.writeFileSync(path.join(homeDir, 'config.json'), JSON.stringify({ port, tunnel: 'none', updateCheck: false, sandbox: 'off', hub, projects: { proj } }));
+  const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], { cwd: proj, env: { ...process.env, TETHER_HOME: homeDir }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const vs = new VScreen({ rows: 30, columns: 100 });
   let raw = '';
-  child.stdout.on('data', (d) => { raw += d; });
+  child.stdout.on('data', (d) => { raw += d; vs.write(d.toString()); });
   child.stderr.on('data', (d) => { raw += d; });
   const exited = new Promise((r) => child.on('exit', (c) => r(c)));
-  const until = async (re, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(strip(raw))) return; await sleep(50); } assert.fail(`timeout waiting for ${re}\n${strip(raw)}`); };
+  const until = async (re, ms = 20_000, sliceFrom = 0) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const text = strip(raw.slice(sliceFrom));
+      if (re.test(text)) return text;
+      await sleep(50);
+    }
+    assert.fail(`${mode}: timeout waiting for ${re}\n${strip(raw.slice(sliceFrom))}`);
+  };
+  const lines = () => vs.all().filter(Boolean);
+  const visible = () => vs.visible().join('\n');
   try {
     await until(/\bmode\s+\S/);
-    assert.match(strip(raw), /h help {2}· {2}a add folder {2}· {2}ctrl\+c quit/);
+    await sleep(200);
+    assert.match(strip(raw), /h help.*a add folder.*ctrl\+c quit/);
+    const home = lines();
+
     const before = raw.length;
     child.stdin.write('h'); // one keystroke, no Enter
-    await until(/Session[\s\S]*any key/);
+    await until(/Session[\s\S]*esc back/, 20_000, before);
     assert.match(strip(raw), /supervisor\s+127\.0\.0\.1:\d+/);
     assert.match(strip(raw), /config\s+\S+config\.json/);
-    child.stdin.write('x'); // any key closes
+    child.stdin.write('\x1b'); // esc closes help
     await sleep(200);
     assert.match(raw.slice(before), /\x1b\[\d+A\x1b\[0J/, 'the overlay is erased with cursor-up + clear');
+    assert.deepStrictEqual(lines(), home, `${mode}: Esc restores home after help`);
+
     const mark = raw.length;
     child.stdin.write('c');
-    await sleep(300);
-    assert.match(strip(raw.slice(mark)), /url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/);
-    assert.match(strip(raw.slice(mark)), /code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
+    const connectText = await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, mark);
+    assert.match(connectText, /code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
+    if (hub) assert.match(connectText, /dedicated\s+http:\/\/127\.0\.0\.1:\d+\/s\/[^/\s]+\/mcp/);
+    else assert.doesNotMatch(connectText, /dedicated/);
+    assert.doesNotMatch(connectText, /ReferenceError|currentCode|publicUrl/);
+    child.stdin.write('\r');
+    await sleep(200);
+    assert.deepStrictEqual(lines(), home, `${mode}: Enter closes connect without stray overlays`);
+
+    const helpMark = raw.length;
+    child.stdin.write('h');
+    await until(/Session[\s\S]*esc back/, 20_000, helpMark);
+    const nestedMark = raw.length;
+    child.stdin.write('c');
+    await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, nestedMark);
+    const backMark = raw.length;
+    child.stdin.write('\x1b');
+    await until(/Session[\s\S]*esc back/, 20_000, backMark);
+    assert.match(visible(), /Session[\s\S]*esc back/, `${mode}: Esc from connect returns to help`);
+    assert.doesNotMatch(visible(), /\bConnect\b/);
+    child.stdin.write('\x1b');
+    await sleep(200);
+    assert.deepStrictEqual(lines(), home, `${mode}: second Esc restores home without stray overlays`);
+    assert.doesNotMatch(visible(), /\bConnect\b|\bSession\b/);
+
     child.stdin.write('p');
     await until(/\u23f8 paused/);
     assert.match(strip(raw), /\u23f8 paused/);
     assert.match(strip(raw), /r resume/);
     child.stdin.write('\x03'); // ctrl+c in raw mode
-    assert.strictEqual(await Promise.race([exited, sleep(10_000).then(() => 'timeout')]), 0);
+    assert.strictEqual(await Promise.race([exited, sleep(10_000).then(() => 'timeout')]), 0, `${mode}: Ctrl+C exits cleanly`);
   } finally {
     child.kill('SIGKILL');
     await sleep(300);
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
+}
+
+test('raw hotkeys: h opens help and esc closes it (erased), c opens connect, p pauses, ctrl+c quits', async () => {
+  await checkHotkeys(true);
+  await checkHotkeys(false);
 });

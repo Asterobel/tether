@@ -828,7 +828,7 @@ async function start(argv) {
   let started = false;
   let onActiveChanged = () => {};
   let linked = false; // an app approved or connected during this run
-  let conn = () => ({ url: '', code: '', known: [], first: true }); // set per run mode
+  let conn = () => ({ url: '', dedicatedUrl: '', code: '', known: [], first: true }); // set per run mode
   let hubText = '';
   let extraRows = [];
 
@@ -911,6 +911,14 @@ async function start(argv) {
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
   });
+  const connectModel = () => {
+    const current = conn();
+    return {
+      url: current.url || `http://127.0.0.1:${settings.port}/mcp`,
+      dedicatedUrl: current.dedicatedUrl || '',
+      code: current.code || '',
+    };
+  };
   const withOverlay = async (kind, fn) => {
     stack = modal.open(stack, kind);
     eraseHome();
@@ -933,15 +941,39 @@ async function start(argv) {
     if (i < 0) return;
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
-  const showHelp = () => {
+  const showConnect = async ({ returnToHelp = false } = {}) => {
+    const lines = screen.renderConnect(connectModel(), c);
+    if (!io) { say(lines); return false; }
+    let back = false;
+    await withOverlay('connect', () => io.showOverlay(lines, {
+      closeKeys: returnToHelp ? ['escape'] : ['enter'],
+      onKey: (_, key = {}) => {
+        if (returnToHelp && key.name === 'escape') back = true;
+      },
+    }));
+    return back;
+  };
+  const showHelp = async () => {
     const lines = screen.renderHelp(helpModel(), c);
     if (!io) { say(lines); return; }
-    return withOverlay('help', () => io.showOverlay(lines, { anyKey: true }));
+    for (;;) {
+      let openConnect = false;
+      await withOverlay('help', () => io.showOverlay(lines, {
+        closeKeys: ['escape', 'enter', 'q', 'h', 'c'],
+        onKey: (str, key = {}) => {
+          const k = (key.name || str || '').toLowerCase();
+          if (k === 'c') openConnect = true;
+        },
+      }));
+      if (!openConnect) break;
+      const goBack = await showConnect({ returnToHelp: true });
+      if (!goBack) break;
+    }
   };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
     if (action === 'help') return showHelp();
-    if (action === 'connect') { steps(); return; }
+    if (action === 'connect') return showConnect({ returnToHelp: false });
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
     if (action === 'pause') {
@@ -1134,7 +1166,7 @@ async function start(argv) {
       say(['', ...banner.addSteps({ publicUrl: hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`, code: hubState.approvalCode, tunnel: settings.tunnel, known: hubState.connections, c }), '']);
     };
     steps = showSteps;
-    conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
+    conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, dedicatedUrl: reg.sessionUrl || '', code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
     if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'chat url' : 'dedicated', reg.sessionUrl]];
 
@@ -1280,7 +1312,7 @@ async function start(argv) {
     say(['', ...banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c }), '']);
   };
   steps = showSteps;
-  conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, code: approvalCode, known: oauth.connections(), first: true });
+  conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, dedicatedUrl: '', code: approvalCode, known: oauth.connections(), first: true });
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);

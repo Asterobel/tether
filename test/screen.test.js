@@ -131,6 +131,33 @@ test('line mode (piped stdin): h is help now, c is connect, pause keeps its reas
   assert.strictEqual(l('a'), null);
 });
 
+test('event lines dim clocks/durations and use accent colours when colour is on', () => {
+  const at = new Date(2026, 11, 9, 2, 18, 11).getTime();
+  const on = createTheme(true);
+  const f = (e) => screen.formatEvent(e, { theme: on, strip: String, now: at });
+  const clock = '\x1b[2m02:18:11\x1b[0m';
+  assert.strictEqual(
+    f({ name: 'read_file', target: 'lib/hub.js', ms: 18, at }),
+    `  ${clock}  \x1b[2m\u203a\x1b[0m  \x1b[36mread_file\x1b[0m  lib/hub.js\x1b[2m  18ms\x1b[0m`,
+  );
+  assert.strictEqual(
+    f({ type: 'summary', lastAt: at, text: 'read_file x3', open: false }),
+    `  ${clock}  \x1b[2m\u203a\x1b[0m  \x1b[36mread_file x3\x1b[0m`,
+  );
+  assert.strictEqual(
+    f({ kind: 'log', logKind: 'auth', name: 'app approved', detail: 'device code' }),
+    `  ${clock}  \x1b[36m\u2713\x1b[0m  \x1b[36mauth  app approved\x1b[0m\x1b[2m  device code\x1b[0m`,
+  );
+  assert.match(f({ name: 'edit_file', target: 'a.js', ms: 2, at }), /\x1b\[32medit_file\x1b\[0m/);
+  assert.match(f({ name: 'write_file', target: 'a.js', ms: 2, at }), /\x1b\[32mwrite_file\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'git', name: 'commit abc', detail: '2 files' }), /\x1b\[32mgit {2}commit abc\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'task', name: 'npm test', detail: 'passed' }), /\x1b\[32mtask {2}npm test\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'super', name: 'pause owner pause' }), /\x1b\[35msuper {2}pause owner pause\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'blocked', name: 'curl x', detail: 'not allowed' }), /\x1b\[33mblocked {2}curl x {2}not allowed\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'config', name: 'reloaded' }), /\x1b\[2mconfig {2}reloaded\x1b\[0m/);
+  assert.match(f({ name: 'run_command', error: 'boom', at }), /\x1b\[33mrun_command\x1b\[0m.*\x1b\[33mfailed: boom\x1b\[0m/);
+});
+
 test('event lines share one layout: HH:MM:SS, one glyph, no dim middle dot', () => {
   const at = new Date(2026, 11, 9, 2, 18, 11).getTime();
   const strip = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');

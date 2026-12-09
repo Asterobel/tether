@@ -235,9 +235,9 @@ test('P5: activity lines in the owner terminal drop control sequences that Gemin
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   try {
-    const end = Date.now() + 15_000;
+    const end = Date.now() + 20_000;
     let code = null;
-    while (Date.now() < end && !code) { const m = /\bcode\s+([A-Z0-9-]+)/.exec(out.replace(/\x1b\[[0-9;]*m/g, '')); if (m && /\bmode\s+\S/.test(out)) code = m[1]; else await sleep(100); }
+    while (Date.now() < end && !code) { const clean = out.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ''); const m = /\bcode\s+([A-Z0-9-]+)/.exec(clean); if (m && /\bmode\s+\S/.test(clean)) code = m[1]; else await sleep(100); }
     assert.ok(code, out);
     const base = `http://${LOOPBACK}:${port}`;
     const token = await oauthConnect(base, code);

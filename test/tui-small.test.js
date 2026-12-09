@@ -74,11 +74,11 @@ test('help (h): any key closes it without leaking, Esc restores home', async () 
     const home = s.lines();
     await s.key('h');
     await s.until(() => blocks(s, 'Session') === 1, 'help');
-    await s.key('p', 150); // closes help; must not pause
+    await s.key('\x1b', 150); // esc closes help; must not pause
     assert.deepStrictEqual(s.lines(), home);
     assert.ok(!/paused/.test(s.text()));
     await s.key('h'); await s.until(() => blocks(s, 'Session') === 1, 'help again');
-    await s.key('\x1b', 200);
+    await s.key('\r', 200);
     assert.deepStrictEqual(s.lines(), home);
   } finally { await s.stop(); }
 });
@@ -162,9 +162,9 @@ test('home events printed under the header come back with it', async () => {
   try {
     // An approval answers with a one-line result under the header; open and close help afterwards.
     s.child.stdin.write('h'); await sleep(150);
-    await s.key('x', 200);
+    await s.key('\x1b', 200);
     const before = s.lines();
-    await s.key('h'); await s.key('x', 200);
+    await s.key('h'); await s.key('\x1b', 200);
     assert.deepStrictEqual(s.lines(), before, 'the block is stable across open/close');
   } finally { await s.stop(); }
 });
