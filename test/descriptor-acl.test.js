@@ -69,7 +69,7 @@ test('S2: descriptors written while a sandboxed reader loops are never readable 
   } finally {
     supLib.setPrivateJsonProtector && supLib.setPrivateJsonProtector(null);
     try { await sb.remove(); } catch {}
-    try { fs.rmSync(base, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch {}
   }
 });
 
@@ -83,7 +83,7 @@ test('S2: writePrivateJson fails closed (throws, leaves no file) when the ACL st
     assert.deepStrictEqual(fs.readdirSync(dir), [], 'temp file must be removed');
   } finally {
     supLib.setPrivateJsonProtector(null);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -97,6 +97,6 @@ test('S2: without sandbox protection the descriptor is owner-only (icacls, error
     assert.doesNotMatch(acl, /\(I\)/, `inherited entries must be gone:\n${acl}`);
     assert.strictEqual(JSON.parse(fs.readFileSync(target, 'utf8')).token, 't');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

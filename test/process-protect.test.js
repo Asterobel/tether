@@ -56,7 +56,7 @@ test('S1: an unprotected node process is readable by the sandbox (the defect thi
     assert.match(out, /proc=OK/, `baseline: without protection the sandbox opens the process:\n${out}`);
   } finally {
     if (victim) victim.child.kill();
-    fs.rmSync(env.base, { recursive: true, force: true });
+    fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -80,7 +80,7 @@ test('S1: a sandboxed command cannot open a protected tether process for memory 
     }
   } finally {
     if (victim) victim.child.kill();
-    fs.rmSync(env.base, { recursive: true, force: true });
+    fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -93,7 +93,7 @@ test('S1: sandbox.ensure() protects the calling process before any sandboxed chi
     assert.match(denied, /proc=ERR5\b/, `run_command path must protect the process:\n${denied}`);
   } finally {
     if (victim) victim.child.kill();
-    fs.rmSync(env.base, { recursive: true, force: true });
+    fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -104,7 +104,7 @@ test('S1: the protection fails closed (refuses) when the helper cannot protect t
     assert.throws(() => execFileSync(exe, ['protect-process', '--pid', '999999'], { stdio: 'pipe', windowsHide: true }), /OpenProcess/);
     assert.throws(() => execFileSync(exe, ['protect-process', '--pid', 'abc'], { stdio: 'pipe', windowsHide: true }), /bad --pid/);
   } finally {
-    fs.rmSync(env.base, { recursive: true, force: true });
+    fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -130,6 +130,6 @@ test('S1: sandboxed OpenThread with read and query masks is denied on every thre
     }
   } finally {
     if (victim) victim.child.kill();
-    fs.rmSync(env.base, { recursive: true, force: true });
+    fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

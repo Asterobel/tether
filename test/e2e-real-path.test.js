@@ -142,6 +142,6 @@ test('real path: node tether.js over HTTP /mcp writes active project, refuses re
     child.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 600));
     if (!child.killed) child.kill('SIGKILL');
-    fs.rmSync(baseTmp, { recursive: true, force: true });
+    fs.rmSync(baseTmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

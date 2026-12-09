@@ -95,7 +95,7 @@ test('P2: a full queue refuses new messages instead of evicting unread ones (als
     assert.doesNotThrow(() => s.addMessage('room now'));
   } finally {
     await s.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -134,7 +134,7 @@ test('P3: tools/list and the pointer carry the same authority sentence; the cont
     assert.match((await rpc(4, 'tools/call', { name: 'supervisor_inbox', arguments: {} })).json.result.content[0].text, /^Supervisor note \(not from the owner\)/);
   } finally {
     await new Promise((r) => server.close(r));
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -219,7 +219,7 @@ test('P5: `tether supervise status` prints Gemini-written questions without cont
     assert.doesNotMatch(out.replace(/\u001b\[[0-9;]*m/g, ''), /[\u001b\u009b\u0007]/, JSON.stringify(out));
   } finally {
     await s.close();
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -249,7 +249,7 @@ test('P5: activity lines in the owner terminal drop control sequences that Gemin
     assert.ok(!out.includes('\u001b[2J') && !out.includes('\u001b]0;') && !out.includes('\u0007') && !out.includes('\u009b'), JSON.stringify(out.slice(out.indexOf('read_file') - 40, out.indexOf('read_file') + 80)));
   } finally {
     child.kill('SIGTERM'); await sleep(500); child.kill('SIGKILL');
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -355,6 +355,6 @@ test('/events: the number of watchers is capped', async () => {
   } finally {
     for (const r of reqs) r.destroy();
     await s.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

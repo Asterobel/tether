@@ -204,7 +204,7 @@ test('supervisor HTTP listener enforces loopback Host, no Origin, no cf-*/forwar
     assert.strictEqual(st.json.ok, true);
   } finally {
     await sup.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -309,7 +309,7 @@ test('MCP integration: contract in instructions, content-free pointer, markup ne
   } finally {
     await sup.close();
     await new Promise((r) => server.close(r));
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -450,6 +450,6 @@ test('real tether CLI: supervise watch|send|answer|pause|resume|status, visibili
     child2.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 350));
     if (!child2.killed) child2.kill('SIGKILL');
-    fs.rmSync(baseTmp, { recursive: true, force: true });
+    fs.rmSync(baseTmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

@@ -206,7 +206,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     assert.strictEqual((await rpc(base, '/s/beta/mcp', tokBeta2, 32, 'ping')).status, 200);
   } finally {
     for (const t of terms) await t.stop();
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -218,7 +218,7 @@ test('H3: the default config has the hub on', () => {
     assert.strictEqual(loadSettings(['--config', cfg, '--tunnel', 'none']).hub, true);
     fs.writeFileSync(cfg, JSON.stringify({ projects: {}, hub: false }));
     assert.strictEqual(loadSettings(['--config', cfg, '--tunnel', 'none']).hub, false);
-  } finally { fs.rmSync(path.dirname(cfg), { recursive: true, force: true }); }
+  } finally { fs.rmSync(path.dirname(cfg), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
 test('H3: with "hub": false there is no hub listener or hub.json, and a second terminal is refused as before 0.12', async () => {
@@ -251,6 +251,6 @@ test('H3: with "hub": false there is no hub listener or hub.json, and a second t
     assert.deepStrictEqual(fs.readdirSync(home).filter((n) => /^supervisor-.+\.json$/.test(n)), []);
   } finally {
     for (const t of terms) await t.stop();
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

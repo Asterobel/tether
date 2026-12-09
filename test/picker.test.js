@@ -123,10 +123,10 @@ test('picker: a long list scrolls inside a fixed window', async () => {
   const t = fake();
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, pageSize: 10 });
   await tick();
-  assert.match(t.text(), /1-10 of 41/);
+  assert.match(t.text(), /\u2193 31 more/);
   for (let i = 0; i < 15; i++) t.input.write('j');
   await tick();
-  assert.match(t.text(), /7-16 of 41/);
+  assert.match(t.text(), /\u2191 6 more[\s\S]*\u2193 25 more/);
   t.input.write('q');
   await p;
 });

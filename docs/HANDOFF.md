@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.0 (released on `main`).
+Last updated: 2026-12-09, at 0.15.2 (released on `main`).
 
 ## What tether is
 
@@ -32,6 +32,9 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/banner.js` | Ready-line rules: the url and code block is shown in the header only when no sign-in or the newest is past 14 days; `c` prints it any time |
 | `lib/ui.js` | TUI primitives: NO_COLOR/TTY-aware theme, single-cell glyphs (ASCII when `TERM=dumb`), `kv()` aligned rows, keybar, `HH:MM:SS` stamp |
 | `lib/screen.js` | Pure renderers and dispatch for the running screen: header, help overlay, approval prompt, event lines, `hotkeyAction`, `approvalAnswer` |
+| `lib/keys.js` | Raw key parser: arrows (CSI, SS3, modified), split sequences, Esc after 40 ms (readline waits 500 ms) |
+| `lib/modal.js` | Pure input-owner state machine: only the top screen of the stack gets keys; home hotkeys only when it is empty |
+| `lib/listview.js` | Shared list layout: sliding window sized from terminal rows (resize aware), width-cut lines, exact-count erase, `↑ N more` / `↓ N more` |
 | `lib/picker.js` | Folder navigator (`tether add` with no path, `a` hotkey, setup step 1). Only chooses a path; the choice goes through `folderProblem` like a typed path |
 | `lib/skills.js` | Skill discovery (SKILL.md folders), enabled list, instructions block, `load_skill` text behind a per-skill jail |
 | `lib/oauth.js` | OAuth 2.1 + PKCE, dynamic registration and CIMD, RFC 8707 resource binding (for `/mcp` and `/s/<session>/mcp`), hashed refresh and access tokens, revoke, supersede |
@@ -98,6 +101,11 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   - P2: ack only for already-returned items, delivery marked only for what fits the reply, full queue refuses new notes (HTTP 429). P3: one authority wording (`AUTHORITY_CONTRACT`) in the `supervisor_inbox` description, the pointer and the instructions. P4: NFKC/zero-width/whitespace/case tolerant neutralization of tags, the note label and the pointer phrase (matched spans only). P5: `lib/termsafe.js stripControl` on watch lines, `supervise status`, activity lines, client names. P6: `createSupervisor` refuses any interface key outside `SUPERVISOR_INTERFACE_KEYS`, activity is reduced to `recent/subscribe`, and the static scan allows only built-ins plus `./termsafe`. Also: wider env scrub (`ACCESS_KEY`, `CRED`, ...), `/events` capped at 8 watchers with slow readers dropped. Tests: `test/review-fixes.test.js`.
 - **0.13.1**: read tools are advertised with `destructiveHint: false`, derived from each tool's `access` class in `lib/workspace.js`. MCP reads a missing `destructiveHint` as true, so Gemini had filed every read tool except `supervisor_inbox` under "Write / delete". Test: `test/active.test.js`, annotations match the access class (it failed first).
 - **0.13.2** (owner decision): `destructiveHint` on write and command tools means "the owner is asked first". It comes from the live approval policy of the active project via `asksOwner` in `lib/tools.js`. In auto mode nothing is destructive; `run_command` is the exception while the sandbox is off, because it then asks. In ask mode exactly the prompting tools are destructive (commit, push, merge, run_task, run_command, plus any `approvals` override set to ask). Read tools are always read-only and non-destructive. Gemini re-syncs the tool list on its own (app page: "Last synced"); there is no sync button. Disconnect and reconnect forces one. Tests: `test/active.test.js` (they failed first; a mutated `asksOwner` fails 2).
+- **0.15.2** (2026-12-09, owner runs of 0.15.0/0.15.1; 0.15.1 was never tagged, its fixes ship here):
+  - Each screen owns the whole live region: opening help, the chooser, the picker or an approval erases the home block (header plus the event lines under it, tracked in `tether.js`), and it is drawn again when the screen closes. On a small terminal the header drops its spacing lines and every header line is cut to the width.
+  - Lists taller than the terminal stacked a new copy on every redraw (cursor-up cannot pass the top row) and had no window. All lists now go through `lib/listview.js`; Esc closes any screen and erases it; one input owner (`lib/modal.js`) stops home hotkeys firing inside a screen; `lib/keys.js` parses Esc and arrows correctly, also split across chunks.
+  - Flaky `npm test` root cause: on Windows the atomic rename onto `hub.json` could fail with a transient EPERM while the parent polled it, crashing the hub daemon (`exited before starting`). `renameWithRetry` in `lib/supervisor.js` retries; the daemon now writes uncaught errors to `hub-daemon.err`. Test cleanup retries `rmSync` while the daemon exits.
+  - Tests render real output into a virtual screen (`test/helpers/vscreen.js`) through a fake TTY with a small size (`test/helpers/fake-tty.js`).
 - **0.15.0** (2026-12-09, terminal UI redesign, presentation only):
   - Lean inline screen in the normal scrollback: one grid (2-space gutter, one computed label column, `HH:MM:SS` for every line), single-cell glyphs (`●` live, `○` paused, `›` call, `✓` done, `✕` error/denied), NO_COLOR and non-TTY output are plain. Startup shows a short header (project, mode, status, keybar); paths, ports and PIDs moved to the `h` overlay and `tether status`.
   - Raw single-keystroke hotkeys on a TTY: `h` help overlay (any key closes and erases it), `p`/`r`, `a` add folder (picker), `u` switch project, `c` connect URL and code, `Ctrl+C`. Piped stdin keeps line input (`h` is now help, `c` is the connect block). Approval keys `y`/`a`/`p`/`n`: Enter and Esc deny; on a TTY a stray key is ignored (never approves), in line mode anything else denies as before.

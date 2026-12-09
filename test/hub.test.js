@@ -269,6 +269,6 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
     if (workerProc && !workerProc.killed) workerProc.kill('SIGKILL');
     if (!hubProc.killed) hubProc.kill('SIGKILL');
     await new Promise((r) => setTimeout(r, 500));
-    fs.rmSync(baseTmp, { recursive: true, force: true });
+    fs.rmSync(baseTmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

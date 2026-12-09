@@ -1,7 +1,7 @@
 {
   "name": "tether",
-  "version": "0.15.0",
-  "description": "Let Gemini (web) work on the project folders you choose, as a custom MCP app over an outbound-only tunnel, with owner approval for sign-in and builds.",
+  "version": "0.15.2",
+  "description": "Share project folders with Gemini over MCP.",
   "private": true,
   "license": "MIT",
   "main": "tether.js",

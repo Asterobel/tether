@@ -33,7 +33,7 @@ async function screenFor(mode) {
     return strip(out);
   } finally {
     child.kill('SIGTERM'); await sleep(500); child.kill('SIGKILL');
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }
 

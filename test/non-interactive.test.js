@@ -90,7 +90,7 @@ test('non-interactive: with a logon-type SID other than INTERACTIVE the sandbox 
     assert.match(r.sandboxReadsConfig, /EPERM|EACCES/);
     assert.match(r.sandboxOpensProcess, /proc=ERR5/);
     assert.strictEqual(r.check, true, 'tether sandbox check passes');
-  } finally { fs.rmSync(env.base, { recursive: true, force: true }); }
+  } finally { fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
 test('non-interactive: a token with no usable logon-type SID is refused (fail closed), never run unsandboxed', { skip: !win }, async () => {
@@ -100,5 +100,5 @@ test('non-interactive: a token with no usable logon-type SID is refused (fail cl
     assert.match(r.protectSelf, /^ERR .*no logon-type SID/, JSON.stringify(r));
     assert.match(r.ensure, /^ERR /, JSON.stringify(r));
     assert.match(r.wrap, /^ERR /, 'wrap must refuse rather than hand back an unsandboxed command');
-  } finally { fs.rmSync(env.base, { recursive: true, force: true }); }
+  } finally { fs.rmSync(env.base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });

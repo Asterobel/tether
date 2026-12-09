@@ -523,5 +523,5 @@ console.log(JSON.stringify(r)); process.exit(2);`);
   assert.match(o.out, /EPERM|EACCES/);
   assert.ok(t.events.some((e) => e[0] === 'command' && /auto-sandboxed sandboxed exit 2/.test(e[2])));
   await require('../lib/sandbox').defaultSandbox().remove([t.root]);
-  fs.rmSync(outside, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });

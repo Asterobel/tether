@@ -1,0 +1,49 @@
+'use strict';
+require('./_env');
+const test = require('node:test');
+const assert = require('node:assert');
+const { route, open, close } = require('../lib/modal');
+
+const ctx = { hasSupervisor: true, interactive: true };
+const k = (str, extra = {}) => ({ str, name: str.toLowerCase(), ...extra });
+
+test('empty stack: home hotkeys fire and h/a/u open their screen', () => {
+  assert.deepStrictEqual(route([], k('h'), ctx), { to: 'home', action: { action: 'help' }, stack: ['help'] });
+  assert.deepStrictEqual(route([], k('a'), ctx).stack, ['picker']);
+  assert.deepStrictEqual(route([], k('u'), ctx).stack, ['switch']);
+  assert.deepStrictEqual(route([], k('p'), ctx), { to: 'home', action: { action: 'pause', reason: '' }, stack: [] });
+  assert.deepStrictEqual(route([], k('c'), ctx).action, { action: 'connect' });
+  assert.strictEqual(route([], k('x'), ctx).action, null);
+});
+
+test('with any screen open, home hotkeys never fire: the top screen gets the key', () => {
+  for (const screen of ['help', 'switch', 'picker', 'approval']) {
+    for (const key of ['h', 'p', 'r', 'a', 'u', 'c']) {
+      const r = route([screen], k(key), ctx);
+      assert.strictEqual(r.to, 'screen', `${key} in ${screen}`);
+      assert.strictEqual(r.screen, screen);
+      assert.strictEqual(r.action, undefined);
+      assert.deepStrictEqual(r.stack, [screen]);
+    }
+  }
+  assert.strictEqual(route(['help', 'picker'], k('h'), ctx).screen, 'picker', 'only the top-most screen');
+});
+
+test('ctrl+c always quits and leaves the stack alone', () => {
+  for (const stack of [[], ['help'], ['approval']]) {
+    const r = route(stack, { str: '', name: 'c', ctrl: true }, ctx);
+    assert.deepStrictEqual(r, { to: 'home', action: { action: 'quit' }, stack });
+  }
+});
+
+test('open and close keep a clean stack', () => {
+  assert.deepStrictEqual(open(['help'], 'help'), ['help']);
+  assert.deepStrictEqual(open([], 'switch'), ['switch']);
+  assert.deepStrictEqual(close(['help', 'picker'], 'picker'), ['help']);
+  assert.deepStrictEqual(close(['help'], 'picker'), ['help']);
+  assert.deepStrictEqual(close([], 'help'), []);
+});
+
+test('without a terminal there is no add/switch screen', () => {
+  assert.strictEqual(route([], k('a'), { hasSupervisor: true, interactive: false }).action, null);
+});

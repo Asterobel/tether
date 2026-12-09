@@ -31,7 +31,7 @@ test('raw hotkeys: h opens help and any key closes it (erased), c prints the con
     assert.match(strip(raw), /h help {2}· {2}a add folder {2}· {2}ctrl\+c quit/);
     const before = raw.length;
     child.stdin.write('h'); // one keystroke, no Enter
-    await until(/Session[\s\S]*any key to close/);
+    await until(/Session[\s\S]*any key/);
     assert.match(strip(raw), /supervisor\s+127\.0\.0\.1:\d+/);
     assert.match(strip(raw), /config\s+\S+config\.json/);
     child.stdin.write('x'); // any key closes
@@ -50,6 +50,6 @@ test('raw hotkeys: h opens help and any key closes it (erased), c prints the con
   } finally {
     child.kill('SIGKILL');
     await sleep(300);
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

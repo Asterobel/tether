@@ -26,7 +26,7 @@ function setup(policy = {}) {
   const approve = async () => { await gateOpen; return true; };
   const approveCommand = async () => { await gateOpen; return 'once'; };
   const tools = createTools({ jail: createJail(root, config.deny), config, approve, approveCommand, log: () => {}, supervisor });
-  return { root, tools, supervisor, release, done: () => { fs.rmSync(root, { recursive: true, force: true }); } };
+  return { root, tools, supervisor, release, done: () => { fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } };
 }
 const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 const node = JSON.stringify(process.execPath);

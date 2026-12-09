@@ -234,6 +234,6 @@ test('B.9 adversarial pass against a real spawned tether server', async (t) => {
     child.kill('SIGTERM');
     await new Promise((r) => setTimeout(r, 400));
     if (!child.killed) child.kill('SIGKILL');
-    fs.rmSync(baseTmp, { recursive: true, force: true });
+    fs.rmSync(baseTmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

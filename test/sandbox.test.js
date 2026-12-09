@@ -126,7 +126,7 @@ test('sandbox: build, grant, deny writes elsewhere, exit codes, quoting, kill-on
     const after = spawnSync(info.exe, ['--cap', info.sid, '--cwd', A, '--', process.execPath, script, A, B], { encoding: 'utf8' });
     assert.match(after.stdout, /"a":"(EPERM|EACCES)"/);
   } finally {
-    for (const d of [A, B]) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [A, B]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -146,7 +146,7 @@ test('sandbox: real git repo (with read-only .git/objects) can be granted and ru
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /ok/);
     await sb.remove([A]);
-  } finally { fs.rmSync(A, { recursive: true, force: true }); }
+  } finally { fs.rmSync(A, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
 test('sandbox: .git/config and .git/hooks cannot be written from inside (Windows only)', { skip: !win }, async () => {
@@ -170,7 +170,7 @@ test('sandbox: .git/config and .git/hooks cannot be written from inside (Windows
     assert.match(o.hook, /EPERM|EACCES/);
     assert.equal(o.normal, 'ok');
     await sb.remove([A]);
-  } finally { fs.rmSync(A, { recursive: true, force: true }); }
+  } finally { fs.rmSync(A, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
 test('sandbox launcher stays Medium integrity and never writes LABEL_SECURITY_INFORMATION onto project folders', () => {
@@ -226,9 +226,9 @@ test('sandbox: stateDir (~/.tether) and supervisor.json cannot be read from insi
     await sb.remove([B]);
     assert.match(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'), /cfg/);
   } finally {
-    fs.rmSync(A, { recursive: true, force: true });
-    fs.rmSync(B, { recursive: true, force: true });
-    fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(A, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    fs.rmSync(B, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -245,7 +245,7 @@ test('sandbox check CLI (`TETHER_HOME=<temp> node tether.js sandbox check`) pass
     assert.match(out, /read of protected state folder is refused: (EPERM|EACCES)/);
     assert.match(out, /The sandbox works\./);
   } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 

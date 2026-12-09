@@ -55,6 +55,6 @@ test('removing the last project leaves ~/.tether protected while a second tether
     assert.ok(other.exitCode === null, 'the second process is still running');
   } finally {
     if (other) other.kill();
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

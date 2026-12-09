@@ -31,8 +31,9 @@ const skillsLib = require('./lib/skills');
 const supervisorLib = require('./lib/supervisor');
 const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
-const { createTheme, GLYPHS, kv } = require('./lib/ui');
+const { createTheme, GLYPHS, kv, fit } = require('./lib/ui');
 const screen = require('./lib/screen');
+const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
@@ -545,6 +546,9 @@ async function runHubDaemon(settings) {
   const errFile = path.join(STATE_DIR, 'hub-daemon.err');
   const writeErr = (msg) => { try { fs.writeFileSync(errFile, String(msg) + '\n', { mode: 0o600 }); } catch {} };
   try { fs.rmSync(errFile, { force: true }); } catch {}
+  // The daemon has no console (stdio ignored): a crash must leave its reason where the terminal can read it.
+  process.on('uncaughtException', (e) => { writeErr(`Hub daemon crashed: ${e && e.stack ? e.stack : e}`); process.exit(2); });
+  process.on('unhandledRejection', (e) => { writeErr(`Hub daemon crashed: ${e && e.stack ? e.stack : e}`); process.exit(2); });
 
   if (defaultSandbox().active(settings)) {
     try {
@@ -723,8 +727,44 @@ async function start(argv) {
   // While an overlay or the folder picker owns the bottom of the screen, other output waits so erasing stays exact.
   let holding = false;
   const held = [];
-  const out = (t) => { if (holding) held.push(t); else process.stdout.write(t); };
-  const release = () => { holding = false; while (held.length) process.stdout.write(held.shift()); };
+  // The home block (header plus the event lines printed under it) is the live region: a screen that opens replaces it
+  // (erased), and it is drawn again on return. Only tracked on a terminal; line mode never erases.
+  const cols = () => process.stdout.columns || 80;
+  const termRows = () => process.stdout.rows || 24;
+  const rowsOfLine = (l) => Math.max(1, Math.ceil(screen.plainLength(l) / cols()));
+  const sumRows = (ls) => ls.reduce((n, l) => n + rowsOfLine(l), 0);
+  const home = { live: false, header: [], events: [], trimmed: false };
+  const homeRows = () => (home.trimmed ? 0 : sumRows(home.header)) + sumRows(home.events);
+  const trimHome = () => {
+    while (homeRows() > termRows() - 1 && home.events.length) { home.events.shift(); home.trimmed = true; } // scrolled out of reach
+    if (homeRows() > termRows() - 1) home.trimmed = true;
+  };
+  const track = (t) => {
+    if (!io || !home.live) return;
+    const text = String(t).replace(/^\r\x1b\[2K/, '');
+    if (!text.endsWith('\n')) return;
+    for (const l of text.slice(0, -1).split('\n')) home.events.push(l);
+    trimHome();
+  };
+  const write = (t) => { track(t); process.stdout.write(t); };
+  const eraseHome = () => {
+    if (!io || !home.live) return;
+    activity.flush();
+    const n = Math.min(homeRows(), termRows() - 1);
+    if (n > 0) process.stdout.write(`\x1b[${n}A\x1b[0J`);
+    home.live = false;
+  };
+  const restoreHome = () => {
+    if (!io || !home.header.length) return;
+    home.live = false;
+    process.stdout.write(`${[...home.header, ...home.events].join('\n')}\n`);
+    home.trimmed = false;
+    home.live = true;
+    trimHome();
+  };
+  const out = (t) => { if (holding) held.push(t); else write(t); };
+  const flushHeld = () => { while (held.length) write(held.shift()); };
+  const release = () => { holding = false; flushHeld(); };
   // One event stream for the screen (and, later, a supervisor feed). audit.log still gets every raw event first.
   let accessOf = () => undefined; // set once the server (and its tool registry) exists
   const activity = createActivity({ classify: (name) => accessOf(name) });
@@ -736,27 +776,41 @@ async function start(argv) {
   attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
   const rawLog = console.log.bind(console);
-  console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else rawLog(...a); };
+  console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else { track(`${a.join(' ')}\n`); rawLog(...a); } };
   const say = (lines) => { for (const l of lines) console.log(l); };
   const note = (glyph, text) => console.log(screen.statusLine(glyph, text));
 
   // Terminal approvals: one question at a time, auto-decline after 2 minutes.
   const queue = [];
   let asking = null;
-  let busy = false; // an overlay or the picker is open: approvals wait their turn so they are never hidden
+  let stack = []; // open screens (lib/modal.js): approvals wait for an empty stack so they are never hidden
   const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?'); // visible marker, C0 and C1
   const askNext = () => {
-    if (asking || busy || !queue.length) return;
+    if (asking || stack.length || !queue.length) return;
     asking = queue.shift();
-    if (asking.cmd) say(screen.renderApproval(asking.cmd, { theme: c, clean }));
-    else say(screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String }));
+    const shown = asking.cmd
+      ? screen.renderApproval(asking.cmd, { theme: c, clean })
+      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String });
+    // On a terminal the prompt replaces the home block and is erased once answered (a one-line result replaces it);
+    // other output waits meanwhile. Never truncated: a prompt with a line that would wrap stays in the scrollback.
+    const fits = !!io && shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows();
+    if (fits) eraseHome();
+    say(shown);
+    stack = modal.open(stack, 'approval');
+    asking.erase = fits ? shown.length : 0;
+    if (io) holding = true;
     asking.timer = setTimeout(() => { note(c.yellow(GLYPHS.err), c.dim('no answer, denied')); done(asking.cmd ? 'deny' : false); }, 120_000);
   };
   const done = (result) => {
     const a = asking; asking = null; clearTimeout(a.timer);
+    stack = modal.close(stack, 'approval');
+    if (a.erase) { process.stdout.write(`\x1b[${a.erase}A\x1b[0J`); restoreHome(); }
+    holding = false;
     audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
     const ok = a.cmd ? result !== 'deny' : !!result;
-    note(ok ? c.green(GLYPHS.ok) : c.yellow(GLYPHS.err), ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied');
+    const what = a.cmd ? `  ${clean(a.cmd.command)}` : '';
+    note(ok ? c.green(GLYPHS.ok) : c.yellow(GLYPHS.err), `${ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied'}${what}`);
+    flushHeld();
     a.resolve(result); askNext();
   };
   let steps = () => {}; // prints the connect block; set once the link is known
@@ -778,7 +832,7 @@ async function start(argv) {
     const cn = conn();
     const ps = supervisorEnabled ? supervisor.pauseState() : { paused: false };
     const warnings = cur.errors.map((e) => `skipped ${e}`);
-    if (!active && cur.projects.length) warnings.push('no active project: run `tether use <name>` (all are read-only until then)');
+    if (!active && cur.projects.length) warnings.push('no active project: tether use <name>');
     return {
       version: VERSION, sessionId,
       project: active ? { name: active.name, path: active.path, readOnly: active.readOnly } : null,
@@ -790,15 +844,30 @@ async function start(argv) {
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive,
     };
   };
-  const printHeader = () => say(screen.renderHeader(currentModel(), c));
+  const printHeader = () => {
+    let lines = screen.renderHeader(currentModel(), c);
+    if (io) {
+      if (lines.length > termRows() - 3) lines = lines.filter((l) => l !== ''); // small terminal: drop the spacing
+      lines = lines.map((l) => fit(l, cols()));
+    }
+    home.live = false;
+    say(lines);
+    home.header = io ? lines : [];
+    home.events = [];
+    home.trimmed = false;
+    home.live = !!io;
+    if (io) trimHome();
+  };
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
   });
-  const withOverlay = async (fn) => {
-    busy = true; holding = true;
-    try { return await fn(); } finally { busy = false; release(); askNext(); }
+  const withOverlay = async (kind, fn) => {
+    stack = modal.open(stack, kind);
+    eraseHome();
+    holding = true;
+    try { return await fn(); } finally { stack = modal.close(stack, kind); restoreHome(); release(); askNext(); }
   };
-  const addFolder = () => withOverlay(async () => {
+  const addFolder = () => withOverlay('picker', async () => {
     const cfg = readConfigFile(settings.configFile);
     const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
     const picked = await chooseFolder({ title: 'Add folder', sharedPaths, validate: folderProblem, io });
@@ -806,18 +875,18 @@ async function start(argv) {
     try { note(c.green(GLYPHS.ok), addProject(settings.configFile, picked, {})); } // addProject re-runs the same folder check
     catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
-  const switchProject = () => withOverlay(async () => {
+  const switchProject = () => withOverlay('switch', async () => {
     const projects = registry.current().projects;
     if (!projects.length) return;
     const items = projects.map((p) => ({ label: p.name, note: p.inactive ? '' : 'active' }));
-    const i = await io.choose('Switch project', items, { initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true });
+    const i = await io.choose('Switch project', items, { initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true, collapse: false });
     if (i < 0) return;
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
   const showHelp = () => {
     const lines = screen.renderHelp(helpModel(), c);
     if (!io) { say(lines); return; }
-    return withOverlay(() => io.showOverlay(lines, { anyKey: true }));
+    return withOverlay('help', () => io.showOverlay(lines, { anyKey: true }));
   };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
@@ -831,18 +900,23 @@ async function start(argv) {
       printHeader();
     } else if (action === 'resume') {
       const st = supervisor.ownerResume();
-      if (st.paused) note(c.yellow(GLYPHS.ring), `owner pause cleared, still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
+      if (st.paused) note(c.yellow(GLYPHS.ring), `still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
       else note(c.green(GLYPHS.dot), 'resumed');
       printHeader();
     }
   };
   const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive });
   if (io) {
+    // Screens (help, chooser, picker) own the keys while open (io handler stack); this root handler sees keys only when
+    // none is open, and routes them through the pure state machine in lib/modal.js.
     io.setHandler((str, key = {}) => {
-      if (busy) return;
-      if (asking) { const ans = screen.approvalAnswer({ str, name: key.name }, asking.cmd); if (ans !== null) done(ans); return; }
-      const act = screen.hotkeyAction({ str, name: key.name, ctrl: key.ctrl, meta: key.meta }, hotkeyState());
-      if (act) onAction(act);
+      const r = modal.route(stack, { str, name: key.name, ctrl: key.ctrl, meta: key.meta }, hotkeyState());
+      if (r.to === 'screen') {
+        if (r.screen === 'approval' && asking) { const ans = screen.approvalAnswer({ str, name: key.name }, asking.cmd); if (ans !== null) done(ans); }
+        return;
+      }
+      stack = r.stack;
+      if (r.action) onAction(r.action);
     });
   } else {
     rl.on('line', (line) => {
@@ -863,7 +937,7 @@ async function start(argv) {
       try { out = changeCommandRule(settings.configFile, { project: options.project, list: 'allow', rule }); }
       catch { out = changeCommandRule(settings.configFile, { project: null, list: 'allow', rule }); }
       note(c.green(GLYPHS.ok), `saved rule "${rule}" for ${out.where || (options.project ? `${options.project} (all projects)` : 'all projects')}`);
-    } catch (e) { note(c.yellow(GLYPHS.err), `could not save the rule (${e.message}); it ran once`); }
+    } catch (e) { note(c.yellow(GLYPHS.err), `rule not saved: ${e.message}`); }
     return choice;
   };
 
@@ -876,7 +950,7 @@ async function start(argv) {
     if (started) {
       if (!projects.length) note(c.yellow(GLYPHS.err), 'no projects shared');
       else if (active) note(GLYPHS.arrow, `project  ${c.bold(active.name)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}`);
-      else note(c.yellow(GLYPHS.err), c.yellow(`no active project: run \`tether use <name>\` (all ${projects.length} are read-only until then)`));
+      else note(c.yellow(GLYPHS.err), c.yellow('no active project: tether use <name>'));
       for (const e of errors) note(c.yellow(GLYPHS.err), c.yellow(`skipped ${e}`));
     }
     onActiveChanged(active ? active.name : null);

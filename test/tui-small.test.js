@@ -1,0 +1,170 @@
+'use strict';
+require('./_env');
+// A real tether process on a small (fake) terminal with 30 projects: one live block, Esc restores the home screen,
+// and home hotkeys stay silent while any screen is open. Output is replayed into a virtual screen.
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { VScreen } = require('./helpers/vscreen');
+
+const LOOPBACK = ['127', '0', '0', '1'].join('.');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const ROWS = 10;
+const COLS = 40;
+
+async function session(cols = COLS, rows = ROWS) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-small-'));
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home);
+  const projects = {};
+  for (let i = 0; i < 30; i++) { const n = `proj-${String(i).padStart(2, '0')}`; fs.mkdirSync(path.join(root, n)); projects[n] = path.join(root, n); }
+  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, LOOPBACK, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, tunnel: 'none', updateCheck: false, sandbox: 'off', projects }));
+  const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], {
+    cwd: projects['proj-00'], env: { ...process.env, TETHER_HOME: home, FAKE_TTY_ROWS: String(rows), FAKE_TTY_COLUMNS: String(cols) }, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const vs = new VScreen({ rows, columns: cols });
+  let text = '';
+  child.stdout.on('data', (d) => { vs.write(d.toString()); text += d.toString(); });
+  child.stderr.on('data', (d) => { text += d.toString(); });
+  const s = {
+    vs, port, child,
+    text: () => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ''),
+    lines: () => vs.all().filter(Boolean),
+    until: async (fn, what, ms = 25_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return; await sleep(25); } assert.fail(`timeout: ${what}\n${vs.all().join('\n')}`); },
+    key: async (k, wait = 60) => { child.stdin.write(k); await sleep(wait); },
+    stop: async () => { child.kill('SIGKILL'); await sleep(200); fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); },
+  };
+  await s.until(() => /\bmode\s+\S/.test(vs.all().join('\n')), 'home header');
+  await sleep(200);
+  return s;
+}
+const blocks = (s, title) => s.vs.all().filter((l) => l.includes(title)).length;
+
+test('chooser (u) on a small terminal: one live block, Esc restores home, home hotkeys are silent, split Esc [ B is an arrow', async () => {
+  const s = await session();
+  try {
+    const home = s.lines();
+    const wrapped = s.vs.tooWide.length; // the header's long path may wrap; the chooser must not add to it
+    await s.key('u');
+    await s.until(() => blocks(s, 'Switch project') === 1, 'chooser');
+    for (let i = 0; i < 12; i++) await s.key('\x1b[B', 30);
+    for (const k of ['h', 'p', 'a', 'c', 'r']) await s.key(k);
+    assert.strictEqual(blocks(s, 'Switch project'), 1, 'still exactly one block');
+    assert.ok(!/Session|paused|Add folder/.test(s.vs.visible().join('\n')), s.vs.visible().join('\n'));
+    assert.strictEqual(s.vs.tooWide.length, wrapped, 'the chooser wrapped no line');
+    const before = s.vs.visible().find((l) => /› /.test(l));
+    s.child.stdin.write('\x1b'); await sleep(5); s.child.stdin.write('[B'); await sleep(150); // one arrow, split across chunks
+    assert.strictEqual(blocks(s, 'Switch project'), 1, 'a split arrow is not Esc');
+    assert.notStrictEqual(s.vs.visible().find((l) => /› /.test(l)), before);
+    await s.key('\x1b', 200);
+    assert.deepStrictEqual(s.lines(), home, 'Esc restored the home screen');
+  } finally { await s.stop(); }
+});
+
+test('help (h): any key closes it without leaking, Esc restores home', async () => {
+  const s = await session();
+  try {
+    const home = s.lines();
+    await s.key('h');
+    await s.until(() => blocks(s, 'Session') === 1, 'help');
+    await s.key('p', 150); // closes help; must not pause
+    assert.deepStrictEqual(s.lines(), home);
+    assert.ok(!/paused/.test(s.text()));
+    await s.key('h'); await s.until(() => blocks(s, 'Session') === 1, 'help again');
+    await s.key('\x1b', 200);
+    assert.deepStrictEqual(s.lines(), home);
+  } finally { await s.stop(); }
+});
+
+test('picker (a): home hotkeys are silent inside it, Esc restores home', async () => {
+  const s = await session();
+  try {
+    const home = s.lines();
+    await s.key('a');
+    await s.until(() => blocks(s, 'Add folder') === 1, 'picker');
+    for (const k of ['h', 'u', 'p', 'c']) await s.key(k);
+    assert.strictEqual(blocks(s, 'Add folder'), 1);
+    assert.ok(!/Switch project|paused|Session/.test(s.vs.visible().join('\n')));
+    await s.key('\x1b', 200);
+    assert.deepStrictEqual(s.lines(), home);
+  } finally { await s.stop(); }
+});
+
+test('approval: home hotkeys are silent, Esc denies and the prompt is replaced by one result line', async () => {
+  const s = await session(120);
+  try {
+    const code = /\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.text())[1];
+    const base = `http://${LOOPBACK}:${s.port}`;
+    const req = async (p, o = {}) => { const h = { ...(o.headers || {}) }; let body; if (o.form) { body = new URLSearchParams(o.form).toString(); h['Content-Type'] = 'application/x-www-form-urlencoded'; } if (o.json) { body = JSON.stringify(o.json); h['Content-Type'] = 'application/json'; } const r = await fetch(base + p, { method: o.method || 'GET', headers: h, body, redirect: 'manual' }); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {} return { status: r.status, headers: r.headers, json: j }; };
+    const REDIRECT = 'https://client.example/cb';
+    const reg = await req('/register', { method: 'POST', json: { client_name: 'T', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' } });
+    const verifier = b64url(crypto.randomBytes(32));
+    const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+    const params = { client_id: reg.json.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 's', resource: `${base}/mcp` };
+    const sub = await req('/authorize', { method: 'POST', form: { ...params, approval_code: code } });
+    const authCode = new URL(sub.headers.get('location')).searchParams.get('code');
+    const tok = await req('/token', { method: 'POST', form: { grant_type: 'authorization_code', code: authCode, redirect_uri: REDIRECT, client_id: reg.json.client_id, code_verifier: verifier, resource: `${base}/mcp` } });
+    await sleep(300);
+    const home = s.lines();
+    const call = req('/mcp', { method: 'POST', headers: { Authorization: `Bearer ${tok.json.access_token}`, Accept: 'application/json, text/event-stream' }, json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_command', arguments: { session: 'proj-00', project: 'proj-00', command: 'npm test' } } } });
+    await s.until(() => blocks(s, 'Approve command') === 1, 'approval prompt');
+    for (const k of ['h', 'u', 'c']) await s.key(k);
+    assert.strictEqual(blocks(s, 'Approve command'), 1, 'hotkeys did not touch the prompt');
+    assert.ok(!/tether \d+\.\d+\.\d+ .*session:|ctrl\+c quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
+    assert.ok(!/Switch project|Session|url\s/.test(s.vs.visible().join('\n').split('Approve command')[1] || ''));
+    await s.key('\x1b', 250);
+    const res = await call;
+    assert.match(JSON.stringify(res.json), /declined/);
+    const after = s.lines();
+    assert.strictEqual(blocks(s, 'Approve command'), 0, 'prompt erased');
+    assert.deepStrictEqual(after.slice(0, home.length), home);
+    const extra = after.slice(home.length);
+    assert.strictEqual(extra.filter((l) => /\u2715\s+denied\s+npm test/.test(l)).length, 1, 'one result line replaces the prompt');
+    assert.ok(extra.every((l) => /^ {2}\d\d:\d\d:\d\d /.test(l)), `only event lines follow the home screen: ${extra.join(' | ')}`);
+  } finally { await s.stop(); }
+});
+
+const HOME_HEADER = /tether \d+\.\d+\.\d+ .*session:/;
+const HOME_KEYS = /ctrl\+c quit/;
+
+test('an open screen replaces the home block; the home block returns only when it closes', async () => {
+  const s = await session(100, 30);
+  try {
+    const home = s.lines();
+    assert.match(home.join('\n'), HOME_HEADER);
+    const open = [['h', 'Session', 'any key'], ['u', 'Switch project', 'esc cancel'], ['a', 'Add folder', 'esc cancel']];
+    for (const [key, title] of open) {
+      await s.key(key);
+      await s.until(() => s.vs.visible().join('\n').includes(title), title);
+      const screen = s.vs.visible().join('\n');
+      assert.ok(!HOME_HEADER.test(screen), `home header is gone while ${title} is open:\n${screen}`);
+      assert.ok(!HOME_KEYS.test(screen), `home keybar is gone while ${title} is open`);
+      assert.ok(!/\bproject\s+proj-00\s/.test(screen) || title === 'Add folder' || title === 'Switch project');
+      await s.key('\x1b', 250);
+      const back = s.vs.visible().join('\n');
+      assert.match(back, HOME_HEADER, `home block is back after ${title}`);
+      assert.match(back, HOME_KEYS);
+      assert.ok(!back.includes(title), `${title} is gone after Esc`);
+      assert.deepStrictEqual(s.lines(), home);
+    }
+  } finally { await s.stop(); }
+});
+
+test('home events printed under the header come back with it', async () => {
+  const s = await session(100, 30);
+  try {
+    // An approval answers with a one-line result under the header; open and close help afterwards.
+    s.child.stdin.write('h'); await sleep(150);
+    await s.key('x', 200);
+    const before = s.lines();
+    await s.key('h'); await s.key('x', 200);
+    assert.deepStrictEqual(s.lines(), before, 'the block is stable across open/close');
+  } finally { await s.stop(); }
+});
