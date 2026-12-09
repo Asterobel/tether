@@ -8,8 +8,11 @@ tether setup                   rerun setup
 tether add <folder>            share a folder   [--name x] [--read-only] [--description "..."]
 tether add-workspace <folder>  share every folder inside it
 tether remove <name>           stop sharing
-tether list                    show what's shared (the active project is marked)
+tether list                    show what's shared (sorted by recent use; active sessions at the bottom)
+tether sessions                show open tether terminals and their same-domain session URLs
 tether use <name>              make a project the active one; every other project is read-only
+tether supervise <watch|send|answer|pause|resume|status> [--session <id>]
+                               watch closed events, send notes, answer questions, or pause/resume over loopback
 tether skills [list|enable <name>|disable <name>]   which skills Gemini may load
 tether mode ask|auto           approval mode
 tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
@@ -36,7 +39,7 @@ Gemini has its own per-tool permission prompt on top of this. That one's control
 
 ## Tools Gemini gets
 
-- `list_projects`, `list_dir`, `read_file`, `search`, `load_skill`
+- `list_projects`, `list_dir`, `read_file`, `search`, `load_skill`, `supervisor_inbox`
 - `write_file`, `edit_file`, `delete_file`
 - `git_status`, `git_diff`, `git_log`, `git_branches`, `git_create_branch`, `git_switch_branch`, `git_commit`,
   `git_push`, `git_merge`
@@ -142,8 +145,8 @@ a recorded hash before every start.
 proves that a write into a granted folder works and a write into another folder is refused. On other systems the sandbox is
 not available yet.
 
-Limits: reads are not restricted (a command can still read any file you can), there is no network restriction, and a
-process can still use anything it can reach without writing (GUI, other users' files you can read, the clipboard). It changes
+Limits: general reads outside tether's own state folder are not restricted and there is no network restriction, so a
+process can still use anything it can reach without writing (GUI, other users' files you can read, the clipboard). On Windows, tether's state folder (`~/.tether`, including `supervisor.json` and `hub.json`) is protected from sandboxed reads with a Protected DACL carrying capability-SID deny ACEs and an `NT AUTHORITY\INTERACTIVE` (`S-1-5-4`) Conditional Allow ACE (`XA`) while sandboxed children run at normal Medium integrity with `S-1-5-4` disabled (so project folders never need Mandatory Integrity Labels or `WRITE_OWNER`). On macOS/Linux there is no sandbox, so local process isolation relies on the supervisor API whitelist and audit log. It changes
 the ACL of the project folder: the SID gets an inheritable modify entry, and that can take a while on a very large tree the
 first time. Undo it with `tether sandbox remove [--project <name>]`, which revokes the entries, deletes the sandbox temp
 folders and forgets the SIDs. `run_task` (your own configured tasks) is not sandboxed.
@@ -194,6 +197,7 @@ Other keys:
   reads them with `load_skill` (files inside the skill folder only)
 - `appName`: name shown in Gemini. Defaults to your domain (`gemini.example.com` gives `example`), or the PC name
 - `activity`: print a line per action in the tether window (default on)
+- `supervisor`: enable the loopback-only supervisor listener on its own `127.0.0.1` port (default on; `false` disables the listener while keeping `supervisor_inbox` registered so Gemini's schema does not shift)
 - `autoTasks`: detect tasks from project files (default on)
 - `port`: local port, default 8787
 - `allowedOrigins`: browser origins allowed on `/mcp`, default Gemini's
@@ -201,6 +205,13 @@ Other keys:
 - `cloudflared`, `tailscale`, `ngrok`: full path to the program if it isn't on PATH
 - `sandbox`: `auto` (default) or `off`; `sandboxWritable`: extra folders the sandbox may write to (see Sandbox)
 - `updateCheck`: look for a newer release at start (default on; `TETHER_NO_UPDATE_CHECK=1` also turns it off)
+
+## Supervision and multi-session routing
+
+- **Supervisor channel:** binds a second HTTP server on `127.0.0.1` (ephemeral port, never tunneled). Its port and a 32-byte random bearer token live in `~/.tether/supervisor.json` (or `supervisor-<session>.json` for worker terminals), restricted to the owner (`0600` on POSIX, `icacls` owner-only on Windows). Requests require an exact loopback `Host`, `X-Tether-Supervisor: 1`, valid bearer token, no `Origin`, and no `cf-*`/forwarded headers; any non-whitelisted path returns `404`. The API can only stream closed events (`GET /events`), check status (`GET /status`), send notes (`POST /message`), answer questions (`POST /answer`), and toggle supervisor pause (`POST /pause`, `POST /resume`). It cannot approve prompts, edit config or command rules, read OAuth state, or execute tools.
+- **Pause:** owner pause (`p` / `r` in the tether window) and supervisor pause (`tether supervise pause` / `resume`) are separate flags; a supervisor resume never clears an owner pause. While paused, every tool except `supervisor_inbox` returns a fixed refusal before running.
+- **Claude Code usage:** add `Bash(tether supervise *)` to Claude Code's allowed bash patterns and run `tether supervise watch` under its Monitor tool.
+- **Multiple terminals, one domain:** the first `tether` process owns port `8787`, the tunnel, and `~/.tether/hub.json`. Opening `tether` in another project folder attaches as a loopback worker session with its own active project, approvals, and supervisor port. Use either the per-session URL on the same domain (`https://<host>/s/<session>/mcp`) for isolated Gemini chats, or the shared `https://<host>/mcp` endpoint (which routes project-targeted calls to the terminal owning that project). `tether sessions` lists open terminals, and `tether list` sorts inactive projects by recent use with active sessions at the bottom.
 
 ## Tunnels
 

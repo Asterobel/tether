@@ -152,3 +152,46 @@ test('terminal filter can hide call lines (activity: false)', () => {
   a.publish({ kind: 'log', logKind: 'auth', name: 'app active' });
   assert.deepStrictEqual(out, ['auth app active\n']);
 });
+
+test('E9 consolidation: 200 git diffs interleaved with 5 writes, 2 commits and 3 denials produce <= 15 lines in order with no per-update feed events', () => {
+  const { a, clock, closed } = make();
+  const feed = [];
+  a.subscribe((e) => feed.push(e), { live: false });
+  const pushDiffs = (n) => { for (let i = 0; i < n; i++) { a.publish(read('git_diff', 'p1')); clock.advance(50); } };
+  const expectedIndiv = [];
+  const indiv = (ev, tag) => { expectedIndiv.push(tag); a.publish(ev); clock.advance(50); };
+
+  // 5 bursts of 40 git_diffs = 200 diffs, interleaved with 5 writes, 2 commits, 3 denials (10 individual events)
+  pushDiffs(40);
+  indiv({ name: 'write_file', project: 'p1', target: 'f1.js', ms: 5 }, 'write:f1.js');
+  indiv({ name: 'write_file', project: 'p1', target: 'f2.js', ms: 5 }, 'write:f2.js');
+  pushDiffs(40);
+  indiv({ name: 'write_file', project: 'p1', target: 'f3.js', ms: 5 }, 'write:f3.js');
+  indiv({ name: 'run_command', project: 'p1', target: 'rm -rf /', ms: 1, error: 'Refused: built-in deny' }, 'deny:1');
+  pushDiffs(40);
+  indiv({ name: 'write_file', project: 'p1', target: 'f4.js', ms: 5 }, 'write:f4.js');
+  indiv({ name: 'git_commit', project: 'p1', target: 'c1', ms: 10 }, 'commit:c1');
+  pushDiffs(40);
+  indiv({ name: 'write_file', project: 'p1', target: 'f5.js', ms: 5 }, 'write:f5.js');
+  indiv({ name: 'run_command', project: 'p1', target: 'ssh box', ms: 1, error: 'Blocked in auto mode' }, 'deny:2');
+  indiv({ name: 'git_commit', project: 'p1', target: 'c2', ms: 10 }, 'commit:c2');
+  pushDiffs(40);
+  indiv({ name: 'write_file', project: 'ref', target: 'x.js', ms: 1, error: 'read-only' }, 'deny:3');
+  clock.advance(4000);
+
+  assert.ok(closed.length <= 15, `Expected <= 15 display lines, got ${closed.length}`);
+  assert.strictEqual(feed.some((e) => e.open === true), false, 'supervisor feed must never receive open per-update lines');
+  const summaries = feed.filter((e) => e.type === 'summary');
+  assert.strictEqual(summaries.reduce((acc, s) => acc + s.count, 0), 200, 'all 200 diffs accounted for in summaries');
+  const events = feed.filter((e) => e.type === 'event');
+  assert.strictEqual(events.length, 10, 'all 10 individual events present');
+  assert.deepStrictEqual(
+    events.map((e) => (e.kind === 'error' ? `deny:${e.error}` : `${e.name}:${e.target}`)),
+    [
+      'write_file:f1.js', 'write_file:f2.js', 'write_file:f3.js', 'deny:Refused: built-in deny',
+      'write_file:f4.js', 'git_commit:c1', 'write_file:f5.js', 'deny:Blocked in auto mode',
+      'git_commit:c2', 'deny:read-only',
+    ],
+  );
+  assert.strictEqual(expectedIndiv.length, 10);
+});

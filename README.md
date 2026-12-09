@@ -72,8 +72,10 @@ To disconnect, press `Ctrl+C` in the tether terminal.
 | `tether add D:\code\my-game` | Share another project, even while tether is running |
 | `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
 | `tether remove my-game` | Stop sharing a project |
-| `tether list` | List shared projects |
+| `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
+| `tether sessions` | Show open tether terminals and their same-domain session URLs |
 | `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
+| `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`) |
 | `tether skills` | Choose which skills (SKILL.md folders) Gemini may load; none by default |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |
@@ -82,6 +84,12 @@ To disconnect, press `Ctrl+C` in the tether terminal.
 | `tether revoke` | Revoke all Gemini sessions |
 
 Gemini works directly with your local files, so keeping your projects under version control is recommended. You can review changes with `git diff` and revert unstaged changes with `git restore`.
+
+## Supervising Gemini and running multiple sessions
+
+Claude Code (or any local agent) can watch and steer Gemini over a loopback-only supervisor channel: run `tether supervise watch`, `send <text>`, `answer <id> <text>`, `pause [reason]`, `resume`, or `status`. In Claude Code, a single permission rule — `Bash(tether supervise *)` — covers the CLI without extra MCP configuration or tokens in project files. The supervisor listener never passes through the tunnel and cannot approve actions or change tether's config.
+
+You can open more than one tether terminal at the same time in different project folders with no extra subdomains or tunnels. The first terminal runs the tunnel as the hub; additional terminals attach over loopback as worker sessions, each with its own active project, approvals, and dedicated chat URL on the same domain (`/s/<session>/mcp`), while the shared `/mcp` endpoint also routes project-specific calls to the terminal that owns that project.
 
 ## Security and limitations
 

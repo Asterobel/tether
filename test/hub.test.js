@@ -1,0 +1,226 @@
+'use strict';
+require('./_env');
+// Multi-session Hub + Worker routing (zero extra subdomains) and LRU + bottom-active `tether list` ordering.
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, execFileSync } = require('node:child_process');
+const { orderProjectsForList } = require('../lib/config');
+
+const BRIDGE = path.join(__dirname, '..', 'tether.js');
+const LOOPBACK = ['127', '0', '0', '1'].join('.');
+const tmp = (p = 'tether-hub-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, LOOPBACK, () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+}
+
+async function httpReq(base, p, { method = 'GET', headers = {}, form, json } = {}) {
+  const h = { ...headers };
+  let body;
+  if (form) { body = new URLSearchParams(form).toString(); h['Content-Type'] = 'application/x-www-form-urlencoded'; }
+  if (json !== undefined) { body = JSON.stringify(json); h['Content-Type'] = 'application/json'; }
+  const res = await fetch(base + p, { method, headers: h, body, redirect: 'manual' });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch {}
+  return { status: res.status, headers: res.headers, text, json: parsed };
+}
+
+async function oauthConnect(base, approvalCode, resourcePath = '/mcp') {
+  const REDIRECT = 'https://client.example/cb';
+  const reg = await httpReq(base, '/register', { method: 'POST', json: { client_name: `Chat-${resourcePath}`, redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' } });
+  assert.strictEqual(reg.status, 201, reg.text);
+  const verifier = b64url(crypto.randomBytes(32));
+  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+  const params = { client_id: reg.json.client_id, redirect_uri: REDIRECT, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 's', resource: `${base}${resourcePath}` };
+  const sub = await httpReq(base, '/authorize', { method: 'POST', form: { ...params, approval_code: approvalCode } });
+  assert.strictEqual(sub.status, 302, sub.text);
+  const code = new URL(sub.headers.get('location')).searchParams.get('code');
+  const tok = await httpReq(base, '/token', { method: 'POST', form: { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: reg.json.client_id, code_verifier: verifier, resource: `${base}${resourcePath}` } });
+  assert.strictEqual(tok.status, 200, tok.text);
+  return tok.json.access_token;
+}
+
+test('orderProjectsForList puts oldest/unused inactive projects first, recently used closest to bottom, and active sessions at the bottom', () => {
+  const projects = ['zebra', 'alpha', 'middle', 'recent', 'active-a', 'active-b'].map((name) => ({ name }));
+  const usage = { recent: 5000, middle: 2000, 'active-a': 1000, 'active-b': 6000 };
+  const ordered = orderProjectsForList(projects, { active: 'active-a', liveProjects: new Set(['active-b']), usage });
+  assert.deepStrictEqual(ordered.inactive.map((p) => p.name), ['alpha', 'zebra', 'middle', 'recent']);
+  assert.deepStrictEqual(ordered.active.map((p) => p.name), ['active-a', 'active-b']);
+});
+
+test('multi-session Hub + Worker routing: two terminals share one port/domain with path-scoped /s/<id>/mcp and project-aware /mcp', async () => {
+  const baseTmp = tmp();
+  const home = path.join(baseTmp, 'home');
+  const alpha = path.join(baseTmp, 'alpha');
+  const beta = path.join(baseTmp, 'beta');
+  const gamma = path.join(baseTmp, 'gamma');
+  for (const d of [home, alpha, beta, gamma]) fs.mkdirSync(d, { recursive: true });
+  const port = await freePort();
+  const base = `http://${LOOPBACK}:${port}`;
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
+    port, tunnel: 'none', updateCheck: false, projects: { alpha, beta, gamma },
+  }));
+  fs.writeFileSync(path.join(home, 'usage.json'), JSON.stringify({ gamma: Date.now() - 60_000 }));
+
+  const cli = (cwd, ...args) => {
+    try { return { code: 0, out: execFileSync(process.execPath, [BRIDGE, ...args], { cwd, env: { ...process.env, TETHER_HOME: home }, encoding: 'utf8' }) }; }
+    catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` }; }
+  };
+
+  const hubProc = spawn(process.execPath, [BRIDGE, '--tunnel', 'none', '--port', String(port)], {
+    cwd: alpha, env: { ...process.env, TETHER_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let hubOut = '';
+  hubProc.stdout.on('data', (d) => { hubOut += d.toString('utf8'); });
+
+  let workerProc = null;
+  let workerOut = '';
+  try {
+    let code1 = null;
+    const dl1 = Date.now() + 10_000;
+    while (Date.now() < dl1) {
+      const clean = plain(hubOut);
+      const m = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
+      if (m && clean.includes('Ready.')) { code1 = m[1]; break; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(code1, `Hub failed to start:\n${hubOut}`);
+
+    // Start second tether terminal in `beta` on the SAME port/TETHER_HOME — must attach as worker instead of EADDRINUSE
+    workerProc = spawn(process.execPath, [BRIDGE, '--tunnel', 'none', '--port', String(port)], {
+      cwd: beta, env: { ...process.env, TETHER_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    workerProc.stdout.on('data', (d) => { workerOut += d.toString('utf8'); });
+    workerProc.stderr.on('data', (d) => { workerOut += d.toString('utf8'); });
+
+    const dl2 = Date.now() + 10_000;
+    while (Date.now() < dl2) {
+      if (plain(workerOut).includes('Ready.')) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match(plain(workerOut), /Attached to the running tether hub/, `Worker did not attach:\n${workerOut}`);
+    assert.ok(plain(workerOut).includes(`${base}/s/beta/mcp`), `Worker banner missing session URL:\n${workerOut}`);
+
+    // `tether sessions` lists both hub and worker
+    const sessOut = plain(cli(baseTmp, 'sessions').out);
+    assert.match(sessOut, /alpha.*\(hub\)/);
+    assert.match(sessOut, /beta.*\(worker\)/);
+
+    // `tether list` puts inactive (gamma) above `--- active ---` and both live sessions (alpha, beta) at the bottom
+    const listOut = plain(cli(alpha, 'list').out);
+    const gammaIdx = listOut.indexOf('gamma');
+    const sepIdx = listOut.indexOf('--- active ---');
+    const alphaIdx = listOut.indexOf('alpha');
+    const betaIdx = listOut.indexOf('beta');
+    assert.ok(gammaIdx >= 0 && sepIdx > gammaIdx, `gamma should be above active section:\n${listOut}`);
+    assert.ok(alphaIdx > sepIdx && betaIdx > sepIdx, `both active sessions should be at the bottom:\n${listOut}`);
+    assert.match(listOut, /open sessions:/);
+
+    // Protected-resource metadata for /s/beta/mcp uses the same domain & OAuth issuer
+    const prm = await httpReq(base, '/.well-known/oauth-protected-resource/s/beta/mcp');
+    assert.strictEqual(prm.status, 200);
+    assert.strictEqual(prm.json.resource, `${base}/s/beta/mcp`);
+    assert.deepStrictEqual(prm.json.authorization_servers, [base]);
+
+    // Connect Chat 1 on shared /mcp
+    const tokShared = await oauthConnect(base, code1, '/mcp');
+    // Read rotated approval code from hub stdout for Chat 2 on /s/beta/mcp
+    let code2 = null;
+    const dlCode2 = Date.now() + 3000;
+    while (Date.now() < dlCode2) {
+      const m = /Next code .*?:\s*([A-Z0-9-]+)/i.exec(plain(hubOut));
+      if (m) { code2 = m[1]; break; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(code2, `Hub did not print rotated code:\n${hubOut}`);
+    const tokBeta = await oauthConnect(base, code2, '/s/beta/mcp');
+
+    // RFC 8707 resource binding: token for /mcp must be rejected on /s/beta/mcp and vice versa
+    const wrong1 = await httpReq(base, '/s/beta/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
+      json: { jsonrpc: '2.0', id: 1, method: 'ping' },
+    });
+    assert.strictEqual(wrong1.status, 401);
+    const wrong2 = await httpReq(base, '/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokBeta}` },
+      json: { jsonrpc: '2.0', id: 1, method: 'ping' },
+    });
+    assert.strictEqual(wrong2.status, 401);
+
+    // Chat 2 on /s/beta/mcp sees beta as active and can write beta + use beta's own supervisor
+    const initBeta = await httpReq(base, '/s/beta/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokBeta}` },
+      json: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'chat2' }, capabilities: {} } },
+    });
+    assert.match(initBeta.json.result.instructions, /active project is "beta"/);
+
+    // Send a supervisor message specifically to --session beta
+    assert.match(cli(baseTmp, 'supervise', 'send', 'Hello beta session', '--session', 'beta').out, /Queued m1/);
+    const inboxBeta = await httpReq(base, '/s/beta/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokBeta}` },
+      json: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: {} } },
+    });
+    assert.match(inboxBeta.json.result.content[0].text, /Hello beta session/);
+
+    // Hub's own supervisor did NOT receive beta's message
+    const inboxAlpha = await httpReq(base, '/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
+      json: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: {} } },
+    });
+    assert.match(inboxAlpha.json.result.content[0].text, /No unread supervisor messages/);
+
+    // Shared /mcp routes alpha writes to hub, beta writes to worker, and refuses gamma (no open terminal)
+    const wAlpha = await httpReq(base, '/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
+      json: { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'alpha', path: 'a.txt', content: 'from-hub\n' } } },
+    });
+    assert.strictEqual(wAlpha.json.result.isError, false);
+    assert.strictEqual(fs.readFileSync(path.join(alpha, 'a.txt'), 'utf8'), 'from-hub\n');
+
+    const wBetaShared = await httpReq(base, '/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
+      json: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'beta', path: 'b.txt', content: 'from-worker\n' } } },
+    });
+    assert.strictEqual(wBetaShared.json.result.isError, false);
+    assert.strictEqual(fs.readFileSync(path.join(beta, 'b.txt'), 'utf8'), 'from-worker\n');
+
+    const wGamma = await httpReq(base, '/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokShared}` },
+      json: { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'gamma', path: 'g.txt', content: 'nope\n' } } },
+    });
+    assert.strictEqual(wGamma.json.result.isError, true);
+    assert.ok(!fs.existsSync(path.join(gamma, 'g.txt')));
+
+    // Stop worker -> abrupt kill evicts stale worker on next call, and subsequent calls report no open session
+    workerProc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 500));
+    const afterGone1 = await httpReq(base, '/s/beta/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokBeta}` },
+      json: { jsonrpc: '2.0', id: 7, method: 'ping' },
+    });
+    assert.match(afterGone1.json.error.message, /(No open tether session "beta"|Session "beta" is not reachable)/);
+    const afterGone2 = await httpReq(base, '/s/beta/mcp', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokBeta}` },
+      json: { jsonrpc: '2.0', id: 8, method: 'ping' },
+    });
+    assert.match(afterGone2.json.error.message, /No open tether session "beta"/);
+  } finally {
+    if (workerProc && !workerProc.killed) workerProc.kill('SIGKILL');
+    hubProc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 400));
+    if (!hubProc.killed) hubProc.kill('SIGKILL');
+    fs.rmSync(baseTmp, { recursive: true, force: true });
+  }
+});
