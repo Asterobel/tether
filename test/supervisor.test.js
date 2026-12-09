@@ -349,12 +349,15 @@ test('real tether CLI: supervise watch|send|answer|pause|resume|status, visibili
     let codeMatch = null;
     while (Date.now() < deadline) {
       const clean = plain(stdout);
-      codeMatch = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
-      if (codeMatch && clean.includes('Ready.')) break;
+      codeMatch = /\bcode\s+([A-Z0-9-]+)/.exec(clean);
+      if (codeMatch && /\bmode\s+\S/.test(clean)) break;
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(codeMatch, `tether did not start:\n${stdout}`);
-    assert.match(plain(stdout), /supervisor 127\.0\.0\.1:\d+ \(this PC only\)/);
+    // The supervisor address lives in the help block (`h`), not the startup header.
+    child.stdin.write('h\n');
+    for (let i = 0; i < 50 && !/supervisor\s+127\.0\.0\.1:\d+/.test(plain(stdout)); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.match(plain(stdout), /supervisor\s+127\.0\.0\.1:\d+/);
 
     // Start `tether supervise watch` in background
     watchProc = spawn(process.execPath, [BRIDGE, 'supervise', 'watch'], {
@@ -429,8 +432,8 @@ test('real tether CLI: supervise watch|send|answer|pause|resume|status, visibili
     let codeMatch = null;
     while (Date.now() < deadline) {
       const clean = plain(out2);
-      codeMatch = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
-      if (codeMatch && clean.includes('Ready.')) break;
+      codeMatch = /\bcode\s+([A-Z0-9-]+)/.exec(clean);
+      if (codeMatch && /\bmode\s+\S/.test(clean)) break;
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(codeMatch, `tether (supervisor:false) did not start:\n${out2}`);

@@ -182,15 +182,36 @@ test('step 1 (terminal): adding a folder moves on to step 2; a rerun leads with 
   const stop = new Error('stop');
   async function step1(picks, folders) {
     const said = [], menus = [];
-    const choose = async (title, items) => { if (/Step 2/.test(title)) throw stop; menus.push(items.map((i) => i.label)); return picks.shift(); };
+    const choose = async (title, items) => { if (/^2\/3/.test(title)) throw stop; menus.push(items.map((i) => i.label)); return picks.shift(); };
     await assert.rejects(runSetup({ configFile: cfgFile, run: fakeCloudflared(tmp()).run, io: { say: (t) => said.push(t), ask: answers(...folders), choose } }), (e) => e === stop);
     return { said: said.join('\n'), menus };
   }
   const first = await step1([1], [ws]);
-  assert.deepStrictEqual(first.menus, [['Share one project folder', 'Share a folder of projects']]);
-  assert.match(first.said, /Added .*: 2 projects inside/);
+  assert.deepStrictEqual(first.menus, [['Add project', 'Add workspace']]);
+  assert.match(first.said, /Added workspace .* \(2 projects\)/);
   const again = await step1([2], [ws.toUpperCase()]);
-  assert.deepStrictEqual(again.menus, [['Continue', 'Add a project folder', 'Add a folder of projects']]);
-  assert.match(again.said, /is already shared/);
+  assert.deepStrictEqual(again.menus, [['Continue', 'Add project', 'Add workspace']]);
+  assert.match(again.said, /Already shared/);
   assert.strictEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).workspaces.length, 1);
+});
+
+test('step 1 on a terminal uses the folder picker (it opens in the current folder) and the shared folder check', async () => {
+  const { PassThrough } = require('stream');
+  const { createTerminalIO } = require('../lib/prompt');
+  const cfgFile = path.join(tmp(), 'config.json');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  output.columns = 80; output.rows = 30;
+  const term = createTerminalIO({ input, output, color: false });
+  const stop = new Error('stop');
+  const io = { ...term, choose: (title, items, o) => { if (/^2\/3/.test(title)) throw stop; return term.choose(title, items, o); } };
+  const tick = () => new Promise((r) => setTimeout(r, 40));
+  const done = assert.rejects(runSetup({ configFile: cfgFile, run: fakeCloudflared(tmp()).run, io }), (e) => e === stop);
+  await tick();
+  input.write('\r'); await tick(); // "Add project" opens the picker
+  input.write('s');                 // select the folder it opened in
+  await done;
+  term.close();
+  const projects = JSON.parse(fs.readFileSync(cfgFile, 'utf8')).projects;
+  assert.deepStrictEqual(Object.values(projects).map((p) => path.resolve(p.path)), [path.resolve(process.cwd())]);
 });

@@ -92,8 +92,8 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
     const dl1 = Date.now() + 10_000;
     while (Date.now() < dl1) {
       const clean = plain(hubOut);
-      const m = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
-      if (m && clean.includes('Ready.')) { code1 = m[1]; break; }
+      const m = /\bcode\s+([A-Z0-9-]+)/.exec(clean);
+      if (m && /\bmode\s+\S/.test(clean)) { code1 = m[1]; break; }
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(code1, `Hub failed to start:\n${hubOut}`);
@@ -107,10 +107,10 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
 
     const dl2 = Date.now() + 10_000;
     while (Date.now() < dl2) {
-      if (plain(workerOut).includes('Ready.')) break;
+      if (/\bmode\s+\S/.test(plain(workerOut))) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    assert.match(plain(workerOut), /Attached to the running tether hub/, `Worker did not attach:\n${workerOut}`);
+    assert.match(plain(workerOut), /session: beta/, `Worker did not attach:\n${workerOut}`);
     assert.ok(plain(workerOut).includes(`${base}/s/beta/mcp`), `Worker banner missing session URL:\n${workerOut}`);
 
     // `tether sessions` lists both sessions with project and folder
@@ -140,7 +140,7 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
     let code2 = null;
     const dlCode2 = Date.now() + 3000;
     while (Date.now() < dlCode2) {
-      const m = /Next code .*?:\s*([A-Z0-9-]+)/i.exec(plain(hubOut));
+      const m = /next code\s+([A-Z0-9-]+)/i.exec(plain(hubOut));
       if (m) { code2 = m[1]; break; }
       await new Promise((r) => setTimeout(r, 50));
     }

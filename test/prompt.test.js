@@ -26,7 +26,7 @@ test('menu: arrows move, Enter chooses, numbers pick, details follow the highlig
   assert.match(t.text(), /about two/);
   t.input.write('\r');
   assert.strictEqual(await p, 1);
-  assert.match(t.text(), /Pick ✔ Two/);
+  assert.match(t.text(), /Pick  ✓ Two/);
   const q = io.choose('Again', items, { initial: 0 });
   await tick();
   t.input.write('3');

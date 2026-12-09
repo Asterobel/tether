@@ -31,14 +31,18 @@ const skillsLib = require('./lib/skills');
 const supervisorLib = require('./lib/supervisor');
 const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
+const { createTheme, GLYPHS, kv } = require('./lib/ui');
+const screen = require('./lib/screen');
+const { chooseFolder } = require('./lib/picker');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
   tether                          Start sharing (the first run opens setup)
   tether setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
-  tether add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
-  tether add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
+  tether add [folder] [options]   Share a project folder (no folder: pick one)   --name <name> --read-only --description "<text>"
+  tether add-workspace [folder]   Share every subfolder of a folder, including ones you create later   [--read-only]
   tether remove <name|folder>     Stop sharing a project or workspace
+  tether status                   Show the running hub, sessions, config and audit paths
   tether list                     Show what is shared (sorted by recent use; active sessions at the bottom)
   tether sessions                 Show open tether terminals and their session URLs (same domain, no extra subdomains)
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
@@ -63,8 +67,7 @@ Start options: --project <name|folder> (repeatable: share only these), --read-on
                --port <n>, --tunnel <kind>, --public-url <url>, --config <file>
 Changes made with add/remove apply to a running tether immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
 
-const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m`, magenta: (s) => `\x1b[35m${s}\x1b[0m` };
-const time = () => new Date().toTimeString().slice(0, 8);
+const c = createTheme(); // NO_COLOR / non-TTY aware
 const fail = (msg) => { console.error(c.red(`Error: ${msg}`)); process.exit(2); };
 const cleanPath = (p) => path.resolve(String(p).trim().replace(/^["']|["']$/g, '')); // drag-and-drop adds quotes
 const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -104,6 +107,14 @@ function addProject(file, folderArg, opts = {}) {
   });
 }
 
+/** Folder picker for `tether add` / `add-workspace` without a path. Returns the chosen path or null (cancelled). */
+async function pickFolder(file, title) {
+  const cfg = readConfigFile(file);
+  const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
+  const io = createTerminalIO();
+  try { return await chooseFolder({ title, sharedPaths, validate: folderProblem, io }); } finally { io.close(); }
+}
+
 function commands(cmd, args, file) {
   switch (cmd) {
     case 'help':
@@ -119,23 +130,29 @@ function commands(cmd, args, file) {
     }
     case 'add': {
       const f = takeFlags(args, { '--name': 'value', '--description': 'value', '--read-only': 'bool' });
-      if (f._.length !== 1) fail('Usage: tether add <folder> [--name <name>] [--read-only] [--description "<text>"]');
-      try { console.log(addProject(file, f._[0], f)); } catch (e) { fail(e.message); }
-      return;
+      if (f._.length > 1 || (f._.length === 0 && !process.stdin.isTTY)) fail('Usage: tether add <folder> [--name <name>] [--read-only] [--description "<text>"]');
+      return (async () => {
+        const folderArg = f._.length ? f._[0] : await pickFolder(file, 'Add project');
+        if (!folderArg) return;
+        try { console.log(addProject(file, folderArg, f)); } catch (e) { fail(e.message); }
+      })();
     }
     case 'add-workspace': {
       const f = takeFlags(args, { '--read-only': 'bool' });
-      if (f._.length !== 1) fail('Usage: tether add-workspace <folder> [--read-only]');
-      const folder = cleanPath(f._[0]);
-      const problem = folderProblem(folder);
-      if (problem) fail(`${folder}: ${problem}`);
-      console.log(editConfig(file, (cfg) => {
-        cfg.workspaces = cfg.workspaces || [];
-        if (cfg.workspaces.some((w) => samePath(specPath(w), folder))) return 'Already shared as a workspace.';
-        cfg.workspaces.push(f['read-only'] ? { path: folder, readOnly: true } : folder);
-        return `Every subfolder of ${folder} is now shared as a project${f['read-only'] ? ' (read-only)' : ''}, including folders you create later.`;
-      }));
-      return;
+      if (f._.length > 1 || (f._.length === 0 && !process.stdin.isTTY)) fail('Usage: tether add-workspace <folder> [--read-only]');
+      return (async () => {
+        const folderArg = f._.length ? f._[0] : await pickFolder(file, 'Add workspace');
+        if (!folderArg) return;
+        const folder = cleanPath(folderArg);
+        const problem = folderProblem(folder); // the same check for typed and picked paths
+        if (problem) fail(`${folder}: ${problem}`);
+        console.log(editConfig(file, (cfg) => {
+          cfg.workspaces = cfg.workspaces || [];
+          if (cfg.workspaces.some((w) => samePath(specPath(w), folder))) return 'Already shared as a workspace.';
+          cfg.workspaces.push(f['read-only'] ? { path: folder, readOnly: true } : folder);
+          return `Every subfolder of ${folder} is now shared as a project${f['read-only'] ? ' (read-only)' : ''}, including folders you create later.`;
+        }));
+      })();
     }
     case 'remove': {
       if (args.length !== 1) fail('Usage: tether remove <name|folder>');
@@ -216,6 +233,19 @@ function commands(cmd, args, file) {
           const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
           console.log(`${c.green('●')} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}${s.folder ? `  folder=${s.folder}` : ''}  pid=${s.pid}${tag}${s.url ? `  ${s.url}` : ''}`);
         }
+      })();
+    }
+    case 'status': {
+      return (async () => {
+        const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
+        const sessions = probed && probed.health && Array.isArray(probed.health.sessions) ? probed.health.sessions : [];
+        const rows = [
+          ['hub', probed ? `127.0.0.1:${probed.desc.mainPort}  pid ${probed.desc.pid}` : `${GLYPHS.ring} not running`],
+          ['sessions', probed ? sessions.map((x) => x.id).join(', ') || 'none' : ''],
+          ['config', file],
+          ['audit', path.join(STATE_DIR, 'audit.log')],
+        ];
+        for (const line of kv(rows, { theme: c })) console.log(line);
       })();
     }
     case 'supervise': {
@@ -683,73 +713,144 @@ async function start(argv) {
     console.log('');
   }
   // Created after setup: the wizard reads keys in raw mode and must have the terminal to itself.
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  // On a terminal every hotkey is one keystroke (raw mode); piped stdin keeps the old line-based behaviour.
+  const io = process.stdin.isTTY ? createTerminalIO({ onExit: () => process.emit('SIGINT') }) : null;
+  const rl = io ? null : readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  const closeInput = () => { if (io) io.close(); else rl.close(); };
 
   const auditFile = path.join(STATE_DIR, 'audit.log');
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});
+  // While an overlay or the folder picker owns the bottom of the screen, other output waits so erasing stays exact.
+  let holding = false;
+  const held = [];
+  const out = (t) => { if (holding) held.push(t); else process.stdout.write(t); };
+  const release = () => { holding = false; while (held.length) process.stdout.write(held.shift()); };
   // One event stream for the screen (and, later, a supervisor feed). audit.log still gets every raw event first.
   let accessOf = () => undefined; // set once the server (and its tool registry) exists
   const activity = createActivity({ classify: (name) => accessOf(name) });
   const logEvent = (kind, what, detail) => activity.publish({ kind: 'log', logKind: kind, name: what, detail: detail || '' });
   const log = (kind, what, detail) => { audit({ kind, what, detail }); logEvent(kind, what, detail); };
-  // Every field below can carry text Gemini chose (file names, search terms, error text): strip control characters and
-  // escape sequences before it reaches the terminal. The colours are added after, by tether itself.
-  const lineFor = (e) => {
-    const s = stripControl;
-    if (e.type === 'summary') return c.dim(`  · ${new Date(e.lastAt).toLocaleTimeString()} ${s(e.text)}${e.open ? ' …' : ''}`);
-    if (e.kind === 'log') {
-      if (e.logKind === 'blocked') return c.yellow(`${c.dim(time())} ⊘ blocked ${s(e.name)}${e.detail ? ` (${s(e.detail)})` : ''}`);
-      const color = e.logKind === 'auth' ? c.cyan : e.logKind === 'task' ? c.yellow : e.logKind === 'super' ? c.magenta : c.green;
-      return `${c.dim(time())} ${color(s(e.logKind).padEnd(7))} ${s(e.name)}${e.detail ? c.dim('  ' + s(e.detail)) : ''}`;
-    }
-    const took = e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`;
-    return c.dim(`  · ${new Date(e.at).toLocaleTimeString()} ${s(e.name)}${e.project ? ` [${s(e.project)}]` : ''}${e.target ? ` ${s(e.target)}` : ''} `) + (e.error ? c.yellow(`failed: ${s(e.error)}`) : c.dim(took));
-  };
-  attachTerminal(activity, { write: (t) => process.stdout.write(t), isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
+  // Every field in an event can carry text Gemini chose (file names, search terms, error text): strip control characters
+  // and escape sequences before it reaches the terminal. The colours are added after, by tether itself.
+  const lineFor = (e) => screen.formatEvent(e, { theme: c, strip: stripControl });
+  attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
   const rawLog = console.log.bind(console);
-  console.log = (...a) => { activity.flush(); rawLog(...a); };
+  console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else rawLog(...a); };
+  const say = (lines) => { for (const l of lines) console.log(l); };
+  const note = (glyph, text) => console.log(screen.statusLine(glyph, text));
 
   // Terminal approvals: one question at a time, auto-decline after 2 minutes.
   const queue = [];
   let asking = null;
+  let busy = false; // an overlay or the picker is open: approvals wait their turn so they are never hidden
+  const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?'); // visible marker, C0 and C1
   const askNext = () => {
-    if (asking || !queue.length) return;
+    if (asking || busy || !queue.length) return;
     asking = queue.shift();
-    if (asking.cmd) {
-      const o = asking.cmd;
-      const clean = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?'); // visible marker, C0 and C1
-      console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} run a command${o.project ? ` in project ${c.bold(clean(o.project))}` : ''}\n  command  ${c.bold(clean(o.command))}\n  cwd      ${clean(o.cwd)}${o.note ? `\n  ${c.yellow('note')}     ${clean(o.note)}` : ''}`);
-      console.log(`${c.bold('[y]')} run once  ${c.bold('[a]')} always allow "${clean(o.exact)}"${o.allowPrefix ? `  ${c.bold('[p]')} always allow "${clean(o.allowPrefix)}"` : ''}  ${c.bold('[n]')} deny   (Enter, anything else, or 2 minutes of silence denies)`);
-    } else console.log(`\n${c.bold(c.yellow('APPROVAL NEEDED'))} ${String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?')}\n${c.bold('Type y and press Enter to allow')} (anything else, or 2 minutes of silence, declines):`);
-    asking.timer = setTimeout(() => { console.log(c.dim('  … no answer, declined.')); done(asking.cmd ? 'deny' : false); }, 120_000);
+    if (asking.cmd) say(screen.renderApproval(asking.cmd, { theme: c, clean }));
+    else say(screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String }));
+    asking.timer = setTimeout(() => { note(c.yellow(GLYPHS.err), c.dim('no answer, denied')); done(asking.cmd ? 'deny' : false); }, 120_000);
   };
   const done = (result) => {
     const a = asking; asking = null; clearTimeout(a.timer);
     audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
+    const ok = a.cmd ? result !== 'deny' : !!result;
+    note(ok ? c.green(GLYPHS.ok) : c.yellow(GLYPHS.err), ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied');
     a.resolve(result); askNext();
   };
-  let steps = () => {}; // prints the add steps; set once the link is known
+  let steps = () => {}; // prints the connect block; set once the link is known
   let supervisor = null;
-  rl.on('line', (line) => {
-    if (!asking) {
-      const trimmed = line.trim();
-      const low = trimmed.toLowerCase();
-      if (low === 'h') steps();
-      else if (supervisor && (low === 'p' || low === 'pause' || low.startsWith('pause '))) {
-        const reason = low.startsWith('pause ') ? trimmed.slice(6).trim() : '';
-        const st = supervisor.ownerPause(reason);
-        console.log(c.yellow(`  ⏸ Paused by owner (${st.state})${reason ? `: ${reason}` : ''}. Type r to resume.`));
-      } else if (supervisor && (low === 'r' || low === 'resume')) {
-        const st = supervisor.ownerResume();
-        console.log(st.paused ? c.yellow(`  Owner pause cleared; still paused by supervisor (${st.supervisorReason || 'paused'}).`) : c.green('  ▶ Resumed.'));
-      }
-      return;
-    }
-    const ans = line.trim().toLowerCase();
-    if (asking.cmd) done(ans === 'y' ? 'once' : ans === 'a' ? 'exact' : ans === 'p' && asking.cmd.allowPrefix ? 'prefix' : 'deny');
-    else done(ans === 'y');
+  let started = false;
+  let onActiveChanged = () => {};
+  let linked = false; // an app approved or connected during this run
+  let conn = () => ({ url: '', code: '', known: [], first: true }); // set per run mode
+  let hubText = '';
+  let extraRows = [];
+
+  const usageFile = path.join(STATE_DIR, 'usage.json');
+  const interactive = !!io;
+  const currentModel = () => {
+    const cur = registry.current();
+    const active = cur.projects.find((p) => !p.inactive);
+    const live = readConfigFile(settings.configFile);
+    const sb = defaultSandbox();
+    const cn = conn();
+    const ps = supervisorEnabled ? supervisor.pauseState() : { paused: false };
+    const warnings = cur.errors.map((e) => `skipped ${e}`);
+    if (!active && cur.projects.length) warnings.push('no active project: run `tether use <name>` (all are read-only until then)');
+    return {
+      version: VERSION, sessionId,
+      project: active ? { name: active.name, path: active.path, readOnly: active.readOnly } : null,
+      others: cur.projects.length - (active ? 1 : 0),
+      modeText: screen.modeValue(active, { mode: live.mode || 'ask', sandboxActive: sb.active(settings), sandboxSupported: sb.supported() }),
+      paused: !!ps.paused, pausedNote: ps.ownerReason || ps.supervisorReason || '',
+      connected: linked || !cn.first || !banner.needsFullSteps(cn.known),
+      url: cn.url, code: cn.code, lastActive: cn.known.length ? banner.ago(banner.newest(cn.known)) : '',
+      extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive,
+    };
+  };
+  const printHeader = () => say(screen.renderHeader(currentModel(), c));
+  const helpModel = () => ({
+    sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
   });
+  const withOverlay = async (fn) => {
+    busy = true; holding = true;
+    try { return await fn(); } finally { busy = false; release(); askNext(); }
+  };
+  const addFolder = () => withOverlay(async () => {
+    const cfg = readConfigFile(settings.configFile);
+    const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
+    const picked = await chooseFolder({ title: 'Add folder', sharedPaths, validate: folderProblem, io });
+    if (!picked) return;
+    try { note(c.green(GLYPHS.ok), addProject(settings.configFile, picked, {})); } // addProject re-runs the same folder check
+    catch (e) { note(c.yellow(GLYPHS.err), e.message); }
+  });
+  const switchProject = () => withOverlay(async () => {
+    const projects = registry.current().projects;
+    if (!projects.length) return;
+    const items = projects.map((p) => ({ label: p.name, note: p.inactive ? '' : 'active' }));
+    const i = await io.choose('Switch project', items, { initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true });
+    if (i < 0) return;
+    try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
+  });
+  const showHelp = () => {
+    const lines = screen.renderHelp(helpModel(), c);
+    if (!io) { say(lines); return; }
+    return withOverlay(() => io.showOverlay(lines, { anyKey: true }));
+  };
+  const onAction = ({ action, reason }) => {
+    if (action === 'quit') { process.emit('SIGINT'); return; }
+    if (action === 'help') return showHelp();
+    if (action === 'connect') { steps(); return; }
+    if (action === 'add') return addFolder();
+    if (action === 'switch') return switchProject();
+    if (action === 'pause') {
+      supervisor.ownerPause(reason || '');
+      note(c.yellow(GLYPHS.ring), `paused${reason ? ` ${GLYPHS.sep} ${reason}` : ''}`);
+      printHeader();
+    } else if (action === 'resume') {
+      const st = supervisor.ownerResume();
+      if (st.paused) note(c.yellow(GLYPHS.ring), `owner pause cleared, still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
+      else note(c.green(GLYPHS.dot), 'resumed');
+      printHeader();
+    }
+  };
+  const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive });
+  if (io) {
+    io.setHandler((str, key = {}) => {
+      if (busy) return;
+      if (asking) { const ans = screen.approvalAnswer({ str, name: key.name }, asking.cmd); if (ans !== null) done(ans); return; }
+      const act = screen.hotkeyAction({ str, name: key.name, ctrl: key.ctrl, meta: key.meta }, hotkeyState());
+      if (act) onAction(act);
+    });
+  } else {
+    rl.on('line', (line) => {
+      if (asking) { done(screen.approvalAnswer({ line }, asking.cmd)); return; }
+      const act = screen.hotkeyAction({ line }, hotkeyState());
+      if (act) onAction(act);
+    });
+  }
   const approve = (text) => new Promise((resolve) => { queue.push({ text, resolve }); askNext(); });
   const approveCommand = async (text, options = {}) => {
     const choice = await new Promise((resolve) => { queue.push({ text, resolve, cmd: options }); askNext(); });
@@ -761,28 +862,23 @@ async function start(argv) {
       let out;
       try { out = changeCommandRule(settings.configFile, { project: options.project, list: 'allow', rule }); }
       catch { out = changeCommandRule(settings.configFile, { project: null, list: 'allow', rule }); }
-      console.log(c.green(`  ✔ saved rule "${rule}" for ${out.where || (options.project ? `${options.project} (all projects)` : 'all projects')}`));
-    } catch (e) { console.log(c.yellow(`  Could not save the rule (${e.message}); it ran once.`)); }
+      note(c.green(GLYPHS.ok), `saved rule "${rule}" for ${out.where || (options.project ? `${options.project} (all projects)` : 'all projects')}`);
+    } catch (e) { note(c.yellow(GLYPHS.err), `could not save the rule (${e.message}); it ran once`); }
     return choice;
   };
 
-  const usageFile = path.join(STATE_DIR, 'usage.json');
   const hubFile = path.join(STATE_DIR, 'hub.json');
-  let started = false;
-  let onActiveChanged = () => {};
   // Only the active project is listed: it is the one Gemini can change. The rest stay readable (list_projects).
+  // Before the header is printed this only records usage; afterwards it reports changes as one event line.
   const showProjects = (projects, errors) => {
     const active = projects.find((p) => !p.inactive);
-    const from = { cwd: ' (this folder)', remembered: ' (remembered)' }[registry.current().activeSource] || '';
-    const others = projects.length - (active ? 1 : 0);
-    const prefix = started ? `${c.dim(time())} ${c.green('config ')} ` : '  ';
-    if (!projects.length) console.log(`${prefix}${c.bold('no projects shared')}`);
-    else if (active) {
-      recordProjectUsage(active.name, usageFile);
-      console.log(`${prefix}${c.bold('Active:')} ${c.bold(active.name)}${c.dim(from)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}${!started && settings.approveTasks ? c.dim('  (every build/test run needs your approval here)') : ''}`);
-      if (others) console.log(c.dim(`    +${others} more available read-only (tether list)`));
-    } else console.log(`${prefix}${c.yellow(`No active project: start tether in a project folder or run \`tether use <name>\` (all ${projects.length} are read-only for Gemini until then)`)}`);
-    for (const e of errors) console.log(c.yellow(`    ! skipped ${e}`));
+    if (active) recordProjectUsage(active.name, usageFile);
+    if (started) {
+      if (!projects.length) note(c.yellow(GLYPHS.err), 'no projects shared');
+      else if (active) note(GLYPHS.arrow, `project  ${c.bold(active.name)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}`);
+      else note(c.yellow(GLYPHS.err), c.yellow(`no active project: run \`tether use <name>\` (all ${projects.length} are read-only until then)`));
+      for (const e of errors) note(c.yellow(GLYPHS.err), c.yellow(`skipped ${e}`));
+    }
     onActiveChanged(active ? active.name : null);
   };
   const registry = createRegistry(settings, { onChange: (p, e) => { if (started) showProjects(p, e); }, onError: (m) => console.log(c.yellow(m)) });
@@ -910,57 +1006,27 @@ async function start(argv) {
       connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
     };
     const showSteps = () => {
-      for (const line of banner.addSteps({ publicUrl: hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`, code: hubState.approvalCode, tunnel: settings.tunnel, known: hubState.connections, c })) console.log(line);
+      say(['', ...banner.addSteps({ publicUrl: hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`, code: hubState.approvalCode, tunnel: settings.tunnel, known: hubState.connections, c }), '']);
     };
     steps = showSteps;
+    conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
+    hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
+    if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'chat url' : 'dedicated', reg.sessionUrl]];
 
-    console.log(`${c.bold('tether')} ${VERSION} ${c.cyan(`(session "${sessionId}")`)}`);
     if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
     showProjects(registry.current().projects, registry.current().errors);
     started = true;
     if (!settings.only) registry.watch();
-    {
-      const live = readConfigFile(settings.configFile);
-      const mode = live.mode || 'ask';
-      console.log(`  approvals mode ${mode === 'auto' ? c.yellow('auto (nothing is asked)') : 'ask'}  ${c.dim(describe(resolvePolicy({ mode, approvals: live.approvals, approveTasks: live.approveTasks })))}`);
-      const policy = resolvePolicy({ mode: live.mode, approvals: live.approvals, approveTasks: live.approveTasks });
-      const sb = defaultSandbox();
-      const on = sb.active(settings);
-      console.log(`  command   ${commandPolicyLabel(policy.command, on)}`);
-      console.log(`  sandbox   ${!sb.supported() ? 'Windows-only for now (commands run without one on this system)' : on ? 'on (commands can write only inside the project and a private temp folder)' : 'off ("sandbox": "off")'}`);
-    }
-    if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only)`);
-    console.log(`  settings  ${settings.configFile}`);
-    console.log(`  audit log ${auditFile}`);
-    console.log(`  listening http://127.0.0.1:${curHub.desc.mainPort} (hub daemon pid ${curHub.desc.pid})\n`);
 
     let bannerShown = false;
     const printReady = () => {
       if (bannerShown) return;
       bannerShown = true;
-      if (isFirstSession) {
-        if (banner.needsFullSteps(hubState.connections)) {
-          console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
-          showSteps();
-        } else {
-          console.log(c.bold(c.green('Ready.')) + banner.readyLine(hubState.connections).slice('Ready.'.length));
-        }
-        console.log(`  session   ${c.bold(sessionId)}  ${c.dim(`(pass session: "${sessionId}" on your Gemini app)`)}`);
-      } else {
-        console.log(`${c.bold(c.green('Ready.'))} Attached to the running tether hub as session ${c.bold(sessionId)}.`);
-        if (settings.isolated) {
-          if (reg.sessionUrl) console.log(`  Dedicated chat URL: ${c.bold(reg.sessionUrl)}`);
-          console.log(c.dim('  Isolated (--isolated): shared /mcp refuses this session; only the dedicated URL reaches it.'));
-        } else {
-          console.log(`  Same Gemini app — pass ${c.bold(`session: "${sessionId}"`)} (or call list_sessions).`);
-          if (reg.sessionUrl) console.log(c.dim(`  Dedicated URL (optional): ${reg.sessionUrl}`));
-        }
-      }
-      console.log(c.dim('Type p to pause / r to resume. Press Ctrl+C to close this session.\n'));
+      printHeader();
     };
 
     if (hubState.ready) printReady();
-    else if (settings.tunnel !== 'none') console.log(c.dim(`Starting the ${settings.tunnel} tunnel…`));
+    else if (settings.tunnel !== 'none') console.log(c.dim(`  Starting the ${settings.tunnel} tunnel${GLYPHS.ellipsis}`));
 
     let stopping = false;
     let tunnelExited = false;
@@ -988,13 +1054,15 @@ async function start(argv) {
             liveSessions = ev.sessions;
           } else if (ev.type === 'approved') {
             if (ev.nextCode) hubState.approvalCode = ev.nextCode;
-            console.log(c.green(`  ✔ ${ev.clientName || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${hubState.approvalCode}`));
+            linked = true;
+            note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved  ${c.dim(`next code ${hubState.approvalCode}`)}`);
           } else if (ev.type === 'active') {
-            console.log(c.green(`  ● ${ev.clientName || 'App'} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`));
+            linked = true;
+            note(c.green(GLYPHS.dot), `${stripControl(ev.clientName || 'App')} connected`);
           } else if (ev.type === 'signed-out') {
-            console.log(c.yellow(`  ○ ${ev.clientName || 'App'} signed out (app removed or disconnected in Gemini)`));
+            note(c.yellow(GLYPHS.ring), `${stripControl(ev.clientName || 'App')} signed out`);
           } else if (ev.type === 'tunnel-info' && ev.text) {
-            console.log(c.yellow(ev.text));
+            console.log(c.yellow(`  ${stripControl(ev.text)}`));
           } else if (ev.type === 'tunnel-exit') {
             tunnelExited = true;
             console.error(c.red(`${ev.message || 'Tunnel stopped.'} Nothing is shared any more; restart tether.`));
@@ -1037,13 +1105,13 @@ async function start(argv) {
     const shutdownWorker = async (code = 0) => {
       if (stopping) return;
       stopping = true;
-      console.log(c.dim(`\nStopping session "${sessionId}"…`));
+      console.log(c.dim(`\n  Stopping session "${sessionId}"${GLYPHS.ellipsis}`));
       if (eventSub) eventSub.close();
       await hubLib.unregisterFromHub(curHub.desc, sessionId);
       await supervisor.close();
       await workerServer.close();
       registry.stop();
-      rl.close();
+      closeInput();
       setTimeout(() => process.exit(code), 300).unref();
     };
     process.on('SIGINT', () => shutdownWorker(0));
@@ -1063,12 +1131,12 @@ async function start(argv) {
     approvalCode: () => approvalCode,
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',
-    onApproved: (name) => { approvalCode = newApprovalCode(); console.log(c.green(`  ✔ ${name || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${approvalCode}`)); },
-    onSignedOut: (name) => console.log(c.yellow(`  ○ ${name} signed out (app removed or disconnected in Gemini)`)),
+    onApproved: (name) => { approvalCode = newApprovalCode(); linked = true; note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved  ${c.dim(`next code ${approvalCode}`)}`); },
+    onSignedOut: (name) => note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`),
     // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
     // Gemini sent nothing. Turn off with "activity": false in the config.
     onCall: ({ name, project, target, ms, error }) => activity.publish({ name, project, target, ms, error }),
-    onActive: (name) => console.log(c.green(`  ● ${name} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`)),
+    onActive: (name) => { linked = true; note(c.green(GLYPHS.dot), `${stripControl(name)} connected`); },
   });
 
   accessOf = toolRegistry.accessOf;
@@ -1076,48 +1144,23 @@ async function start(argv) {
   await new Promise((r) => server.listen(settings.port, '127.0.0.1', r));
   if (hub) await hub.listen(0);
   if (supervisorEnabled) await supervisor.listen(0);
-  console.log(`${c.bold('tether')} ${VERSION}`);
+  hubText = `127.0.0.1:${settings.port}`;
   if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
   showProjects(registry.current().projects, registry.current().errors);
   started = true;
   if (!settings.only) registry.watch();
-  {
-    const live = readConfigFile(settings.configFile);
-    const mode = live.mode || 'ask';
-    console.log(`  approvals mode ${mode === 'auto' ? c.yellow('auto (nothing is asked)') : 'ask'}  ${c.dim(describe(resolvePolicy({ mode, approvals: live.approvals, approveTasks: live.approveTasks })))}`);
-  }
-  {
-    const live = readConfigFile(settings.configFile);
-    const policy = resolvePolicy({ mode: live.mode, approvals: live.approvals, approveTasks: live.approveTasks });
-    const sb = defaultSandbox();
-    const on = sb.active(settings);
-    console.log(`  command   ${commandPolicyLabel(policy.command, on)}`);
-    console.log(`  sandbox   ${!sb.supported() ? 'Windows-only for now (commands run without one on this system)' : on ? 'on (commands can write only inside the project and a private temp folder)' : 'off ("sandbox": "off")'}`);
-  }
-  if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only)`);
-  console.log(`  settings  ${settings.configFile}`);
-  console.log(`  audit log ${auditFile}`);
-  console.log(`  listening http://127.0.0.1:${settings.port} (this PC only)\n`);
 
-  // The full add steps (URL and approval code). `h` prints them any time.
+  // The connect block (URL and approval code). `c` prints it any time.
   const showSteps = () => {
-    for (const line of banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c })) console.log(line);
+    say(['', ...banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c }), '']);
   };
   steps = showSteps;
+  conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, code: approvalCode, known: oauth.connections(), first: true });
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
     if (hub) hub.writeDescriptor();
-    const known = oauth.connections();
-    if (banner.needsFullSteps(known)) {
-      console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
-      showSteps();
-    } else {
-      // A stored sign-in only proves an app was approved; Gemini never says when an app is removed. "● connected"
-      // (printed on actual use) is the real signal, so the banner says "waiting", not "connected".
-      console.log(c.bold(c.green('Ready.')) + banner.readyLine(known).slice('Ready.'.length));
-    }
-    console.log(c.dim('Add projects any time with: tether add <folder>. Type p to pause / r to resume. Press Ctrl+C to stop sharing.\n'));
+    printHeader();
   }
 
   let tunnel = null;
@@ -1125,20 +1168,20 @@ async function start(argv) {
   async function shutdown(code = 0) {
     if (stopping) return;
     stopping = true;
-    console.log(c.dim('\nStopping: closing the tunnel and the local server.'));
+    console.log(c.dim(`\n  Stopping${GLYPHS.ellipsis}`));
     if (tunnel) tunnel.stop();
     registry.stop();
     if (hub) await hub.close();
     await supervisor.close();
     server.close();
-    rl.close();
+    closeInput();
     setTimeout(() => process.exit(code), 500).unref();
   }
   process.on('SIGINT', () => shutdown(0));
   process.on('SIGTERM', () => shutdown(0));
 
   if (settings.tunnel === 'none') { ready(publicUrl); return; }
-  console.log(c.dim(`Starting the ${settings.tunnel} tunnel…`));
+  console.log(c.dim(`  Starting the ${settings.tunnel} tunnel${GLYPHS.ellipsis}`));
   try {
     tunnel = await startTunnel(settings, {
       onReady: ready,

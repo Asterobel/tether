@@ -119,8 +119,8 @@ test('B.9 adversarial pass against a real spawned tether server', async (t) => {
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline) {
       const clean = plain(stdout);
-      const m = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
-      if (m && clean.includes('Ready.')) { approvalCode = m[1]; break; }
+      const m = /\bcode\s+([A-Z0-9-]+)/.exec(clean);
+      if (m && /\bmode\s+\S/.test(clean)) { approvalCode = m[1]; break; }
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(approvalCode, `tether failed to start:\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);

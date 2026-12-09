@@ -72,15 +72,15 @@ test('real path: node tether.js over HTTP /mcp writes active project, refuses re
     let codeMatch = null;
     while (Date.now() < deadline) {
       const clean = plain(stdout);
-      codeMatch = /approval code:\s*([A-Z0-9-]+)/i.exec(clean);
-      if (codeMatch && clean.includes('Ready.')) break;
+      codeMatch = /\bcode\s+([A-Z0-9-]+)/.exec(clean);
+      if (codeMatch && /\bmode\s+\S/.test(clean)) break;
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(codeMatch, `Failed to get approval code.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);
     const approvalCode = codeMatch[1];
     const bannerClean = plain(stdout);
-    const activeLine = bannerClean.split(/\r?\n/).find((l) => l.includes('Active:')) || '';
-    assert.match(activeLine, /Active:\s+act \(this folder\)/, `Banner missing active (this folder):\n${bannerClean}`);
+    const activeLine = bannerClean.split(/\r?\n/).find((l) => /^\s*project\s/.test(l)) || '';
+    assert.match(activeLine, /project\s+act\s/, `Header missing the active project:\n${bannerClean}`);
     t.diagnostic(`BANNER: ${activeLine.trim()}`);
 
     const base = `http://127.0.0.1:${port}`;

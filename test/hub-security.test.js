@@ -75,11 +75,11 @@ class Term {
 
 const rpc = (base, p, tok, id, method, params) => httpReq(base, p, { method: 'POST', headers: { Authorization: `Bearer ${tok}` }, json: { jsonrpc: '2.0', id, method, params } });
 const call = (base, p, tok, id, name, args) => rpc(base, p, tok, id, 'tools/call', { name, arguments: args });
-// The newest "Next code ...: XXXXX-XXXXX" printed by the hub terminal.
+// The newest "next code XXXXX-XXXXX" printed by the hub terminal.
 const nextCode = async (term) => {
   const end = Date.now() + 10_000;
   while (Date.now() < end) {
-    const all = [...plain(term.out).matchAll(/Next code[^\n]*?:\s*([A-Z0-9]{5}-[A-Z0-9]{5})/g)];
+    const all = [...plain(term.out).matchAll(/next code\s+([A-Z0-9]{5}-[A-Z0-9]{5})/g)];
     if (all.length) return all[all.length - 1][1];
     await sleep(100);
   }
@@ -111,10 +111,10 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
   const terms = [];
   try {
     const hub = new Term(home, alpha, ['--port', String(port), '--project', 'alpha', '--read-only']); terms.push(hub);
-    const code1 = (await hub.until(/approval code:\s*([A-Z0-9-]+)/i))[1];
-    await hub.until(/Ready\./);
+    const code1 = (await hub.until(/\bcode\s+([A-Z0-9-]+)/))[1];
+    await hub.until(/\bmode\s+\S/);
     let worker = new Term(home, beta, ['--port', String(port)]); terms.push(worker);
-    await worker.until(/Attached to the running tether hub/);
+    await worker.until(/session: beta/);
     assert.ok(fs.existsSync(path.join(home, 'hub.json')));
 
     // H2: authorize refuses a session that is not registered, on the page and on the submit.
@@ -158,7 +158,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
 
     // An --isolated worker cannot be reached via shared /mcp at all (only its dedicated /s/<id>/mcp URL)
     const iso = new Term(home, beta, ['--port', String(port), '--session', 'iso', '--isolated']); terms.push(iso);
-    await iso.until(/Attached to the running tether hub/);
+    await iso.until(/session: iso/);
     const isoBlocked = await call(base, '/mcp', tokShared, 24, 'list_projects', { session: 'iso' });
     assert.strictEqual(isoBlocked.json.result.isError, true);
     assert.match(isoBlocked.json.result.content[0].text, /isolated/);
@@ -197,7 +197,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     const ghostAgain = await authParams(base, '/s/beta/mcp');
     assert.strictEqual((await httpReq(base, '/authorize?' + new URLSearchParams(ghostAgain.params))).status, 400, 'authorize refuses a session that has closed');
     worker = new Term(home, beta, ['--port', String(port)]); terms.push(worker);
-    await worker.until(/Attached to the running tether hub/);
+    await worker.until(/session: beta/);
     assert.ok(plain(worker.out).includes(`${base}/s/beta/mcp`), 'same id is reused');
     const stale = await rpc(base, '/s/beta/mcp', tokBeta, 31, 'ping');
     assert.strictEqual(stale.status, 401, 'the old token must not work against the new registration');
@@ -233,8 +233,8 @@ test('H3: with "hub": false there is no hub listener or hub.json, and a second t
   const terms = [];
   try {
     const first = new Term(home, alpha, ['--port', String(port)]); terms.push(first);
-    const code1 = (await first.until(/approval code:\s*([A-Z0-9-]+)/i))[1];
-    await first.until(/Ready\./);
+    const code1 = (await first.until(/\bcode\s+([A-Z0-9-]+)/))[1];
+    await first.until(/\bmode\s+\S/);
     assert.ok(!fs.existsSync(path.join(home, 'hub.json')), 'hub.json must not exist with the hub off');
     // Not even the local session URL exists.
     const sess = await authParams(base, '/s/alpha/mcp');
@@ -246,7 +246,7 @@ test('H3: with "hub": false there is no hub listener or hub.json, and a second t
     const code = await Promise.race([second.exited, sleep(10_000).then(() => 'timeout')]);
     assert.notStrictEqual(code, 'timeout', `second terminal kept running:\n${second.out}`);
     assert.match(plain(second.out), /Port \d+ is busy/);
-    assert.doesNotMatch(plain(second.out), /Attached/);
+    assert.doesNotMatch(plain(second.out), /session:/);
     assert.ok(!fs.existsSync(path.join(home, 'hub.json')));
     assert.deepStrictEqual(fs.readdirSync(home).filter((n) => /^supervisor-.+\.json$/.test(n)), []);
   } finally {

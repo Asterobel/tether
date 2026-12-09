@@ -5,8 +5,9 @@
 ```
 tether                         start sharing (runs setup the first time)
 tether setup                   rerun setup
-tether add <folder>            share a folder   [--name x] [--read-only] [--description "..."]
-tether add-workspace <folder>  share every folder inside it
+tether add [folder]            share a folder (no folder: pick one)   [--name x] [--read-only] [--description "..."]
+tether add-workspace [folder]  share every folder inside it (no folder: pick one)
+tether status                  hub address and pid, sessions, config and audit paths
 tether remove <name>           stop sharing
 tether list                    show what's shared (sorted by recent use; active sessions at the bottom)
 tether sessions                show open tether terminals and their same-domain session URLs
@@ -68,8 +69,9 @@ Each command is decided in this order:
 2. Your deny rules.
 3. Built-in read-only list: runs without asking, even in ask mode.
 4. Your allow rules.
-5. Anything else asks in the tether terminal: `[y]` run once, `[a]` always allow this exact command, `[p]` always
-   allow commands starting with its first two words, `[n]` deny. No answer in 2 minutes denies. `[p]` isn't
+5. Anything else asks in the tether terminal: `y` run once, `a` always allow this exact command, `p` always
+   allow commands starting with its first two words, `n` deny (Enter and Esc deny too; one keypress, no Enter
+   needed on a terminal). No answer in 2 minutes denies. `[p]` isn't
    offered for interpreters, shells and launchers (node, python, java, npx, powershell, cmd, bash, env, ...), since
    a prefix rule there would allow any code.
 

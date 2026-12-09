@@ -59,7 +59,7 @@ That's it. Mention the app in a conversation and start working on your projects.
 
 Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
 
-To disconnect, press `Ctrl+C` in the tether terminal.
+Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r` resume, `a` add a folder, `u` switch project, `c` show the URL and code again, `Ctrl+C` quit.
 
 > Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
 
@@ -69,7 +69,7 @@ To disconnect, press `Ctrl+C` in the tether terminal.
 |---|---|
 | `tether` | Start tether |
 | `tether setup` | Reconfigure your settings |
-| `tether add D:\code\my-game` | Share another project, even while tether is running |
+| `tether add D:\code\my-game` | Share another project, even while tether is running (no path opens a folder picker) |
 | `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
 | `tether remove my-game` | Stop sharing a project |
 | `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
