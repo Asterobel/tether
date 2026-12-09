@@ -3,7 +3,9 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.5.
+Last updated: 2026-12-09, at 0.15.6.
+
+0.15.6 caps chooser windows at twelve items, leaves space for the shell prompt and separates controls from list navigation hints.
 
 0.15.5 adds a blank row between the shortcuts and session status when terminal height permits.
 
