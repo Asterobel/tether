@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.13.0 (security fixes from three adversarial reviews, uncommitted in the `review-fixes` worktree until the coordinator releases; 0.12.1 was released on `main`; 0.12.0 added phase 2 supervision, `aclVersion: 3` Windows sandbox `~/.tether` read-denial, multi-session Hub/Worker routing, LRU `tether list`, and E0–E9 experiment harness/results).
+Last updated: 2026-12-09, at 0.13.1 (released on `main`).
 
 ## What tether is
 
@@ -93,6 +93,7 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   - S2: `writePrivateJson` creates its temp file inside the protected folder with inheritance intact, stamps the sandbox deny-read DACL on the empty file (`sandbox.descriptorProtector()`, wired by `setPrivateJsonProtector`) before writing and renaming, and fails closed (throws, removes the temp). It no longer runs `/inheritance:r` on a live file. Test: `test/descriptor-acl.test.js`. Note: in this environment a sandboxed read of the old bare `user:(F)` file was already refused because the protected parent folder blocks traversal; the old defect is proven at the ACL level (deny ACE missing), not as a content leak.
   - H1: shared `/mcp` never forwards by project; `resolveByProject` is gone. H2: session tokens carry the registration nonce, authorize refuses sessions that are not open, `resolveSession` is exact-id only, the approval page names session and project; after a restart or a new registration, session apps must be added again. H3: `"hub"` config (default `true`; `false` = no hub listener, no `hub.json`). P1: batches go through the same `mcp.dispatch` checks (tested). Tests: `test/hub-security.test.js`, `test/hub.test.js`.
   - P2: ack only for already-returned items, delivery marked only for what fits the reply, full queue refuses new notes (HTTP 429). P3: one authority wording (`AUTHORITY_CONTRACT`) in the `supervisor_inbox` description, the pointer and the instructions. P4: NFKC/zero-width/whitespace/case tolerant neutralization of tags, the note label and the pointer phrase (matched spans only). P5: `lib/termsafe.js stripControl` on watch lines, `supervise status`, activity lines, client names. P6: `createSupervisor` refuses any interface key outside `SUPERVISOR_INTERFACE_KEYS`, activity is reduced to `recent/subscribe`, and the static scan allows only built-ins plus `./termsafe`. Also: wider env scrub (`ACCESS_KEY`, `CRED`, ...), `/events` capped at 8 watchers with slow readers dropped. Tests: `test/review-fixes.test.js`.
+- **0.13.1**: read tools are advertised with `destructiveHint: false`, derived from each tool's `access` class in `lib/workspace.js`. MCP reads a missing `destructiveHint` as true, so Gemini had filed every read tool except `supervisor_inbox` under "Write / delete". Test: `test/active.test.js`, annotations match the access class (it failed first).
 
 ## Decisions the owner made (don't relitigate)
 

@@ -294,3 +294,18 @@ test('a reference project nested in the active project cannot be written through
   assert.ok(!(await ws.call('write_file', { project: 'act', path: 'ok.txt', content: 'x' })).isError, 'the rest of the active project stays writable');
   assert.match((await ws.call('read_file', { project: 'act', path: 'vendor-ref/n.txt' })).text, /orig/, 'reading is still fine');
 });
+
+// Gemini web groups tools by their annotations, and a missing destructiveHint means "destructive" in MCP,
+// so every read-class tool must say readOnlyHint: true and destructiveHint: false, or it is filed under "Write / delete".
+test('annotations match the access class: read tools are read-only and non-destructive', () => {
+  const { ws } = setup();
+  for (const t of ws.list()) {
+    const a = t.annotations || {};
+    if (ws.accessOf(t.name) === 'read') {
+      assert.strictEqual(a.readOnlyHint, true, `${t.name}: readOnlyHint`);
+      assert.strictEqual(a.destructiveHint, false, `${t.name}: destructiveHint must be false, not missing`);
+    } else {
+      assert.strictEqual(a.readOnlyHint, false, `${t.name}: a write/command tool must not claim readOnlyHint`);
+    }
+  }
+});
