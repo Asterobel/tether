@@ -1,33 +1,31 @@
-﻿{
-    "name":  "tether",
-    "version":  "0.15.7",
-    "description":  "Share project folders with Gemini over MCP.",
-    "private":  true,
-    "license":  "MIT",
-    "main":  "tether.js",
-    "bin":  {
-                "tether":  "tether.js"
-            },
-    "scripts":  {
-                    "start":  "node tether.js",
-                    "test":  "node --test test/"
-                },
-    "engines":  {
-                    "node":  "\u003e=20"
-                },
-    "dependencies":  {
-
-                     },
-    "files":  [
-                  "tether.js",
-                  "lib/",
-                  "docs/",
-                  "README.md",
-                  "LICENSE",
-                  "tether.config.example.json"
-              ],
-    "repository":  {
-                       "type":  "git",
-                       "url":  "git+https://github.com/Asterobel/tether.git"
-                   }
+{
+  "name": "tether",
+  "version": "0.15.7",
+  "description": "Share project folders with Gemini over MCP.",
+  "private": true,
+  "license": "MIT",
+  "main": "tether.js",
+  "bin": {
+    "tether": "tether.js"
+  },
+  "scripts": {
+    "start": "node tether.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {},
+  "files": [
+    "tether.js",
+    "lib/",
+    "docs/",
+    "README.md",
+    "LICENSE",
+    "tether.config.example.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Asterobel/tether.git"
+  }
 }

@@ -69,6 +69,18 @@ test('connect submenu styles its code like the header and stays plain without co
   assert.ok(codeLine.includes(on.bold(on.cyan(model.code))), 'the code row is bold cyan');
 });
 
+test('connect submenu shows the quick-tunnel hint and revoke only when they apply, and no empty dedicated row', () => {
+  const base = { url: 'https://x.example.com/mcp', dedicatedUrl: '', code: 'C' };
+  const plainOf = (m) => screen.renderConnect(m, t).join('\n');
+  const first = plainOf({ ...base, tunnel: 'cloudflare', known: [] });
+  assert.doesNotMatch(first, /tether revoke/, 'revoke is only shown once an app is known');
+  assert.doesNotMatch(first, /temporary/);
+  assert.doesNotMatch(first, /\n {2}dedicated/);
+  const quick = plainOf({ ...base, tunnel: 'quick', known: [{}] });
+  assert.match(quick, /tunnel\s+temporary · permanent: tether setup/);
+  assert.match(quick, /revoke\s+tether revoke/);
+});
+
 test('mode text comes from the active project policy and shows only non-default overrides', () => {
   const ask = resolvePolicy({ mode: 'ask' }, { commit: 'auto' });
   assert.strictEqual(modeSummary(ask, 'ask', { sandboxActive: true, sandboxSupported: true }), 'ask (commit:auto) \u00b7 sandbox on');

@@ -2,7 +2,7 @@
 require('./_env');
 const test = require('node:test');
 const assert = require('node:assert');
-const { needsFullSteps, readyLine, addSteps, ago } = require('../lib/banner');
+const { needsFullSteps, readyLine, ago } = require('../lib/banner');
 
 const H = 3600_000;
 const DAY = 24 * H;
@@ -21,14 +21,6 @@ test('the quiet line is one line', () => {
   const line = readyLine([{ name: 'Gemini', since: now - 2 * H, used: now - 2 * H }], now);
   assert.strictEqual(line, 'ready \u00b7 last active 2 h ago');
   assert.ok(!line.includes('\n'));
-});
-
-test('the add steps keep the URL, the approval code and the revoke tip', () => {
-  const text = addSteps({ publicUrl: 'https://tether.example.com', code: 'ABCD-1234', tunnel: 'cloudflare', c: plain }).join('\n');
-  assert.match(text, /https:\/\/tether\.example\.com\/mcp/);
-  assert.match(text, /code\s+ABCD-1234/);
-  assert.doesNotMatch(text, /tether revoke/, 'revoke is only shown once an app is known');
-  assert.match(addSteps({ publicUrl: 'https://x.example.com', code: 'C', tunnel: 'quick', known: [{}], c: plain }).join('\n'), /revoke\s+tether revoke/);
 });
 
 test('ago wording', () => {

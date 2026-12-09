@@ -823,7 +823,6 @@ async function start(argv) {
     if (homeRefreshPending) refreshHome();
     a.resolve(result); askNext();
   };
-  let steps = () => {}; // prints the connect block; set once the link is known
   let supervisor = null;
   let started = false;
   let onActiveChanged = () => {};
@@ -917,6 +916,8 @@ async function start(argv) {
       url: current.url || `http://127.0.0.1:${settings.port}/mcp`,
       dedicatedUrl: current.dedicatedUrl || '',
       code: current.code || '',
+      tunnel: settings.tunnel,
+      known: current.known || [],
     };
   };
   const withOverlay = async (kind, fn) => {
@@ -1161,10 +1162,6 @@ async function start(argv) {
       approvalCode: reg.approvalCode || (curHub.health && curHub.health.approvalCode) || '',
       connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
     };
-    const showSteps = () => {
-      say(['', ...banner.addSteps({ publicUrl: hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`, code: hubState.approvalCode, tunnel: settings.tunnel, known: hubState.connections, c }), '']);
-    };
-    steps = showSteps;
     conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, dedicatedUrl: reg.sessionUrl || '', code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
     if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'chat url' : 'dedicated', reg.sessionUrl]];
@@ -1306,11 +1303,6 @@ async function start(argv) {
   started = true;
   if (!settings.only) registry.watch();
 
-  // The connect block (URL and approval code); `c` opens it from inside the help overlay.
-  const showSteps = () => {
-    say(['', ...banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c }), '']);
-  };
-  steps = showSteps;
   conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, dedicatedUrl: '', code: approvalCode, known: oauth.connections(), first: true });
   function ready(url) {
     publicUrl = url;
