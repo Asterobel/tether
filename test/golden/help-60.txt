@@ -6,7 +6,7 @@ Keys
   p / r       pause / resume
   a           add a folder
   u           switch project
-  c           connect another device
+  c           connect an app
   ctrl+c      quit
 
 Session

@@ -76,7 +76,7 @@ test('help lists keys and session details under a rule, ending with the hint', (
   const text = lines.join('\n');
   assert.strictEqual(lines[0], 'Help');
   assert.strictEqual(lines[1], RULE80);
-  for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect another device$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
+  for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect an app$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
   assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 c to connect');
   assert.strictEqual(lines[lines.length - 2], '');
 });
