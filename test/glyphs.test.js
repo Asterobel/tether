@@ -17,7 +17,7 @@ const TUI_FILES = ['tether.js', 'lib/screen.js', 'lib/prompt.js', 'lib/picker.js
 // Every token character plus the look-alikes that used to be hard-coded (arrows, bullets, pause/warn emoji, ticks).
 const GLYPH_CHARS = new Set([
   ...Object.values(makeGlyphs(false)).join(''),
-  ...'›→←↑↓✓✔✗✕✖●○▸▶•⏸⚠✅❌⌕─╌│↳',
+  ...'›→←↑↓✓✔✗✕✖●○▸▶•⏸⚠✅❌⌕─▔╌│↳',
 ]);
 // \uXXXX / \u{...} escapes of the same characters.
 const ESCAPE_RE = /\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g;

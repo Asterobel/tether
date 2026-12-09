@@ -12,15 +12,16 @@ const base = {
   modeText: 'auto \u00b7 sandbox on', paused: false, connected: true, url: 'https://tether.example.com/mcp', code: 'ABCDE-FGHIJ',
   hasSupervisor: true, interactive: true, cols: 80,
 };
-const RULE80 = '\u2500'.repeat(79);
+const RULE80 = '\u2594'.repeat(79);
 
 test('running header: title, aligned rows, full-width rule, status; the hint line is separate', () => {
   const { top, hint } = screen.renderHeaderParts(base, t);
   assert.strictEqual(top[0], 'tether 0.14.0  session tether', 'no blank row above the title');
   assert.strictEqual(top[1], 'project  tether  D:\\code\\tether  +23 read-only');
   assert.strictEqual(top[2], 'mode     auto \u00b7 sandbox on');
-  assert.strictEqual(top[3], RULE80, 'a dim rule across the width');
-  assert.strictEqual(top[4], '\u25cf ready');
+  assert.strictEqual(top[3], '', 'one blank line above the rule');
+  assert.strictEqual(top[4], RULE80, 'a dim top-aligned rule across the width');
+  assert.strictEqual(top[5], '\u25cf ready', 'no blank line under the rule: its cell is the gap');
   assert.strictEqual(hint, 'h for help \u00b7 p to pause \u00b7 a to add folder \u00b7 u to switch project \u00b7 ctrl+c to quit');
   assert.strictEqual(hint.length, 80, 'the whole hint line fits an 80-column window exactly');
   assert.doesNotMatch(top.join('\n'), /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
@@ -75,7 +76,9 @@ test('help lists keys and session details under a rule, ending with the hint', (
   const lines = screen.renderHelp({ sessionId: 'tether', hub: '127.0.0.1:8787  pid 42', supervisor: '127.0.0.1:9001', configFile: '/h/config.json', auditFile: '/h/audit.log', cols: 80 }, t);
   const text = lines.join('\n');
   assert.strictEqual(lines[0], 'Help');
-  assert.strictEqual(lines[1], RULE80);
+  assert.strictEqual(lines[1], '');
+  assert.strictEqual(lines[2], RULE80);
+  assert.strictEqual(lines[3], 'Keys', 'no blank line under the rule');
   for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect an app$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
   assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 c to connect');
   assert.strictEqual(lines[lines.length - 2], '');
@@ -86,7 +89,9 @@ test('connect: the address and code in a quote gutter, esc first, r hidden when 
   const lines = screen.renderConnect(model, t);
   const text = lines.join('\n');
   assert.strictEqual(lines[0], 'Connect');
-  assert.strictEqual(lines[1], RULE80);
+  assert.strictEqual(lines[1], '');
+  assert.strictEqual(lines[2], RULE80);
+  assert.notStrictEqual(lines[3], '', 'no blank line under the rule');
   assert.match(text, /^ {2}\u2502 https:\/\/tether\.example\.com\/mcp$/m);
   assert.match(text, /^ {2}\u2502 dedicated {2}https:\/\/tether\.example\.com\/s\/tether\/mcp$/m);
   assert.match(text, /^ {2}\u2502 Code {3}ABCDE-FGHIJ$/m);

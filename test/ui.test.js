@@ -98,7 +98,7 @@ test('hint line: "key to verb" joined by a middle dot, dim; esc and ctrl+c survi
 
 test('rule, gutter and list rows follow the layout grammar', () => {
   const t = ui.createTheme(false);
-  assert.strictEqual(ui.rule(10, t), '\u2500'.repeat(9));
+  assert.strictEqual(ui.rule(10, t), '\u2594'.repeat(9));
   assert.deepStrictEqual(ui.gutter(['a', '', 'b'], t), ['  \u2502 a', '  \u2502', '  \u2502 b']);
   const row = (o) => ui.listRow({ theme: t, width: 60, nameWidth: 10, ...o });
   assert.strictEqual(row({ selected: true, status: '\u2713', name: 'alpha', meta: 'D:\\a' }), '\u276f \u2713 alpha       D:\\a');

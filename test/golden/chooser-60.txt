@@ -1,7 +1,7 @@
 Switch project
 14 projects
-───────────────────────────────────────────────────────────
 
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   ● project-00  active · D:\code\project-00
     project-01  D:\code\project-01
     project-02  D:\code\project-02

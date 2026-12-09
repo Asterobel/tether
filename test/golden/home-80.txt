@@ -1,7 +1,8 @@
 tether 0.16.0  session tether
 project  tether  D:\code\tether  +3 read-only
 mode     ask · sandbox on
-───────────────────────────────────────────────────────────────────────────────
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 ● ready
 
 14:44:51  ✓ Google approved

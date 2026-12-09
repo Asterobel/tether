@@ -33,7 +33,7 @@ locale widens them, and we do not support that.
 | ↑ ↓ | scroll, "more" | ok (A, narrow) | `^` `v` |
 | ← → | switch tab | ok (A, narrow) | `<` `>` |
 | ⎿ | result under an entry | ok (neutral), font-dependent | `\` |
-| ─ | full-width rule | ok (A, narrow) | `-` |
+| ▔ | full-width rule, top-aligned (U+2594) | ok (A, narrow) | `-` |
 | ╌ | dashed rule | ok, rarer font coverage | `-` |
 | │ | quote/code gutter | ok (A, narrow) | `\|` |
 | · | hint separator | ok (A, narrow) | `-` |
@@ -72,7 +72,7 @@ This follows clig.dev and no-color.org.
 Screen anatomy, top to bottom, with exactly one blank line between blocks:
 
 1. Header: small mark and bold `tether` plus dim version on line one; a dim context line
-   (account · host); a dim path. Then a full-width `─` rule.
+   (account · host); a dim path. Then one blank line and a full-width `▔` rule; the rule sits at the top of its cell, so the cell itself is the gap below it and no blank line follows.
 2. Body: title (bold) with a dim count line under it, then content.
 3. Hint line: last line, dim, always present.
 
@@ -107,7 +107,7 @@ Rules:
 tether 0.17.0  session germanium
 project  germanium  D:\computer-science\minecraft-server-core  +23 read-only
 mode     auto · sandbox on
-────────────────────────────────────────────────────────────────────────────────
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 ● ready · last active 15 min ago
 
 14:44:51  ✓ Google approved
@@ -117,7 +117,7 @@ mode     auto · sandbox on
 h for help · p to pause · a to add a folder · u to switch project · ctrl+c to quit
 ```
 
-Top-anchored: header, rule, status, one blank line, the feed, one blank line, the hint line
+Top-anchored: header, one blank line, rule, status, one blank line, the feed, one blank line, the hint line
 directly after the content. The hint line only reaches the last row once the feed fills the
 screen; then the feed scrolls above it. There is no text input on Home: tether is driven by
 single keys. Keys are the existing ones (h, p/r, a, u, ctrl+c); connect lives inside help (c).
@@ -127,7 +127,7 @@ The feed is newest at the bottom; repeated identical lines collapse into one lin
 
 ```
 tether 0.9.2
-────────────────────────────────────────────────────────────────────────────────
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 
 Switch project
 3 projects
@@ -151,7 +151,7 @@ Switch project
 
 ```
 Help
-────────────────────────────────────────────────────────────────────────────────
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 
 Navigate
   ↑/↓        move
@@ -173,7 +173,7 @@ Help is a screen, not a floating box. It replaces the body and returns to where 
 
 ```
 Connect
-────────────────────────────────────────────────────────────────────────────────
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 
 Open this on the other device:
 
@@ -192,7 +192,7 @@ the footer becomes `enter to continue · esc to go back`.
 ### Approval prompt
 
 ```
-────────────────────────────────────────────────────────────────────────────────
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 Run command · from project tether
 Asks to run a shell command in D:\computer-science\tether
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌

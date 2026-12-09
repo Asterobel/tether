@@ -3,7 +3,8 @@ url      https://tether.example.com/mcp
 code     ABCDE-FGHIJ
 project  tether  D:\code\tether  +3 read-only
 mode     ask · sandbox on
-───────────────────────────────────────────────────────────
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 ○ paused
 
 h for help · r to resume · a to add folder · ctrl+c to quit

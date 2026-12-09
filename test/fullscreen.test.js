@@ -192,8 +192,11 @@ test('chooser: one blank line before the key bar, none at the top, same height a
       assert.ok(bar > 2, `${rows}/${where}: key bar present`);
       assert.strictEqual(block[bar - 1], '', `${rows}/${where}: exactly one blank line before the key bar`);
       assert.notStrictEqual(block[bar - 2], '', `${rows}/${where}: never two`);
-      assert.ok(/^Switch project/.test(block[0]) && block[1] !== '', `${rows}/${where}: no blank at the top`);
-      assert.ok(!block.slice(0, bar).some((l, i) => i > 3 && l === '' && i !== bar - 1), `${rows}/${where}: no other blank rows`);
+      assert.ok(/^Switch project/.test(block[0]), `${rows}/${where}: no blank at the top`);
+      const rule = block.findIndex((l) => /^\u2594+$/.test(l));
+      assert.ok(rule > 1 && block[rule - 1] === '' && block[rule - 2] !== '', `${rows}/${where}: exactly one blank line above the rule`);
+      assert.notStrictEqual(block[rule + 1], '', `${rows}/${where}: no blank line under the rule`);
+      assert.ok(!block.slice(0, bar).some((l, i) => l === '' && i !== rule - 1 && i !== bar - 1), `${rows}/${where}: no other blank rows`);
       heights.add(block.length);
       assert.strictEqual(block.length, bar + 1);
       t.input.write('\x1b'); await p; io.close();
