@@ -8,10 +8,13 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const {
-  loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug, STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
+  loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug,
+  readProjectUsage, recordProjectUsage, orderProjectsForList,
+  STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
 } = require('./lib/config');
-const { createServer, VERSION } = require('./lib/server');
-const { createRegistry } = require('./lib/workspace');
+const { createServer, VERSION, defaultAppName } = require('./lib/server');
+const { createRegistry, createWorkspace } = require('./lib/workspace');
+const { createMcp } = require('./lib/mcp');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
@@ -23,6 +26,8 @@ const { defaultSandbox } = require('./lib/sandbox');
 const { createActivity, attachTerminal } = require('./lib/activity');
 const banner = require('./lib/banner');
 const skillsLib = require('./lib/skills');
+const supervisorLib = require('./lib/supervisor');
+const hubLib = require('./lib/hub');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
@@ -31,8 +36,11 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether add <folder> [options]   Share a project folder        --name <name> --read-only --description "<text>"
   tether add-workspace <folder>   Share every subfolder of a folder, including ones you create later   [--read-only]
   tether remove <name|folder>     Stop sharing a project or workspace
-  tether list                     Show what is shared (the active project is marked)
+  tether list                     Show what is shared (sorted by recent use; active sessions at the bottom)
+  tether sessions                 Show open tether terminals and their session URLs (same domain, no extra subdomains)
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
+  tether supervise <watch|send|answer|pause|resume|status> [--session <id>]
+                                       Supervise a running tether session over loopback (never tunneled)
   tether skills [list|enable <name>|disable <name>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
@@ -52,7 +60,7 @@ Start options: --project <name|folder> (repeatable: share only these), --read-on
                --public-url <url>, --config <file>
 Changes made with add/remove apply to a running tether immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
 
-const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m` };
+const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m`, magenta: (s) => `\x1b[35m${s}\x1b[0m` };
 const time = () => new Date().toTimeString().slice(0, 8);
 const fail = (msg) => { console.error(c.red(`Error: ${msg}`)); process.exit(2); };
 const cleanPath = (p) => path.resolve(String(p).trim().replace(/^["']|["']$/g, '')); // drag-and-drop adds quotes
@@ -145,14 +153,62 @@ function commands(cmd, args, file) {
       const settings = loadSettings(['--config', file]);
       const cfg = readConfigFile(file);
       const { projects, errors, active, activeSource } = resolveProjects(cfg, settings);
-      if (!projects.length) console.log('Nothing is shared yet. Run: tether add <folder>');
-      else if (!active) console.log(c.yellow('No active project: start tether in a project folder or run `tether use <name>`. Until then every project is read-only for Gemini.'));
-      for (const p of projects) console.log(`${c.bold(p.name.padEnd(20))} ${p.path}${p.name === active ? c.green(`  active${activeSource === 'cwd' ? ' (this folder)' : activeSource === 'remembered' ? ' (remembered)' : ''}`) : ''}${p.readOnly ? c.yellow('  read-only') : ''}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`);
-      for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
-      for (const e of errors) console.log(c.yellow(`! ${e}`));
-      console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
-      console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} → ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
-      return;
+      return (async () => {
+        const hubFile = path.join(STATE_DIR, 'hub.json');
+        const usageFile = path.join(STATE_DIR, 'usage.json');
+        const probed = await hubLib.probeHub(hubFile);
+        const liveSessions = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
+        const sessionByProj = new Map();
+        for (const s of liveSessions) if (s.project) sessionByProj.set(s.project.toLowerCase(), s);
+        const usage = readProjectUsage(usageFile);
+        const ordered = orderProjectsForList(projects, { active, liveProjects: new Set(sessionByProj.keys()), usage });
+        const fmtLine = (p) => {
+          const live = sessionByProj.get(p.name.toLowerCase());
+          const isCur = p.name === active;
+          const used = usage[p.name.toLowerCase()];
+          const usedTag = used ? c.dim(`  used ${banner.ago(used)}`) : '';
+          const activeTag = isCur
+            ? c.green(`  active${activeSource === 'cwd' ? ' (this folder)' : activeSource === 'remembered' ? ' (remembered)' : ''}`)
+            : live ? c.green(`  active (session ${live.id})`) : '';
+          const roTag = (!isCur && !live && p.readOnly) ? c.yellow('  read-only') : (isCur && p.readOnly ? c.yellow('  read-only') : '');
+          return `${c.bold(p.name.padEnd(20))} ${p.path}${activeTag}${roTag}${usedTag}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`;
+        };
+        if (!projects.length) console.log('Nothing is shared yet. Run: tether add <folder>');
+        else {
+          for (const p of ordered.inactive) console.log(fmtLine(p));
+          if (ordered.active.length) {
+            if (ordered.inactive.length) console.log(c.dim('--- active ---'));
+            for (const p of ordered.active) console.log(fmtLine(p));
+          } else {
+            console.log(c.yellow('No active project: start tether in a project folder or run `tether use <name>`. Until then every project is read-only for Gemini.'));
+          }
+        }
+        if (liveSessions.length) {
+          console.log(c.dim('open sessions:'));
+          for (const s of liveSessions) {
+            console.log(`  ${c.green('●')} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.url ? c.dim(`  ${s.url}`) : ''}${s.local ? c.dim('  (hub)') : c.dim('  (worker)')}`);
+          }
+        }
+        for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
+        for (const e of errors) console.log(c.yellow(`! ${e}`));
+        console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
+        console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} → ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
+      })();
+    }
+    case 'sessions': {
+      return (async () => {
+        const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
+        if (!probed || !probed.health || !Array.isArray(probed.health.sessions) || !probed.health.sessions.length) {
+          console.log('No tether session is running.');
+          return;
+        }
+        for (const s of probed.health.sessions) {
+          console.log(`${c.green('●')} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}  pid=${s.pid}${s.url ? `  ${s.url}` : ''}${s.local ? c.dim('  (hub)') : c.dim('  (worker)')}`);
+        }
+      })();
+    }
+    case 'supervise': {
+      return runSuperviseCli(args);
     }
     case 'use': {
       if (args.length !== 1) fail('Usage: tether use <name>   (see tether list)');
@@ -312,6 +368,96 @@ function commands(cmd, args, file) {
   }
 }
 
+async function resolveSupervisorDescriptor(sessionRef) {
+  if (sessionRef) {
+    const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
+    const list = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
+    const low = String(sessionRef).toLowerCase();
+    const hit = list.find((s) => s.id.toLowerCase() === low || (s.project && s.project.toLowerCase() === low));
+    if (hit && hit.supervisorFile) {
+      const d = supervisorLib.readDescriptor(hit.supervisorFile);
+      if (d) return d;
+    }
+    const direct = supervisorLib.readDescriptor(path.join(STATE_DIR, `supervisor-${hubLib.sanitizeSessionId(sessionRef)}.json`));
+    if (direct) return direct;
+    fail(`No running tether supervisor found for session "${sessionRef}". Run: tether sessions`);
+  }
+  const desc = supervisorLib.readDescriptor(path.join(STATE_DIR, 'supervisor.json'));
+  if (!desc) fail('Tether is not running (or supervision is disabled with "supervisor": false). Start tether first.');
+  return desc;
+}
+
+async function runSuperviseCli(args) {
+  const [sub, ...rest] = args;
+  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send <text> | answer <id> <text> | pause [reason] | resume | status> [--session <id>]';
+  if (!sub || sub === 'help' || sub === '--help') { console.log(usage); return; }
+  const flagSpec = { '--session': 'value', '--sender': 'value', '--since': 'value', '--all': 'bool', '--json': 'bool' };
+  const f = takeFlags(rest, flagSpec);
+  const desc = await resolveSupervisorDescriptor(f.session || null);
+
+  const req = async (opts) => {
+    try { return await supervisorLib.requestSupervisor(desc, opts); }
+    catch (e) { fail(`Cannot reach running tether supervisor on 127.0.0.1:${desc.port} (${e.code || e.message}). Is tether running?`); }
+  };
+
+  if (sub === 'status') {
+    const r = await req({ method: 'GET', path: '/status' });
+    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
+    if (f.json) { console.log(JSON.stringify(r.json, null, 2)); return; }
+    const s = r.json;
+    console.log(`supervisor 127.0.0.1:${s.port}  pid=${s.pid}${s.sessionId ? `  session=${s.sessionId}` : ''}  active=${s.active || '(none)'}`);
+    console.log(`pause: ${s.pause.paused ? s.pause.state : 'none'}${s.pause.ownerPaused ? ` (owner: ${s.pause.ownerReason || 'paused'})` : ''}${s.pause.supervisorPaused ? ` (supervisor: ${s.pause.supervisorReason || 'paused'})` : ''}`);
+    console.log(`unread: ${s.unread}  open questions: ${s.openQuestions.length}`);
+    for (const q of s.openQuestions) console.log(`  ${q.id}: ${q.question}`);
+    return;
+  }
+  if (sub === 'send') {
+    const text = f._.join(' ').trim();
+    if (!text) fail('Usage: tether supervise send <text> [--session <id>]');
+    const r = await req({ method: 'POST', path: '/message', body: { text, sender: f.sender || 'supervisor' } });
+    if (r.status !== 201 || !r.json) fail(`Supervisor refused send (${r.status}): ${(r.json && r.json.error) || r.text}`);
+    console.log(`Queued ${r.json.id} (${r.json.unread} unread).`);
+    return;
+  }
+  if (sub === 'answer') {
+    const [id, ...words] = f._;
+    const text = words.join(' ').trim();
+    if (!id || !text) fail('Usage: tether supervise answer <id> <text> [--session <id>]');
+    const r = await req({ method: 'POST', path: '/answer', body: { id, text, sender: f.sender || 'supervisor' } });
+    if (r.status !== 200 || !r.json) fail(`Supervisor refused answer (${r.status}): ${(r.json && r.json.error) || r.text}`);
+    console.log(`Answered ${r.json.id} (${r.json.unread} unread).`);
+    return;
+  }
+  if (sub === 'pause') {
+    const reason = f._.join(' ').trim();
+    const r = await req({ method: 'POST', path: '/pause', body: { reason } });
+    if (r.status !== 200 || !r.json) fail(`Supervisor refused pause (${r.status}): ${(r.json && r.json.error) || r.text}`);
+    console.log(`Paused (${r.json.pause.state})${reason ? `: ${reason}` : ''}.`);
+    return;
+  }
+  if (sub === 'resume') {
+    const r = await req({ method: 'POST', path: '/resume', body: {} });
+    if (r.status !== 200 || !r.json) fail(`Supervisor refused resume (${r.status}): ${(r.json && r.json.error) || r.text}`);
+    console.log(r.json.pause.paused ? `Supervisor pause cleared, but still paused by owner (${r.json.pause.ownerReason || 'paused'}).` : 'Resumed.');
+    return;
+  }
+  if (sub === 'watch') {
+    const since = Math.max(0, Number(f.since) || 0);
+    return new Promise((resolve) => {
+      const handle = supervisorLib.watchSupervisor(desc, {
+        since,
+        all: !!f.all,
+        onEvent: (ev) => { console.log(f.json ? JSON.stringify(ev) : supervisorLib.formatWatchLine(ev)); },
+        onError: (e) => { console.error(c.red(`Error: ${e.message}`)); process.exitCode = 2; resolve(); },
+        onEnd: () => resolve(),
+      });
+      process.on('SIGINT', () => { handle.close(); resolve(); });
+      process.on('SIGTERM', () => { handle.close(); resolve(); });
+    });
+  }
+  fail(usage);
+}
+
 // Answers are buffered, so lines typed or pasted before a question is shown are not lost.
 const pending = new WeakMap(); // rl -> { lines, waiters }
 function ask(rl, question) {
@@ -381,7 +527,7 @@ async function start(argv) {
     if (e.type === 'summary') return c.dim(`  · ${new Date(e.lastAt).toLocaleTimeString()} ${e.text}${e.open ? ' …' : ''}`);
     if (e.kind === 'log') {
       if (e.logKind === 'blocked') return c.yellow(`${c.dim(time())} ⊘ blocked ${e.name}${e.detail ? ` (${e.detail})` : ''}`);
-      const color = e.logKind === 'auth' ? c.cyan : e.logKind === 'task' ? c.yellow : c.green;
+      const color = e.logKind === 'auth' ? c.cyan : e.logKind === 'task' ? c.yellow : e.logKind === 'super' ? c.magenta : c.green;
       return `${c.dim(time())} ${color(e.logKind.padEnd(7))} ${e.name}${e.detail ? c.dim('  ' + e.detail) : ''}`;
     }
     const took = e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`;
@@ -412,8 +558,22 @@ async function start(argv) {
     a.resolve(result); askNext();
   };
   let steps = () => {}; // prints the add steps; set once the link is known
+  let supervisor = null;
   rl.on('line', (line) => {
-    if (!asking) { if (line.trim().toLowerCase() === 'h') steps(); return; }
+    if (!asking) {
+      const trimmed = line.trim();
+      const low = trimmed.toLowerCase();
+      if (low === 'h') steps();
+      else if (supervisor && (low === 'p' || low === 'pause' || low.startsWith('pause '))) {
+        const reason = low.startsWith('pause ') ? trimmed.slice(6).trim() : '';
+        const st = supervisor.ownerPause(reason);
+        console.log(c.yellow(`  ⏸ Paused by owner (${st.state})${reason ? `: ${reason}` : ''}. Type r to resume.`));
+      } else if (supervisor && (low === 'r' || low === 'resume')) {
+        const st = supervisor.ownerResume();
+        console.log(st.paused ? c.yellow(`  Owner pause cleared; still paused by supervisor (${st.supervisorReason || 'paused'}).`) : c.green('  ▶ Resumed.'));
+      }
+      return;
+    }
     const ans = line.trim().toLowerCase();
     if (asking.cmd) done(ans === 'y' ? 'once' : ans === 'a' ? 'exact' : ans === 'p' && asking.cmd.allowPrefix ? 'prefix' : 'deny');
     else done(ans === 'y');
@@ -434,7 +594,10 @@ async function start(argv) {
     return choice;
   };
 
+  const usageFile = path.join(STATE_DIR, 'usage.json');
+  const hubFile = path.join(STATE_DIR, 'hub.json');
   let started = false;
+  let onActiveChanged = () => {};
   // Only the active project is listed: it is the one Gemini can change. The rest stay readable (list_projects).
   const showProjects = (projects, errors) => {
     const active = projects.find((p) => !p.inactive);
@@ -443,17 +606,121 @@ async function start(argv) {
     const prefix = started ? `${c.dim(time())} ${c.green('config ')} ` : '  ';
     if (!projects.length) console.log(`${prefix}${c.bold('no projects shared')}`);
     else if (active) {
+      recordProjectUsage(active.name, usageFile);
       console.log(`${prefix}${c.bold('Active:')} ${c.bold(active.name)}${c.dim(from)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}${!started && settings.approveTasks ? c.dim('  (every build/test run needs your approval here)') : ''}`);
       if (others) console.log(c.dim(`    +${others} more available read-only (tether list)`));
     } else console.log(`${prefix}${c.yellow(`No active project: start tether in a project folder or run \`tether use <name>\` (all ${projects.length} are read-only for Gemini until then)`)}`);
     for (const e of errors) console.log(c.yellow(`    ! skipped ${e}`));
+    onActiveChanged(active ? active.name : null);
   };
   const registry = createRegistry(settings, { onChange: (p, e) => { if (started) showProjects(p, e); }, onError: (m) => console.log(c.yellow(m)) });
 
+  let sessionId = hubLib.sanitizeSessionId(registry.current().active || 'main', 'main');
+  const supervisorEnabled = settings.supervisor !== false;
+  supervisor = supervisorLib.createSupervisor({
+    stateFile: path.join(STATE_DIR, 'supervisor.json'),
+    activity,
+    getContext: () => ({ active: registry.current().active || null, sessionId }),
+    onAction: (action, detail, fullText) => {
+      audit({ kind: 'super', action, what: `${action} ${detail}`, text: fullText });
+      logEvent('super', `${action} ${detail}`, fullText && fullText.length > 160 ? fullText.slice(0, 160) + '…' : (fullText || ''));
+    },
+  });
+
+  // Multi-session routing: if a tether hub is already running for this port/config, attach as a worker session
+  // over loopback so the owner can open multiple terminals across projects without extra subdomains or tunnels.
+  const explicitPort = argv.includes('--port');
+  const probedHub = await hubLib.probeHub(hubFile);
+  const attachAsWorker = !!(probedHub && (!explicitPort || probedHub.desc.mainPort === settings.port));
+
+  if (attachAsWorker) {
+    const tools = createWorkspace({ settings, approve, approveCommand, log, registry, supervisor });
+    accessOf = tools.accessOf;
+    const hubPublicUrl = (probedHub.health && probedHub.health.publicUrl) || probedHub.desc.publicUrl || `http://127.0.0.1:${probedHub.desc.mainPort}`;
+    const appName = settings.appName || defaultAppName(hubPublicUrl);
+    const serverInfo = { name: slug(appName).toLowerCase(), title: appName, version: VERSION };
+    const mcp = createMcp({ tools, serverInfo, supervisor });
+    const workerServer = hubLib.createWorkerServer({
+      mcp,
+      onCall: ({ name, project, target, ms, error }) => {
+        if (project) recordProjectUsage(project, usageFile);
+        activity.publish({ name, project, target, ms, error });
+      },
+    });
+    const wInfo = await workerServer.listen();
+    const reg = await hubLib.registerWithHub(probedHub.desc, {
+      requestedId: registry.current().active || path.basename(settings.cwd),
+      project: registry.current().active || null,
+      cwd: settings.cwd,
+      pid: process.pid,
+      port: wInfo.port,
+      token: wInfo.token,
+    });
+    sessionId = reg.id;
+    let supFile = null;
+    if (supervisorEnabled) {
+      supFile = path.join(STATE_DIR, `supervisor-${sessionId}.json`);
+      await supervisor.listen(0, supFile);
+      await hubLib.updateHubSession(probedHub.desc, sessionId, { supervisorFile: supFile });
+    }
+    onActiveChanged = (activeName) => { hubLib.updateHubSession(probedHub.desc, sessionId, { project: activeName || '' }); };
+
+    console.log(`${c.bold('tether')} ${VERSION} ${c.cyan(`(session "${sessionId}", routed through hub pid ${probedHub.desc.pid})`)}`);
+    showProjects(registry.current().projects, registry.current().errors);
+    started = true;
+    if (!settings.only) registry.watch();
+    if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only; tether supervise --session ${sessionId} ...)`);
+    console.log(`  settings   ${settings.configFile}`);
+    console.log(`  audit log  ${auditFile}`);
+    if (reg.sessionUrl) {
+      console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub (no extra subdomain or tunnel needed).`);
+      console.log(`  Dedicated chat URL: ${c.bold(reg.sessionUrl)}`);
+      if (registry.current().active) console.log(c.dim(`  Shared ${hubPublicUrl}/mcp also routes calls for "${registry.current().active}" here.`));
+    } else {
+      console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub as session "${sessionId}".`);
+    }
+    console.log(c.dim('Type p to pause / r to resume. Press Ctrl+C to close this session.\n'));
+
+    let stopping = false;
+    const shutdownWorker = async (code = 0) => {
+      if (stopping) return;
+      stopping = true;
+      console.log(c.dim(`\nStopping session "${sessionId}"…`));
+      await hubLib.unregisterFromHub(probedHub.desc, sessionId);
+      await supervisor.close();
+      await workerServer.close();
+      registry.stop();
+      rl.close();
+      setTimeout(() => process.exit(code), 300).unref();
+    };
+    process.on('SIGINT', () => shutdownWorker(0));
+    process.on('SIGTERM', () => shutdownWorker(0));
+    return;
+  }
+
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
+  const hub = hubLib.createHub({
+    hubFile,
+    mainPort: settings.port,
+    getPublicUrl: () => publicUrl || `http://127.0.0.1:${settings.port}`,
+    localSession: {
+      id: sessionId,
+      project: registry.current().active || null,
+      cwd: settings.cwd,
+      supervisorFile: supervisorEnabled ? path.join(STATE_DIR, 'supervisor.json') : null,
+    },
+    onChange: (sessions) => {
+      if (!started) return;
+      const workers = sessions.filter((s) => !s.local);
+      logEvent('config', `sessions: ${sessions.length} open`, workers.length ? workers.map((w) => `${w.id}(${w.project || '-'})`).join(', ') : 'hub only');
+    },
+  });
+  onActiveChanged = (activeName) => { hub.setLocalProject(activeName); };
+
   const { server, oauth, tools: toolRegistry } = createServer({
-    config: settings, registry, log, approve, approveCommand,
+    config: settings, registry, log, approve, approveCommand, supervisor, hub,
+    onUsage: (proj) => recordProjectUsage(proj, usageFile),
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     requestLog: path.join(STATE_DIR, 'requests.log'),
     approvalCode: () => approvalCode,
@@ -470,6 +737,8 @@ async function start(argv) {
   accessOf = toolRegistry.accessOf;
   server.on('error', (e) => fail(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is tether already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`));
   await new Promise((r) => server.listen(settings.port, '127.0.0.1', r));
+  await hub.listen(0);
+  if (supervisorEnabled) await supervisor.listen(0);
   console.log(`${c.bold('tether')} ${VERSION}`);
   if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
   showProjects(registry.current().projects, registry.current().errors);
@@ -488,6 +757,7 @@ async function start(argv) {
     console.log(`  command   ${commandPolicyLabel(policy.command, on)}`);
     console.log(`  sandbox   ${!sb.supported() ? 'Windows-only for now (commands run without one on this system)' : on ? 'on (commands can write only inside the project and a private temp folder)' : 'off ("sandbox": "off")'}`);
   }
+  if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only)`);
   console.log(`  settings  ${settings.configFile}`);
   console.log(`  audit log ${auditFile}`);
   console.log(`  listening http://127.0.0.1:${settings.port} (this PC only)\n`);
@@ -500,6 +770,7 @@ async function start(argv) {
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
+    hub.writeDescriptor();
     const known = oauth.connections();
     if (banner.needsFullSteps(known)) {
       console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
@@ -509,17 +780,19 @@ async function start(argv) {
       // (printed on actual use) is the real signal, so the banner says "waiting", not "connected".
       console.log(c.bold(c.green('Ready.')) + banner.readyLine(known).slice('Ready.'.length));
     }
-    console.log(c.dim('Add projects any time with: tether add <folder>. Press Ctrl+C to stop sharing.\n'));
+    console.log(c.dim('Add projects any time with: tether add <folder>. Type p to pause / r to resume. Press Ctrl+C to stop sharing.\n'));
   }
 
   let tunnel = null;
   let stopping = false;
-  function shutdown(code = 0) {
+  async function shutdown(code = 0) {
     if (stopping) return;
     stopping = true;
     console.log(c.dim('\nStopping: closing the tunnel and the local server.'));
     if (tunnel) tunnel.stop();
     registry.stop();
+    await hub.close();
+    await supervisor.close();
     server.close();
     rl.close();
     setTimeout(() => process.exit(code), 500).unref();
@@ -550,5 +823,5 @@ else if (argv.length && !argv[0].startsWith('-')) {
   const i = rest.indexOf('--config');
   const file = i >= 0 && rest[i + 1] ? path.resolve(rest[i + 1]) : DEFAULT_CONFIG_FILE;
   if (i >= 0) rest.splice(i, 2);
-  commands(argv[0], rest, file);
+  Promise.resolve(commands(argv[0], rest, file)).catch((e) => fail(e && e.message ? e.message : String(e)));
 } else start(argv).catch((e) => { console.error(e); process.exit(1); });

@@ -130,6 +130,25 @@ test('sandbox: build, grant, deny writes elsewhere, exit codes, quoting, kill-on
   }
 });
 
+test('sandbox: real git repo (with read-only .git/objects) can be granted and run_command works (Windows only)', { skip: !win }, async () => {
+  const { execFileSync } = require('child_process');
+  const sb = S.createSandbox({ stateDir: tmp('tether-sb-state-') });
+  const A = tmp('tether-sb-gitrepo-');
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: A });
+    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: A });
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: A });
+    fs.writeFileSync(path.join(A, 'a.txt'), 'hello\n');
+    execFileSync('git', ['add', '.'], { cwd: A });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: A });
+    const w = await sb.wrap({ file: process.execPath, args: ['-e', 'console.log("ok")'], options: {} }, A, {});
+    const r = spawnSync(w.file, w.args, { cwd: A, env: { ...process.env, ...w.env }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /ok/);
+    await sb.remove([A]);
+  } finally { fs.rmSync(A, { recursive: true, force: true }); }
+});
+
 test('sandbox: .git/config and .git/hooks cannot be written from inside (Windows only)', { skip: !win }, async () => {
   const sb = S.createSandbox({ stateDir: tmp('tether-sb-state-') });
   const A = tmp('tether-sb-G-');
@@ -152,6 +171,82 @@ test('sandbox: .git/config and .git/hooks cannot be written from inside (Windows
     assert.equal(o.normal, 'ok');
     await sb.remove([A]);
   } finally { fs.rmSync(A, { recursive: true, force: true }); }
+});
+
+test('sandbox launcher stays Medium integrity and never writes LABEL_SECURITY_INFORMATION onto project folders', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sandbox', 'TetherSandbox.cs'), 'utf8');
+  assert.doesNotMatch(src, /\bLABEL_SECURITY_INFORMATION\b/);
+  assert.doesNotMatch(src, /\bTokenIntegrityLevel\b/);
+  assert.match(src, /Member_of \{SID\(/);
+});
+
+test('sandbox: stateDir (~/.tether) and supervisor.json cannot be read from inside (Windows only)', { skip: !win }, async () => {
+  const stateDir = tmp('tether-sb-state-');
+  const sb = S.createSandbox({ stateDir });
+  const A = tmp('tether-sb-S-');
+  const B = tmp('tether-sb-S2-');
+  try {
+    fs.writeFileSync(path.join(stateDir, 'config.json'), '{"secret":"cfg"}\n');
+    fs.writeFileSync(path.join(stateDir, 'supervisor.json'), '{"port":9999,"token":"top-secret-token"}\n');
+    const probeSrc = [
+      'const fs = require("fs"); const path = require("path");',
+      'const stateDir = process.argv[2];',
+      'const tryRead = (p) => { try { fs.readFileSync(p, "utf8"); return "ok"; } catch (e) { return e.code; } };',
+      'const tryList = (p) => { try { fs.readdirSync(p); return "ok"; } catch (e) { return e.code; } };',
+      'const tryTmp = () => { try { fs.writeFileSync(path.join(process.env.TEMP, "t.txt"), "ok"); return fs.readFileSync(path.join(process.env.TEMP, "t.txt"), "utf8"); } catch (e) { return e.code; } };',
+      'console.log(JSON.stringify({ cfg: tryRead(path.join(stateDir, "config.json")), sup: tryRead(path.join(stateDir, "supervisor.json")), dir: tryList(stateDir), tmp: tryTmp() }));',
+    ].join('\n');
+    const scriptA = path.join(A, 'read-state.js');
+    const scriptB = path.join(B, 'read-state.js');
+    fs.writeFileSync(scriptA, probeSrc);
+    fs.writeFileSync(scriptB, probeSrc);
+
+    const wA = await sb.wrap({ file: process.execPath, args: [scriptA, stateDir], options: {} }, A, {});
+    const wB = await sb.wrap({ file: process.execPath, args: [scriptB, stateDir], options: {} }, B, {});
+    // Owner process (interactive) must still be able to read stateDir files
+    assert.match(fs.readFileSync(path.join(stateDir, 'supervisor.json'), 'utf8'), /top-secret-token/);
+
+    const rA = spawnSync(wA.file, wA.args, { cwd: A, env: { ...process.env, ...wA.env }, encoding: 'utf8' });
+    assert.equal(rA.status, 0, rA.stderr + rA.stdout);
+    const oA = JSON.parse(rA.stdout);
+    assert.match(oA.cfg, /^(EPERM|EACCES)$/, `config.json must not be readable from sandbox A (got ${oA.cfg})`);
+    assert.match(oA.sup, /^(EPERM|EACCES)$/, `supervisor.json must not be readable from sandbox A (got ${oA.sup})`);
+    assert.match(oA.dir, /^(EPERM|EACCES)$/, `stateDir listing must be refused from sandbox A (got ${oA.dir})`);
+    assert.equal(oA.tmp, 'ok', `sandbox A temp folder must remain usable (got ${oA.tmp})`);
+
+    // Removing project A must keep stateDir protected against remaining project B AND keep B's temp folder usable
+    await sb.remove([A]);
+    const rB = spawnSync(wB.file, wB.args, { cwd: B, env: { ...process.env, ...wB.env }, encoding: 'utf8' });
+    assert.equal(rB.status, 0, rB.stderr + rB.stdout);
+    const oB = JSON.parse(rB.stdout);
+    assert.match(oB.cfg, /^(EPERM|EACCES)$/, `config.json must stay unreadable from sandbox B after removing A (got ${oB.cfg})`);
+    assert.match(oB.sup, /^(EPERM|EACCES)$/, `supervisor.json must stay unreadable from sandbox B after removing A (got ${oB.sup})`);
+    assert.equal(oB.tmp, 'ok', `sandbox B temp folder must remain usable after removing A (got ${oB.tmp})`);
+
+    await sb.remove([B]);
+    assert.match(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'), /cfg/);
+  } finally {
+    fs.rmSync(A, { recursive: true, force: true });
+    fs.rmSync(B, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('sandbox check CLI (`TETHER_HOME=<temp> node tether.js sandbox check`) passes end-to-end (Windows only)', { skip: !win }, (t) => {
+  const home = tmp('tether-sb-cli-');
+  try {
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'tether.js'), 'sandbox', 'check'], {
+      env: { ...process.env, TETHER_HOME: home },
+      encoding: 'utf8',
+    });
+    const out = (r.stdout + r.stderr).replace(/\x1b\[[0-9;]*m/g, '');
+    t.diagnostic(out.trim());
+    assert.equal(r.status, 0, out);
+    assert.match(out, /read of protected state folder is refused: (EPERM|EACCES)/);
+    assert.match(out, /The sandbox works\./);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('sandbox check proves the sandbox works (Windows only)', { skip: !win }, async () => {

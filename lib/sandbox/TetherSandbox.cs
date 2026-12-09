@@ -2,18 +2,24 @@
 //
 // The design is ported from the "unelevated" Windows sandbox of OpenAI Codex (Apache-2.0,
 // https://github.com/openai/codex, codex-rs/windows-sandbox-rs, commit dba4920b862478979ea97a4cc77b9e0a4fd8b0af):
-// a restricted token (DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED) whose restricting SIDs are
-// [capability SID, logon SID, Everyone], a private default DACL, CreateProcessAsUserW on a private desktop, and a
-// job object that kills the whole tree. Writes succeed only where the capability SID has been granted access; reads are
-// not restricted. This is a C# / P-Invoke rewrite, not a copy of the Rust code. See NOTICE.
+// a restricted token (DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED) at normal Medium integrity whose
+// restricting SIDs are [capability SID, logon SID, Everyone], with NT AUTHORITY\INTERACTIVE (S-1-5-4) disabled,
+// a private default DACL, CreateProcessAsUserW on a private desktop, and a job object that kills the whole tree.
+// Writes succeed only where the capability SID has been granted access. Tether's own state folder (~/.tether) is
+// protected from sandboxed reads via a Protected DACL with a capability-SID deny ACE plus an S-1-5-4 Conditional
+// Allow ACE (XA), so project folders never need Mandatory Integrity Labels (WRITE_OWNER).
+// This is a C# / P-Invoke rewrite, not a copy of the Rust code. See NOTICE.
 //
 // Usage:
-//   tether-sandbox run   --cap <SID> --cwd <dir> [--app <exe>] [--verbatim <commandline>] -- <program> <args...>
-//   tether-sandbox --cap <SID> --cwd <dir> -- <program> <args...>         (same as run)
-//   tether-sandbox grant  --cap <SID> --path <dir>     modify rights for the SID, inherited by children
-//   tether-sandbox deny   --cap <SID> --path <path>    deny write/delete to the SID (directories inherit)
-//   tether-sandbox revoke --cap <SID> --path <dir>     remove every ACE of the SID from the path
-//   tether-sandbox quote -- <args...>                  print the command line the arguments would get
+//   tether-sandbox run       --cap <SID> --cwd <dir> [--app <exe>] [--verbatim <commandline>] -- <program> <args...>
+//   tether-sandbox --cap <SID> --cwd <dir> -- <program> <args...>              (same as run)
+//   tether-sandbox grant     --cap <SID> --path <dir>                          modify rights for the SID, inherited by children
+//   tether-sandbox grant-tmp --cap <SID> --path <dir>                          protected DACL for sandbox-tmp inside ~/.tether
+//   tether-sandbox deny      --cap <SID> --path <path>                         deny write/delete to the SID (directories inherit)
+//   tether-sandbox deny-read --cap <SID[,SID...]> --path <path>                protected DACL with cap-SID deny + S-1-5-4 XA allow
+//   tether-sandbox unprotect --path <path>                                     restore normal inherited DACL on ~/.tether
+//   tether-sandbox revoke    --cap <SID> --path <dir>                          remove every ACE of the SID from the path
+//   tether-sandbox quote -- <args...>                                          print the command line the arguments would get
 // Plain C# 5 so the .NET Framework 4 compiler that ships with Windows can build it.
 using System;
 using System.Collections.Generic;
@@ -31,14 +37,17 @@ internal static class TetherSandbox
     private const uint DISABLE_MAX_PRIVILEGE = 0x1, LUA_TOKEN = 0x4, WRITE_RESTRICTED = 0x8;
     private const uint TOKEN_ASSIGN_PRIMARY = 0x1, TOKEN_DUPLICATE = 0x2, TOKEN_QUERY = 0x8, TOKEN_ADJUST_PRIVILEGES = 0x20,
         TOKEN_ADJUST_DEFAULT = 0x80, TOKEN_ADJUST_SESSIONID = 0x100;
-    private const int TokenGroups = 2, TokenDefaultDacl = 6;
-    private const uint SE_GROUP_LOGON_ID = 0xC0000000;
+    private const int TokenUser = 1, TokenGroups = 2, TokenDefaultDacl = 6;
+    private const uint SE_GROUP_ENABLED = 0x00000004, SE_GROUP_LOGON_ID = 0xC0000000;
     private const int WinWorldSid = 1;
+    private const string InteractiveSid = "S-1-5-4";
     private const uint GENERIC_ALL = 0x10000000, READ_CONTROL = 0x20000;
     private const int GRANT_ACCESS = 1, SET_ACCESS = 2, DENY_ACCESS = 3, REVOKE_ACCESS = 4;
     private const uint OBJECT_INHERIT_ACE = 0x1, CONTAINER_INHERIT_ACE = 0x2;
     private const int SE_FILE_OBJECT = 1, SE_WINDOW_OBJECT = 7;
-    private const uint DACL_SECURITY_INFORMATION = 4;
+    private const uint DACL_SECURITY_INFORMATION = 0x00000004;
+    private const uint PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+    private const uint UNPROTECTED_DACL_SECURITY_INFORMATION = 0x20000000;
     // FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE
     private const uint ModifyMask = 0x120089 | 0x120116 | 0x1200A0 | 0x10000;
     // FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES | DELETE
@@ -115,6 +124,14 @@ internal static class TetherSandbox
         uint restrictCount, IntPtr restrict, out IntPtr newToken);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool ConvertStringSidToSid(string s, out IntPtr sid);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool ConvertSidToStringSid(IntPtr sid, out IntPtr stringSid);
+    [DllImport("advapi32.dll")]
+    private static extern bool EqualSid(IntPtr sid1, IntPtr sid2);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint rev, out IntPtr sd, out uint size);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetSecurityDescriptorDacl(IntPtr sd, out bool present, out IntPtr dacl, out bool defaulted);
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateWellKnownSid(int type, IntPtr domain, IntPtr sid, ref int size);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -176,15 +193,18 @@ internal static class TetherSandbox
     {
         try
         {
-            if (args.Length == 0) { Console.Error.WriteLine("usage: tether-sandbox run|grant|deny|revoke|quote ... (see the source header)"); return LauncherError; }
+            if (args.Length == 0) { Console.Error.WriteLine("usage: tether-sandbox run|grant|grant-tmp|deny|deny-read|unprotect|revoke|quote ... (see the source header)"); return LauncherError; }
             string cmd = args[0];
             int rest = 1;
-            if (cmd != "run" && cmd != "grant" && cmd != "deny" && cmd != "revoke" && cmd != "quote" && cmd != "version") { cmd = "run"; rest = 0; }
+            if (cmd != "run" && cmd != "grant" && cmd != "grant-tmp" && cmd != "deny" && cmd != "deny-read" && cmd != "unprotect" && cmd != "revoke" && cmd != "quote" && cmd != "version")
+            {
+                cmd = "run"; rest = 0;
+            }
             switch (cmd)
             {
-                case "version": Console.Out.WriteLine("tether-sandbox 1"); return 0;
+                case "version": Console.Out.WriteLine("tether-sandbox 3"); return 0;
                 case "quote": return Quote(args, rest);
-                case "grant": case "deny": case "revoke": return AclCommand(cmd, args, rest);
+                case "grant": case "grant-tmp": case "deny": case "deny-read": case "unprotect": case "revoke": return AclCommand(cmd, args, rest);
                 default: return Run(args, rest);
             }
         }
@@ -267,15 +287,144 @@ internal static class TetherSandbox
         return 0;
     }
 
+    // ---- token inspection helpers ----
+    private static string CurrentUserSidString()
+    {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token)) throw Fail("OpenProcessToken");
+        IntPtr buf = IntPtr.Zero, strPtr = IntPtr.Zero;
+        try
+        {
+            int needed;
+            GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out needed);
+            if (needed <= 0) throw Fail("GetTokenInformation(TokenUser) size");
+            buf = Marshal.AllocHGlobal(needed);
+            if (!GetTokenInformation(token, TokenUser, buf, needed, out needed)) throw Fail("GetTokenInformation(TokenUser)");
+            IntPtr userSid = Marshal.ReadIntPtr(buf, 0);
+            if (!ConvertSidToStringSid(userSid, out strPtr)) throw Fail("ConvertSidToStringSid");
+            return Marshal.PtrToStringUni(strPtr);
+        }
+        finally
+        {
+            if (strPtr != IntPtr.Zero) LocalFree(strPtr);
+            if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+            CloseHandle(token);
+        }
+    }
+
+    private static bool HasEnabledSid(IntPtr token, string targetSidStr)
+    {
+        IntPtr targetSid = SidFromString(targetSidStr);
+        IntPtr groupsBuf = IntPtr.Zero;
+        try
+        {
+            int needed;
+            GetTokenInformation(token, TokenGroups, IntPtr.Zero, 0, out needed);
+            if (needed <= 0) return false;
+            groupsBuf = Marshal.AllocHGlobal(needed);
+            if (!GetTokenInformation(token, TokenGroups, groupsBuf, needed, out needed)) return false;
+            int count = Marshal.ReadInt32(groupsBuf);
+            int stride = Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES));
+            for (int i = 0; i < count; i++)
+            {
+                int at = IntPtr.Size + i * stride;
+                uint attrs = (uint)Marshal.ReadInt32(groupsBuf, at + IntPtr.Size);
+                if ((attrs & SE_GROUP_ENABLED) == 0) continue;
+                IntPtr sid = Marshal.ReadIntPtr(groupsBuf, at);
+                if (EqualSid(sid, targetSid)) return true;
+            }
+            return false;
+        }
+        finally
+        {
+            if (groupsBuf != IntPtr.Zero) Marshal.FreeHGlobal(groupsBuf);
+            LocalFree(targetSid);
+        }
+    }
+
+    private static bool CurrentProcessHasInteractive()
+    {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token)) throw Fail("OpenProcessToken");
+        try { return HasEnabledSid(token, InteractiveSid); }
+        finally { CloseHandle(token); }
+    }
+
+    private static void ApplySddlDacl(string path, string sddl, uint secInfo)
+    {
+        IntPtr sd;
+        uint sdSize;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out sd, out sdSize))
+            throw Fail("ConvertStringSecurityDescriptorToSecurityDescriptor(" + sddl + ")");
+        try
+        {
+            bool present, defaulted;
+            IntPtr dacl;
+            if (!GetSecurityDescriptorDacl(sd, out present, out dacl, out defaulted)) throw Fail("GetSecurityDescriptorDacl");
+            if (!present) throw new Exception("SDDL did not produce a DACL");
+            int code = SetNamedSecurityInfo(path, SE_FILE_OBJECT, secInfo, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+            if (code != 0) throw FailCode("SetNamedSecurityInfo(" + path + ")", code);
+        }
+        finally { LocalFree(sd); }
+    }
+
     // ---- ACLs ----
     private static int AclCommand(string mode, string[] args, int start)
     {
         List<string> after;
         Dictionary<string, string> opts = ParseOptions(args, start, out after);
-        string sidText = CheckSid(Need(opts, "cap"));
         string path = Path.GetFullPath(Need(opts, "path"));
         if (!File.Exists(path) && !Directory.Exists(path)) throw new Exception("no such path: " + path);
         bool isDir = Directory.Exists(path);
+
+        if (mode == "deny-read")
+        {
+            // Guard against locking out a non-interactive session (service/SSH) where S-1-5-4 is absent.
+            if (!CurrentProcessHasInteractive())
+                throw new Exception("current session does not have INTERACTIVE (" + InteractiveSid + ") enabled; refusing to apply deny-read");
+            string rawCaps = Need(opts, "cap");
+            string[] parts = rawCaps.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) throw new Exception("missing --cap");
+            string inh = isDir ? "OICI" : "";
+            StringBuilder sb = new StringBuilder();
+            sb.Append("D:P");
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string csid = CheckSid(parts[i].Trim());
+                sb.Append("(D;").Append(inh).Append(";FA;;;").Append(csid).Append(")");
+            }
+            string userSid = CurrentUserSidString();
+            // Normal interactive owner processes have S-1-5-4 enabled and pass the XA condition;
+            // sandboxed children have S-1-5-4 disabled (SE_GROUP_USE_FOR_DENY_ONLY) and are denied by the kernel.
+            sb.Append("(XA;").Append(inh).Append(";FA;;;").Append(userSid).Append(";(Member_of {SID(").Append(InteractiveSid).Append(")}))");
+            sb.Append("(A;").Append(inh).Append(";FA;;;SY)");
+            sb.Append("(A;").Append(inh).Append(";FA;;;BA)");
+            ApplySddlDacl(path, sb.ToString(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION);
+            return 0;
+        }
+
+        if (mode == "unprotect")
+        {
+            string inh = isDir ? "OICI" : "";
+            string userSid = CurrentUserSidString();
+            string sddl = "D:AI(A;" + inh + ";FA;;;" + userSid + ")(A;" + inh + ";FA;;;SY)(A;" + inh + ";FA;;;BA)";
+            ApplySddlDacl(path, sddl, DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION);
+            return 0;
+        }
+
+        if (mode == "grant-tmp")
+        {
+            string csid = CheckSid(Need(opts, "cap"));
+            string userSid = CurrentUserSidString();
+            string inh = isDir ? "OICI" : "";
+            // Protected DACL on sandbox-tmp/<id> breaks inheritance from ~/.tether's XA/deny-read DACL, giving
+            // unconditional owner + capability-SID write access only inside this project's private temp folder.
+            string sddl = "D:P(A;" + inh + ";FA;;;" + userSid + ")(A;" + inh + ";0x1301bf;;;" + csid + ")(A;" + inh + ";FA;;;SY)(A;" + inh + ";FA;;;BA)";
+            ApplySddlDacl(path, sddl, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION);
+            return 0;
+        }
+
+        string sidText = CheckSid(Need(opts, "cap"));
         IntPtr sid = SidFromString(sidText);
         try
         {
@@ -376,13 +525,15 @@ internal static class TetherSandbox
         if (Marshal.GetLastWin32Error() != 0) throw FailCode("AdjustTokenPrivileges", Marshal.GetLastWin32Error());
     }
 
-    /// Restricted token: restricting SIDs are exactly [capability, logon, Everyone], in that order.
+    /// Restricted token: restricting SIDs are [capability, logon, Everyone] at normal Medium integrity,
+    /// with NT AUTHORITY\INTERACTIVE (S-1-5-4) disabled so Conditional Allow ACEs on ~/.tether evaluate FALSE.
     private static IntPtr MakeRestrictedToken(string capSid)
     {
         IntPtr baseToken;
         uint want = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID | TOKEN_ADJUST_PRIVILEGES;
         if (!OpenProcessToken(GetCurrentProcess(), want, out baseToken)) throw Fail("OpenProcessToken");
         IntPtr groups = IntPtr.Zero, cap = IntPtr.Zero, logon = IntPtr.Zero, everyone = IntPtr.Zero, list = IntPtr.Zero;
+        IntPtr interactive = IntPtr.Zero, disableList = IntPtr.Zero;
         try
         {
             cap = SidFromString(capSid);
@@ -399,8 +550,17 @@ internal static class TetherSandbox
                 Marshal.WriteIntPtr(list, i * stride, sids[i]);
                 Marshal.WriteInt32(list, i * stride + IntPtr.Size, 0);
             }
+            uint disableCount = 0;
+            if (HasEnabledSid(baseToken, InteractiveSid))
+            {
+                interactive = SidFromString(InteractiveSid);
+                disableList = Marshal.AllocHGlobal(stride);
+                Marshal.WriteIntPtr(disableList, 0, interactive);
+                Marshal.WriteInt32(disableList, IntPtr.Size, 0);
+                disableCount = 1;
+            }
             IntPtr restricted;
-            if (!CreateRestrictedToken(baseToken, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED, 0, IntPtr.Zero, 0, IntPtr.Zero,
+            if (!CreateRestrictedToken(baseToken, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED, disableCount, disableList, 0, IntPtr.Zero,
                 (uint)sids.Length, list, out restricted)) throw Fail("CreateRestrictedToken");
             try
             {
@@ -418,6 +578,8 @@ internal static class TetherSandbox
             if (logon != IntPtr.Zero) Marshal.FreeHGlobal(logon);
             if (everyone != IntPtr.Zero) Marshal.FreeHGlobal(everyone);
             if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
+            if (interactive != IntPtr.Zero) LocalFree(interactive);
+            if (disableList != IntPtr.Zero) Marshal.FreeHGlobal(disableList);
         }
     }
 

@@ -56,7 +56,7 @@ test('every tool is classified read, write or command, and the classes are what 
   for (const n of ws.list().map((t) => t.name)) assert.ok(ACCESS_CLASSES.includes(ws.accessOf(n)), `${n} has no access class`);
   assert.deepStrictEqual(names('write'), ['delete_file', 'edit_file', 'git_commit', 'git_create_branch', 'git_merge', 'git_push', 'git_switch_branch', 'run_task', 'write_file']);
   assert.deepStrictEqual(names('command'), ['run_command']);
-  assert.deepStrictEqual(names('read'), ['git_branches', 'git_diff', 'git_log', 'git_status', 'list_dir', 'list_projects', 'list_tasks', 'load_skill', 'read_file', 'search', 'task_status']);
+  assert.deepStrictEqual(names('read'), ['git_branches', 'git_diff', 'git_log', 'git_status', 'list_dir', 'list_projects', 'list_tasks', 'load_skill', 'read_file', 'search', 'supervisor_inbox', 'task_status']);
   assert.strictEqual(ws.accessOf('no_such_tool'), undefined);
 });
 
