@@ -55,16 +55,25 @@ async function checkHotkeys(hub) {
     assert.match(raw.slice(before), /\x1b\[\d+A\x1b\[0J/, 'the overlay is erased with cursor-up + clear');
     assert.deepStrictEqual(lines(), home, `${mode}: Esc restores home after help`);
 
-    const mark = raw.length;
+    const bareMark = raw.length;
     child.stdin.write('c');
-    const connectText = await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, mark);
+    await sleep(250);
+    assert.doesNotMatch(strip(raw.slice(bareMark)), /\bConnect\b|url\s+http|code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
+    assert.deepStrictEqual(lines(), home, `${mode}: bare c does nothing on the home screen`);
+
+    const enterHelpMark = raw.length;
+    child.stdin.write('h');
+    await until(/Session[\s\S]*esc back/, 20_000, enterHelpMark);
+    const enterConnectMark = raw.length;
+    child.stdin.write('c');
+    const connectText = await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, enterConnectMark);
     assert.match(connectText, /code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
     if (hub) assert.match(connectText, /dedicated\s+http:\/\/127\.0\.0\.1:\d+\/s\/[^/\s]+\/mcp/);
     else assert.doesNotMatch(connectText, /dedicated/);
     assert.doesNotMatch(connectText, /ReferenceError|currentCode|publicUrl/);
     child.stdin.write('\r');
     await sleep(200);
-    assert.deepStrictEqual(lines(), home, `${mode}: Enter closes connect without stray overlays`);
+    assert.deepStrictEqual(lines(), home, `${mode}: Enter closes connect and help without stray overlays`);
 
     const helpMark = raw.length;
     child.stdin.write('h');
@@ -95,7 +104,7 @@ async function checkHotkeys(hub) {
   }
 }
 
-test('raw hotkeys: h opens help and esc closes it (erased), c opens connect, p pauses, ctrl+c quits', async () => {
+test('raw hotkeys: h opens help and esc closes it (erased), c connects only from help, p pauses, ctrl+c quits', async () => {
   await checkHotkeys(true);
   await checkHotkeys(false);
 });

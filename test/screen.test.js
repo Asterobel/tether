@@ -56,6 +56,19 @@ test('help overlay lists keys and session details', () => {
   for (const re of [/Keys/, /\n {2}h {3,}help/, /\n {2}c {3,}connect URL & code/, /\n {2}ctrl\+c {3,}quit/, /Session/, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
 });
 
+test('connect submenu styles its code like the header and stays plain without colour', () => {
+  const model = { url: 'https://tether.example.com/mcp', dedicatedUrl: 'https://tether.example.com/s/tether/mcp', code: 'ABCDE-FGHIJ' };
+  const plainText = screen.renderConnect(model, t).join('\n');
+  assert.match(plainText, /\n {2}url\s+https:\/\/tether\.example\.com\/mcp/);
+  assert.match(plainText, /\n {2}dedicated\s+https:\/\/tether\.example\.com\/s\/tether\/mcp/);
+  assert.match(plainText, /\n {2}code\s+ABCDE-FGHIJ/);
+  assert.doesNotMatch(plainText, /\x1b/);
+
+  const on = createTheme(true);
+  const codeLine = screen.renderConnect(model, on).find((line) => plain(line).includes('ABCDE-FGHIJ'));
+  assert.ok(codeLine.includes(on.bold(on.cyan(model.code))), 'the code row is bold cyan');
+});
+
 test('mode text comes from the active project policy and shows only non-default overrides', () => {
   const ask = resolvePolicy({ mode: 'ask' }, { commit: 'auto' });
   assert.strictEqual(modeSummary(ask, 'ask', { sandboxActive: true, sandboxSupported: true }), 'ask (commit:auto) \u00b7 sandbox on');
@@ -102,12 +115,12 @@ test('approval answers: only y/a/p/n answer; Enter and Esc deny; stray keys neve
   assert.strictEqual(line('x', null), false);
 });
 
-test('hotkeys dispatch as a pure function: h opens help, c shows connect, ctrl+c quits', () => {
+test('hotkeys dispatch as a pure function: h opens help, bare c does nothing, ctrl+c quits', () => {
   const st = { asking: false, hasSupervisor: true, interactive: true };
   const k = (str, extra = {}, s = st) => screen.hotkeyAction({ str, ...extra }, s);
   assert.deepStrictEqual(k('h'), { action: 'help' });
   assert.deepStrictEqual(k('H'), { action: 'help' });
-  assert.deepStrictEqual(k('c'), { action: 'connect' });
+  assert.strictEqual(k('c'), null);
   assert.deepStrictEqual(k('p'), { action: 'pause', reason: '' });
   assert.deepStrictEqual(k('r'), { action: 'resume' });
   assert.deepStrictEqual(k('a'), { action: 'add' });
@@ -121,11 +134,12 @@ test('hotkeys dispatch as a pure function: h opens help, c shows connect, ctrl+c
   assert.deepStrictEqual(k('', { ctrl: true, name: 'c' }, { ...st, asking: true }), { action: 'quit' }, 'ctrl+c always quits');
 });
 
-test('line mode (piped stdin): h is help now, c is connect, pause keeps its reason', () => {
+test('line mode (piped stdin): h is help, bare c does nothing, pause keeps its reason', () => {
   const st = { hasSupervisor: true, interactive: false };
   const l = (line) => screen.hotkeyAction({ line }, st);
   assert.deepStrictEqual(l('h'), { action: 'help' });
-  assert.deepStrictEqual(l('c'), { action: 'connect' });
+  assert.strictEqual(l('c'), null);
+  assert.strictEqual(l('connect'), null);
   assert.deepStrictEqual(l('pause lunch break'), { action: 'pause', reason: 'lunch break' });
   assert.deepStrictEqual(l('resume'), { action: 'resume' });
   assert.strictEqual(l('a'), null);

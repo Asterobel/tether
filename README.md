@@ -59,7 +59,7 @@ That's it. Mention the app in a conversation and start working on your projects.
 
 Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
 
-Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r` resume, `a` add a folder, `u` switch project, `c` show the URL and code again, `Ctrl+C` quit.
+Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r` resume, `a` add a folder, `u` switch project, `c` show the URL and code from inside Help, `Ctrl+C` quit.
 
 > Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
 

@@ -941,14 +941,14 @@ async function start(argv) {
     if (i < 0) return;
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
-  const showConnect = async ({ returnToHelp = false } = {}) => {
+  const showConnect = async () => {
     const lines = screen.renderConnect(connectModel(), c);
     if (!io) { say(lines); return false; }
     let back = false;
     await withOverlay('connect', () => io.showOverlay(lines, {
-      closeKeys: returnToHelp ? ['escape'] : ['enter'],
+      closeKeys: ['escape', 'enter'],
       onKey: (_, key = {}) => {
-        if (returnToHelp && key.name === 'escape') back = true;
+        if (key.name === 'escape') back = true;
       },
     }));
     return back;
@@ -966,14 +966,13 @@ async function start(argv) {
         },
       }));
       if (!openConnect) break;
-      const goBack = await showConnect({ returnToHelp: true });
+      const goBack = await showConnect();
       if (!goBack) break;
     }
   };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
     if (action === 'help') return showHelp();
-    if (action === 'connect') return showConnect({ returnToHelp: false });
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
     if (action === 'pause') {
@@ -1307,7 +1306,7 @@ async function start(argv) {
   started = true;
   if (!settings.only) registry.watch();
 
-  // The connect block (URL and approval code). `c` prints it any time.
+  // The connect block (URL and approval code); `c` opens it from inside the help overlay.
   const showSteps = () => {
     say(['', ...banner.addSteps({ publicUrl: publicUrl || `http://127.0.0.1:${settings.port}`, code: approvalCode, tunnel: settings.tunnel, known: oauth.connections(), c }), '']);
   };

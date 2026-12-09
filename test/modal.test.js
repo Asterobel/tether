@@ -12,7 +12,7 @@ test('empty stack: home hotkeys fire and h/a/u open their screen', () => {
   assert.deepStrictEqual(route([], k('a'), ctx).stack, ['picker']);
   assert.deepStrictEqual(route([], k('u'), ctx).stack, ['switch']);
   assert.deepStrictEqual(route([], k('p'), ctx), { to: 'home', action: { action: 'pause', reason: '' }, stack: [] });
-  assert.deepStrictEqual(route([], k('c'), ctx).action, { action: 'connect' });
+  assert.deepStrictEqual(route([], k('c'), ctx), { to: 'home', action: null, stack: [] }, 'bare c does not open connect');
   assert.strictEqual(route([], k('x'), ctx).action, null);
 });
 
