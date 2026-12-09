@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-08, at 0.12.0 (branch `supervisor`, phase 2 supervision, `aclVersion: 3` Windows sandbox `~/.tether` read-denial, multi-session Hub/Worker routing, LRU `tether list`, and E0–E9 experiment harness/results).
+Last updated: 2026-12-09, at 0.12.1 (released on `main`; 0.12.0 added phase 2 supervision, `aclVersion: 3` Windows sandbox `~/.tether` read-denial, multi-session Hub/Worker routing, LRU `tether list`, and E0–E9 experiment harness/results).
 
 ## What tether is
 
@@ -85,6 +85,7 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   - Windows sandbox (`lib/sandbox/TetherSandbox.cs`, `lib/sandbox.js`, `aclVersion: 3`): Medium-integrity restricted token with `S-1-5-4` (`NT AUTHORITY\INTERACTIVE`) disabled + Protected DACL (`deny-read`) on `~/.tether` (and directly on `supervisor*.json`/`hub.json`) combining capability-SID deny ACEs with an `S-1-5-4` Conditional Allow ACE (`XA`) so interactive owner processes retain full access while sandboxed `run_command` scripts are kernel-denied without writing `LABEL_SECURITY_INFORMATION` onto project folders; `grant-tmp` isolates `sandbox-tmp/<id>`, `unprotect` restores inherited ACLs on removal, and `sandbox check` verifies read-denial too.
   - Multi-session Hub + Worker routing (`lib/hub.js`, `lib/oauth.js`, `lib/server.js`, `tether.js`): multiple open tether terminals share one port/tunnel with zero extra subdomains via `/s/<session>/mcp` (strict RFC 8707 resource binding) and project-aware routing on shared `/mcp`; `tether sessions`; `tether list` sorts inactive projects by recent use (`usage.json`) with all active sessions at the bottom.
   - `scripts/gemini-experiments.js`: isolated E0–E9 harness (E9 automated offline; E0–E8 ready to run with Gemini web).
+- **0.12.1**: `load_skill` called without `name` lists the enabled skills. Gemini web doesn't deliver the initialize `instructions` (E0, measured), so before this Gemini had no way to see the skill list. `name` is now optional; the test is in `test/skills.test.js` and was shown failing first.
 
 ## Decisions the owner made (don't relitigate)
 
@@ -152,7 +153,7 @@ global `tether` is `npm link`ed to the checkout.
 
 ## Open items
 
-- **Status (2026-12-08): phase 2 (supervisor channel + Windows sandbox `~/.tether` read-denial + multi-session Hub/Worker routing + LRU `tether list`) is built, verified with failure-first tests and B.9 adversarial pass, and uncommitted on branch `supervisor` (planned 0.12.0).** Next: run Gemini web experiments E0–E8 (`node scripts/gemini-experiments.js serve --tunnel quick`) with the owner, get owner sign-off, bump `package.json` to `0.12.0`, commit, merge into `main`, tag `v0.12.0`, and push.
+- **Status (2026-12-08): phase 2 (supervisor channel + Windows sandbox `~/.tether` read-denial + multi-session Hub/Worker routing + LRU `tether list`) is built, verified with failure-first tests and B.9 adversarial pass, and released as 0.12.0 (merged to `main`, tagged, pushed on 2026-12-09).** Next: run Gemini web experiments E0–E8 (`node scripts/gemini-experiments.js serve --tunnel quick`) with the owner, get owner sign-off, bump `package.json` to `0.12.0`, commit, merge into `main`, tag `v0.12.0`, and push.
 - **Confirmed B.9 defects found and fixed:**
   1. `writePrivateJson` initially used `icacls /inheritance:r /grant:r <user>:(R,W)`, which broke inheritance on `supervisor.json` and stripped `WRITE_DAC`, allowing an indirect sandboxed script to read `supervisor.json`. Fixed by granting owner `(F)` and stamping `deny-read` directly onto `supervisor*.json` and `hub.json` in `lib/sandbox.js`; verified blocked (`EPERM`) in `test/adversarial-supervisor.test.js`.
   2. The initial Low-integrity + `NO_READ_UP` Mandatory Integrity Label design (`aclVersion: 2`) required `LABEL_SECURITY_INFORMATION` (`WRITE_OWNER`) on project folders, failing with `Access is denied (5)` on `D:\computer-science\tether`. Fixed in `aclVersion: 3` by keeping sandboxed children at Medium integrity with `S-1-5-4` (`NT AUTHORITY\INTERACTIVE`) disabled and protecting `~/.tether` (plus `supervisor*.json`/`hub.json`) via a Protected DACL with capability-SID deny ACEs + an `S-1-5-4` Conditional Allow ACE (`XA`); verified by `npm test` (including failure-first proof) and real `run_command("node scripts/gemini-experiments.js e9")` on `D:\computer-science\tether`.

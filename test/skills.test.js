@@ -65,6 +65,20 @@ test('default: nothing is enabled, so the instructions have no skills and load_s
   assert.doesNotMatch(r.text, /ALPHA BODY/);
 });
 
+// Gemini web does not deliver the initialize instructions (measured, docs/HANDOFF.md E0), so the list must be reachable through the tool.
+test('load_skill with no name lists only the enabled skills, or says none are enabled', async () => {
+  const on = await setup(['alpha']).ws.call('load_skill', {});
+  assert.ok(!on.isError, on.text);
+  assert.match(on.text, /- alpha: Alpha helps with a\./);
+  assert.doesNotMatch(on.text, /beta/);
+  const off = await setup([]).ws.call('load_skill', {});
+  assert.ok(!off.isError, off.text);
+  assert.match(off.text, /No skills are enabled/);
+  const t = setup([]).ws.list().find((x) => x.name === 'load_skill');
+  assert.ok(!(t.inputSchema.required || []).includes('name'), 'name must be optional so the list call validates');
+  assert.match(t.description, /without "name"/i, 'the description must tell Gemini how to list skills');
+});
+
 test('only enabled skills are listed and loadable; the text is labelled', async () => {
   const { ws } = setup(['alpha']);
   const extra = ws.extraInstructions();
