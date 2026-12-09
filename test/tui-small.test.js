@@ -34,7 +34,7 @@ async function session(cols = COLS, rows = ROWS) {
   child.stdout.on('data', (d) => { vs.write(d.toString()); text += d.toString(); });
   child.stderr.on('data', (d) => { text += d.toString(); });
   const s = {
-    vs, port, child,
+    vs, port, child, home,
     text: () => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ''),
     lines: () => vs.all().filter(Boolean),
     until: async (fn, what, ms = 25_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return; await sleep(25); } assert.fail(`timeout: ${what}\n${vs.all().join('\n')}`); },
@@ -166,5 +166,87 @@ test('home events printed under the header come back with it', async () => {
     const before = s.lines();
     await s.key('h'); await s.key('x', 200);
     assert.deepStrictEqual(s.lines(), before, 'the block is stable across open/close');
+  } finally { await s.stop(); }
+});
+
+test('pause and resume replace the home status without flooding scrollback', async () => {
+  for (const [columns, rows] of [[100, 30], [40, 10]]) {
+    const s = await session(columns, rows);
+    try {
+      const home = s.lines();
+      for (let i = 0; i < 5; i++) {
+        s.child.stdin.write('p');
+        await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused header');
+        assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
+        assert.ok(!/super.*owner pause/.test(s.text()), 'no duplicate supervisor output');
+        assert.match(s.vs.visible().join('\n'), /\u23f8.*session:/);
+        assert.match(s.vs.visible().join('\n'), /r resume/);
+        assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
+        s.child.stdin.write('r');
+        await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'resumed header');
+        assert.deepStrictEqual(s.lines(), home, 'resume restores the original block without scrollback growth');
+      }
+      await s.key('h');
+      await s.until(() => blocks(s, 'Session') === 1, 'help');
+      await s.key('\x1b', 200);
+      assert.deepStrictEqual(s.lines(), home, 'overlay restores the updated home');
+    } finally { await s.stop(); }
+  }
+});
+
+test('supervisor pause updates the indicator after an overlay closes; owner resume cannot clear it', async () => {
+  const { readDescriptor, requestSupervisor } = require('../lib/supervisor');
+  const s = await session(100, 30);
+  try {
+    const desc = readDescriptor(path.join(s.home, 'supervisor.json'));
+    const change = async (route) => {
+      const r = await requestSupervisor(desc, { method: 'POST', path: route, body: {} });
+      assert.strictEqual(r.status, 200);
+    };
+    await s.key('h');
+    await s.until(() => blocks(s, 'Session') === 1, 'help');
+    await change('/pause');
+    assert.strictEqual(blocks(s, 'Session'), 1, 'remote pause leaves help intact');
+    await s.key('\x1b', 200);
+    await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused header after help');
+    await s.key('r');
+    assert.match(s.vs.visible().join('\n'), /status.*paused/);
+    assert.match(s.vs.visible().join('\n'), /r resume/);
+    assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
+    await change('/resume');
+    await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'remote resume');
+    assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
+    assert.doesNotMatch(s.text(), /super\s+(pause|resume)/);
+    const logFile = path.join(s.home, 'audit.log');
+    await s.until(() => fs.readFileSync(logFile, 'utf8').includes('owner resume'), 'audit written');
+    const log = fs.readFileSync(logFile, 'utf8');
+    assert.match(log, /supervisor pause/);
+    assert.match(log, /supervisor resume/);
+  } finally { await s.stop(); }
+});
+
+test('pause after activity scrolls the header away preserves events and repeated toggles stay bounded', async () => {
+  const { readDescriptor, requestSupervisor } = require('../lib/supervisor');
+  const s = await session(100, 15);
+  try {
+    const desc = readDescriptor(path.join(s.home, 'supervisor.json'));
+    for (let i = 0; i < 25; i++) {
+      const r = await requestSupervisor(desc, { method: 'POST', path: '/message', body: { text: `event-${String(i).padStart(2, '0')}` } });
+      assert.strictEqual(r.status, 201);
+    }
+    await s.until(() => s.lines().some((l) => l.includes('event-24')), 'activity');
+    await s.key('p');
+    await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused');
+    const count = s.lines().filter((l) => HOME_HEADER.test(l)).length;
+    for (let i = 0; i < 3; i++) {
+      await s.key('r');
+      await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'running');
+      await s.key('p');
+      await s.until(() => /status.*paused/.test(s.vs.visible().join('\n')), 'paused again');
+      assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, count);
+    }
+    for (let i = 0; i < 25; i++) {
+      assert.strictEqual(s.lines().filter((l) => l.includes(`event-${String(i).padStart(2, '0')}`)).length, 1, 'each activity event survives exactly once');
+    }
   } finally { await s.stop(); }
 });

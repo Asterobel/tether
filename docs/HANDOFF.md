@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.2 (released on `main`).
+Last updated: 2026-12-09, at 0.15.3.
 
 ## What tether is
 
@@ -56,6 +56,8 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+- **0.15.3**: Pause/resume refreshes the live home region instead of appending headers and duplicate event lines. Running uses steady green `●`; paused uses steady yellow `⏸` with a plain `paused` status and only the `r resume` hint. Supervisor changes defer redraw while an overlay owns the screen. Audit records and supervisor events remain intact; piped owner commands print one status line. Regression tests replay repeated toggles and remote pauses into small virtual terminals.
 
 - **0.1 to 0.4**: one project, then many; workspaces (every subfolder is a project, live); task detection; stable
   tunnels; CIMD; guided setup with a Cloudflare tunnel on the owner's own domain.
@@ -182,6 +184,8 @@ newest tag to installed copies. A git checkout (the owner's) skips the check and
 global `tether` is `npm link`ed to the checkout.
 
 ## Open items
+
+- Pause UI (0.15.3): automated fake-TTY coverage includes 40-column/10-row terminals; physical Git Bash/VS Code font rendering of `⏸` remains unverified. `TERM=dumb` uses an ASCII fallback.
 
 - **Status (2026-12-08): phase 2 (supervisor channel + Windows sandbox `~/.tether` read-denial + multi-session Hub/Worker routing + LRU `tether list`) is built, verified with failure-first tests and B.9 adversarial pass, and released as 0.12.0 (merged to `main`, tagged, pushed on 2026-12-09).** Next: run Gemini web experiments E0–E8 (`node scripts/gemini-experiments.js serve --tunnel quick`) with the owner, get owner sign-off, bump `package.json` to `0.12.0`, commit, merge into `main`, tag `v0.12.0`, and push.
 - **Confirmed B.9 defects found and fixed:**

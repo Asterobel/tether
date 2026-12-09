@@ -726,6 +726,7 @@ async function start(argv) {
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});
   // While an overlay or the folder picker owns the bottom of the screen, other output waits so erasing stays exact.
   let holding = false;
+  let homeRefreshPending = false;
   const held = [];
   // The home block (header plus the event lines printed under it) is the live region: a screen that opens replaces it
   // (erased), and it is drawn again on return. Only tracked on a terminal; line mode never erases.
@@ -764,7 +765,11 @@ async function start(argv) {
   };
   const out = (t) => { if (holding) held.push(t); else write(t); };
   const flushHeld = () => { while (held.length) write(held.shift()); };
-  const release = () => { holding = false; flushHeld(); };
+  const release = () => {
+    holding = false;
+    flushHeld();
+    if (homeRefreshPending) refreshHome();
+  };
   // One event stream for the screen (and, later, a supervisor feed). audit.log still gets every raw event first.
   let accessOf = () => undefined; // set once the server (and its tool registry) exists
   const activity = createActivity({ classify: (name) => accessOf(name) });
@@ -773,7 +778,11 @@ async function start(argv) {
   // Every field in an event can carry text Gemini chose (file names, search terms, error text): strip control characters
   // and escape sequences before it reaches the terminal. The colours are added after, by tether itself.
   const lineFor = (e) => screen.formatEvent(e, { theme: c, strip: stripControl });
-  attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => settings.activity !== false || e.kind === 'log' || e.kind === 'error' });
+  attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => {
+    // Pause state lives in the header; audit and supervisor subscribers still receive every event.
+    if (e.kind === 'log' && e.logKind === 'super' && /^(pause|resume) /.test(e.name) && (io || /^(pause owner pause|resume owner resume)(:|$)/.test(e.name))) return false;
+    return settings.activity !== false || e.kind === 'log' || e.kind === 'error';
+  } });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
   const rawLog = console.log.bind(console);
   console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else { track(`${a.join(' ')}\n`); rawLog(...a); } };
@@ -811,6 +820,7 @@ async function start(argv) {
     const what = a.cmd ? `  ${clean(a.cmd.command)}` : '';
     note(ok ? c.green(GLYPHS.ok) : c.yellow(GLYPHS.err), `${ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied'}${what}`);
     flushHeld();
+    if (homeRefreshPending) refreshHome();
     a.resolve(result); askNext();
   };
   let steps = () => {}; // prints the connect block; set once the link is known
@@ -858,6 +868,26 @@ async function start(argv) {
     home.live = !!io;
     if (io) trimHome();
   };
+  const refreshHome = () => {
+    if (!io || !home.header.length) return;
+    if (holding) { homeRefreshPending = true; return; }
+    homeRefreshPending = false;
+    activity.flush();
+    let events = home.events.slice();
+    if (home.trimmed) {
+      // The original header has scrolled away. Leave older events in scrollback and reclaim only
+      // the tail that fits with a fresh header, so subsequent toggles cannot keep scrolling it.
+      let header = screen.renderHeader(currentModel(), c);
+      if (header.length > termRows() - 3) header = header.filter((l) => l !== '');
+      const room = Math.max(0, termRows() - 1 - header.length);
+      while (sumRows(events) > room && events.length) events.shift();
+      const n = sumRows(events);
+      if (n) process.stdout.write(`\x1b[${n}A\x1b[0J`);
+      home.live = false;
+    } else eraseHome();
+    printHeader();
+    for (const line of events) write(`${line}\n`);
+  };
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
   });
@@ -896,13 +926,13 @@ async function start(argv) {
     if (action === 'switch') return switchProject();
     if (action === 'pause') {
       supervisor.ownerPause(reason || '');
-      note(c.yellow(GLYPHS.ring), `paused${reason ? ` ${GLYPHS.sep} ${reason}` : ''}`);
-      printHeader();
+      if (!io) note(c.yellow(GLYPHS.ring), `paused${reason ? ` ${GLYPHS.sep} ${reason}` : ''}`);
     } else if (action === 'resume') {
       const st = supervisor.ownerResume();
-      if (st.paused) note(c.yellow(GLYPHS.ring), `still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
-      else note(c.green(GLYPHS.dot), 'resumed');
-      printHeader();
+      if (!io) {
+        if (st.paused) note(c.yellow(GLYPHS.ring), `still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
+        else note(c.green(GLYPHS.dot), 'resumed');
+      }
     }
   };
   const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive });
@@ -966,6 +996,7 @@ async function start(argv) {
     onAction: (action, detail, fullText) => {
       audit({ kind: 'super', action, what: `${action} ${detail}`, text: fullText });
       logEvent('super', `${action} ${detail}`, fullText && fullText.length > 160 ? fullText.slice(0, 160) + '…' : (fullText || ''));
+      if (action === 'pause' || action === 'resume') refreshHome();
     },
   });
 
