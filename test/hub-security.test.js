@@ -10,7 +10,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { createHub } = require('../lib/hub');
+const { createHub, probeHub } = require('../lib/hub');
 const supLib = require('../lib/supervisor');
 
 const BRIDGE = path.join(__dirname, '..', 'tether.js');
@@ -75,15 +75,15 @@ class Term {
 
 const rpc = (base, p, tok, id, method, params) => httpReq(base, p, { method: 'POST', headers: { Authorization: `Bearer ${tok}` }, json: { jsonrpc: '2.0', id, method, params } });
 const call = (base, p, tok, id, name, args) => rpc(base, p, tok, id, 'tools/call', { name, arguments: args });
-// The newest "next code XXXXX-XXXXX" printed by the hub terminal.
-const nextCode = async (term) => {
+// The rotated approval code, read from the hub's own health endpoint: the terminal never prints it.
+const nextCode = async (home, previous) => {
   const end = Date.now() + 10_000;
   while (Date.now() < end) {
-    const all = [...plain(term.out).matchAll(/next code\s+([A-Z0-9]{5}-[A-Z0-9]{5})/g)];
-    if (all.length) return all[all.length - 1][1];
+    const h = await probeHub(path.join(home, 'hub.json'));
+    if (h && h.health.approvalCode && h.health.approvalCode !== previous) return h.health.approvalCode;
     await sleep(100);
   }
-  throw new Error(`no rotated code:\n${term.out}`);
+  throw new Error('no rotated code');
 };
 
 test('H2: resolveSession matches the exact id only and every registration gets its own nonce', () => {
@@ -135,7 +135,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     assert.match(okPage.text, /session <b>beta<\/b> \(project: <b>beta<\/b>\)/);
 
     const tokShared = await oauthConnect(base, code1, '/mcp');
-    const code2 = await nextCode(hub);
+    const code2 = await nextCode(home, code1);
     const tokBeta = await oauthConnect(base, code2, '/s/beta/mcp');
 
     // H1 / SEP-2567: shared /mcp requires explicit exact `session` on every tool call (except list_sessions).
@@ -201,7 +201,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     assert.ok(plain(worker.out).includes(`${base}/s/beta/mcp`), 'same id is reused');
     const stale = await rpc(base, '/s/beta/mcp', tokBeta, 31, 'ping');
     assert.strictEqual(stale.status, 401, 'the old token must not work against the new registration');
-    const code3 = await nextCode(hub);
+    const code3 = await nextCode(home, code2);
     const tokBeta2 = await oauthConnect(base, code3, '/s/beta/mcp');
     assert.strictEqual((await rpc(base, '/s/beta/mcp', tokBeta2, 32, 'ping')).status, 200);
   } finally {

@@ -21,6 +21,7 @@ const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
+const { createFullscreen } = require('./lib/fullscreen');
 const { checkForUpdate, installRelease } = require('./lib/update');
 const cmdRules = require('./lib/commands');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
@@ -31,7 +32,7 @@ const skillsLib = require('./lib/skills');
 const supervisorLib = require('./lib/supervisor');
 const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
-const { createTheme, GLYPHS, kv, fit } = require('./lib/ui');
+const { createTheme, GLYPHS, kv, fit, keybar } = require('./lib/ui');
 const screen = require('./lib/screen');
 const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
@@ -600,6 +601,7 @@ async function runHubDaemon(settings) {
     getReady: () => tunnelReady,
     getApprovalCode: () => approvalCode,
     getConnections: () => (oauth ? oauth.connections() : []),
+    onRotateCode: () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); return approvalCode; },
   });
 
   const created = createServer({
@@ -718,9 +720,12 @@ async function start(argv) {
   }
   // Created after setup: the wizard reads keys in raw mode and must have the terminal to itself.
   // On a terminal every hotkey is one keystroke (raw mode); piped stdin keeps the old line-based behaviour.
-  const io = process.stdin.isTTY ? createTerminalIO({ onExit: () => process.emit('SIGINT') }) : null;
+  // The running session owns the terminal's alternate screen (lib/fullscreen.js); it stays inline when piped or plain.
+  const fsx = createFullscreen({ onError: (t) => console.log(c.red(t)) });
+  const io = process.stdin.isTTY ? createTerminalIO({ onExit: () => process.emit('SIGINT'), fullscreen: () => fsx.active() }) : null;
   const rl = io ? null : readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  const closeInput = () => { if (io) io.close(); else rl.close(); };
+  // Leaving the alternate screen is the last thing before the process ends: the shell gets its own screen back untouched.
+  const closeInput = () => { if (io) io.close(); else rl.close(); fsx.leave(); home.live = false; };
 
   const auditFile = path.join(STATE_DIR, 'audit.log');
   const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n', () => {});
@@ -734,21 +739,38 @@ async function start(argv) {
   const termRows = () => process.stdout.rows || 24;
   const rowsOfLine = (l) => Math.max(1, Math.ceil(screen.plainLength(l) / cols()));
   const sumRows = (ls) => ls.reduce((n, l) => n + rowsOfLine(l), 0);
-  const home = { live: false, header: [], events: [], trimmed: false };
+  const home = { live: false, header: [], events: [], trimmed: false, parts: { top: [], footer: [] }, open: null };
   const homeRows = () => (home.trimmed ? 0 : sumRows(home.header)) + sumRows(home.events);
   const trimHome = () => {
     while (homeRows() > termRows() - 1 && home.events.length) { home.events.shift(); home.trimmed = true; } // scrolled out of reach
     if (homeRows() > termRows() - 1) home.trimmed = true;
   };
+  // Full screen: events are kept in a list and the whole frame is repainted (changed rows only) through fsx.
+  const paintHome = () => {
+    if (!fsx.active() || !home.live) return;
+    const events = home.open ? [...home.events, home.open] : home.events;
+    fsx.paint(screen.layoutHome({ ...home.parts, events, rows: termRows(), cols: cols() }));
+  };
+  const trackFull = (t) => {
+    let text = String(t);
+    if (text.startsWith('\r\x1b[2K')) { text = text.slice(5); home.open = null; }
+    if (text === '') { /* an open line was cleared */ }
+    else if (text.endsWith('\n')) { home.open = null; for (const l of text.slice(0, -1).split('\n')) home.events.push(l); }
+    else home.open = text;
+    if (home.events.length > 1000) home.events.splice(0, home.events.length - 1000);
+    paintHome();
+  };
   const track = (t) => {
+    if (fsx.active() && home.live) { trackFull(t); return; }
     if (!io || !home.live) return;
     const text = String(t).replace(/^\r\x1b\[2K/, '');
     if (!text.endsWith('\n')) return;
     for (const l of text.slice(0, -1).split('\n')) home.events.push(l);
     trimHome();
   };
-  const write = (t) => { track(t); process.stdout.write(t); };
+  const write = (t) => { track(t); if (!(fsx.active() && home.live)) process.stdout.write(t); };
   const eraseHome = () => {
+    if (fsx.active()) { if (home.live) activity.flush(); home.live = false; fsx.clear(); return; }
     if (!io || !home.live) return;
     activity.flush();
     const n = Math.min(homeRows(), termRows() - 1);
@@ -756,6 +778,7 @@ async function start(argv) {
     home.live = false;
   };
   const restoreHome = () => {
+    if (fsx.active()) { home.live = true; fsx.clear(); paintHome(); return; }
     if (!io || !home.header.length) return;
     home.live = false;
     process.stdout.write(`${[...home.header, ...home.events].join('\n')}\n`);
@@ -777,7 +800,8 @@ async function start(argv) {
   const log = (kind, what, detail) => { audit({ kind, what, detail }); logEvent(kind, what, detail); };
   // Every field in an event can carry text Gemini chose (file names, search terms, error text): strip control characters
   // and escape sequences before it reaches the terminal. The colours are added after, by tether itself.
-  const lineFor = (e) => screen.formatEvent(e, { theme: c, strip: stripControl });
+  // On a terminal an event is one row: cut to the width (ANSI-safe, ellipsis). Full screen repaints re-cut on resize.
+  const lineFor = (e) => { const l = screen.formatEvent(e, { theme: c, strip: stripControl }); return io && !fsx.active() ? fit(l, cols()) : l; };
   attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => {
     // Pause state lives in the header; audit and supervisor subscribers still receive every event.
     if (e.kind === 'log' && e.logKind === 'super' && /^(pause|resume) /.test(e.name) && (io || /^(pause owner pause|resume owner resume)(:|$)/.test(e.name))) return false;
@@ -785,9 +809,15 @@ async function start(argv) {
   } });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
   const rawLog = console.log.bind(console);
-  console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else { track(`${a.join(' ')}\n`); rawLog(...a); } };
+  console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else { track(`${a.join(' ')}\n`); if (!(fsx.active() && home.live)) rawLog(...a); } };
   const say = (lines) => { for (const l of lines) console.log(l); };
-  const note = (glyph, text) => console.log(screen.statusLine(glyph, text));
+  const note = (glyph, text) => { const l = screen.statusLine(glyph, text); console.log(io && !fsx.active() ? fit(l, cols()) : l); };
+  if (io && fsx.enter()) {
+    home.live = true; // the home frame owns the screen from the first line
+    fsx.setRedraw(paintHome);
+    home.parts = { top: [], footer: [keybar([['ctrl+c', 'quit']], { theme: c })] }; // until the header is ready
+    paintHome();
+  }
 
   // Terminal approvals: one question at a time, auto-decline after 2 minutes.
   const queue = [];
@@ -802,7 +832,7 @@ async function start(argv) {
       : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String });
     // On a terminal the prompt replaces the home block and is erased once answered (a one-line result replaces it);
     // other output waits meanwhile. Never truncated: a prompt with a line that would wrap stays in the scrollback.
-    const fits = !!io && shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows();
+    const fits = !!io && (fsx.active() || (shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows()));
     if (fits) eraseHome();
     say(shown);
     stack = modal.open(stack, 'approval');
@@ -813,7 +843,7 @@ async function start(argv) {
   const done = (result) => {
     const a = asking; asking = null; clearTimeout(a.timer);
     stack = modal.close(stack, 'approval');
-    if (a.erase) { process.stdout.write(`\x1b[${a.erase}A\x1b[0J`); restoreHome(); }
+    if (a.erase) { if (!fsx.active()) process.stdout.write(`\x1b[${a.erase}A\x1b[0J`); restoreHome(); }
     holding = false;
     audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
     const ok = a.cmd ? result !== 'deny' : !!result;
@@ -829,6 +859,7 @@ async function start(argv) {
   let onActiveChanged = () => {};
   let linked = false; // an app approved or connected during this run
   let conn = () => ({ url: '', dedicatedUrl: '', code: '', known: [], first: true }); // set per run mode
+  let rotateCode = async () => {}; // set per run mode: standalone rotates here, a worker asks the hub
   let hubText = '';
   let extraRows = [];
 
@@ -862,7 +893,12 @@ async function start(argv) {
     }
     return lines;
   };
+  const headerParts = () => {
+    const p = screen.renderHeaderParts(currentModel(), c);
+    return { top: p.top, footer: p.status ? [p.status, p.keybar] : [p.keybar] };
+  };
   const printHeader = () => {
+    if (fsx.active()) { home.parts = headerParts(); paintHome(); return; }
     const lines = headerLines();
     home.live = false;
     say(lines);
@@ -873,10 +909,11 @@ async function start(argv) {
     if (io) trimHome();
   };
   const refreshHome = () => {
-    if (!io || !home.header.length) return;
+    if (!io || (!home.header.length && !home.parts.top.length)) return;
     if (holding) { homeRefreshPending = true; return; }
     homeRefreshPending = false;
     activity.flush();
+    if (fsx.active()) { home.parts = headerParts(); paintHome(); return; }
     const header = headerLines();
     const events = home.events.slice();
     let first = 0;
@@ -944,13 +981,17 @@ async function start(argv) {
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
   const showConnect = async () => {
-    const lines = screen.renderConnect(connectModel(), c);
-    if (!io) { say(lines); return false; }
+    const draw = () => screen.renderConnect(connectModel(), c);
+    if (!io) { say(draw()); return false; }
     let back = false;
-    await withOverlay('connect', () => io.showOverlay(lines, {
+    await withOverlay('connect', () => io.showOverlay(draw(), {
       closeKeys: ['escape', 'enter'],
-      onKey: (_, key = {}) => {
+      onKey: async (str, key = {}) => {
         if (key.name === 'escape') back = true;
+        if (!key.ctrl && !key.meta && String(str).toLowerCase() === 'r') {
+          try { await rotateCode(); return draw(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); }
+        }
+        return null;
       },
     }));
     return back;
@@ -1164,6 +1205,8 @@ async function start(argv) {
       connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
     };
     conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, dedicatedUrl: reg.sessionUrl || '', code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
+    // The hub owns the code: ask it for a new one; the answer (and the hub's event) update this copy.
+    rotateCode = async () => { hubState.approvalCode = await hubLib.rotateApprovalCode(curHub.desc); refreshHome(); };
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
     if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'chat url' : 'dedicated', reg.sessionUrl]];
 
@@ -1209,7 +1252,12 @@ async function start(argv) {
           } else if (ev.type === 'approved') {
             if (ev.nextCode) hubState.approvalCode = ev.nextCode;
             linked = true;
-            note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved  ${c.dim(`next code ${hubState.approvalCode}`)}`);
+            note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved`);
+            refreshHome();
+          } else if (ev.type === 'code-rotated') {
+            if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
+            note(c.green(GLYPHS.ok), 'code refreshed');
+            refreshHome();
           } else if (ev.type === 'active') {
             linked = true;
             note(c.green(GLYPHS.dot), `${stripControl(ev.clientName || 'App')} connected`);
@@ -1285,7 +1333,7 @@ async function start(argv) {
     approvalCode: () => approvalCode,
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',
-    onApproved: (name) => { approvalCode = newApprovalCode(); linked = true; note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved  ${c.dim(`next code ${approvalCode}`)}`); },
+    onApproved: (name) => { approvalCode = newApprovalCode(); linked = true; note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved`); refreshHome(); },
     onSignedOut: (name) => note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`),
     // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
     // Gemini sent nothing. Turn off with "activity": false in the config.
@@ -1305,6 +1353,7 @@ async function start(argv) {
   if (!settings.only) registry.watch();
 
   conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, dedicatedUrl: '', code: approvalCode, known: oauth.connections(), first: true });
+  rotateCode = async () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); note(c.green(GLYPHS.ok), 'code refreshed'); refreshHome(); };
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);

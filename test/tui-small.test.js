@@ -27,7 +27,7 @@ async function session(cols = COLS, rows = ROWS) {
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, LOOPBACK, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port, tunnel: 'none', updateCheck: false, sandbox: 'off', projects }));
   const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], {
-    cwd: projects['proj-00'], env: { ...process.env, TETHER_HOME: home, FAKE_TTY_ROWS: String(rows), FAKE_TTY_COLUMNS: String(cols) }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: projects['proj-00'], env: { ...process.env, TETHER_ALTSCREEN: '0', TETHER_HOME: home, FAKE_TTY_ROWS: String(rows), FAKE_TTY_COLUMNS: String(cols) }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   const vs = new VScreen({ rows, columns: cols });
   let text = '';

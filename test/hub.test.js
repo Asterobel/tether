@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { orderProjectsForList } = require('../lib/config');
+const { probeHub } = require('../lib/hub');
 
 const BRIDGE = path.join(__dirname, '..', 'tether.js');
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
@@ -138,13 +139,14 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
     const tokShared = await oauthConnect(base, code1, '/mcp');
     // Read rotated approval code from Terminal 1 stdout for Chat 2 on /s/beta/mcp
     let code2 = null;
-    const dlCode2 = Date.now() + 3000;
+    const dlCode2 = Date.now() + 5000;
     while (Date.now() < dlCode2) {
-      const m = /next code\s+([A-Z0-9-]+)/i.exec(plain(hubOut));
-      if (m) { code2 = m[1]; break; }
+      const h = await probeHub(path.join(home, 'hub.json'));
+      if (h && h.health.approvalCode && h.health.approvalCode !== code1) { code2 = h.health.approvalCode; break; }
       await new Promise((r) => setTimeout(r, 50));
     }
-    assert.ok(code2, `Terminal 1 did not print rotated code:\n${hubOut}`);
+    assert.ok(code2, 'the hub did not rotate the code');
+    assert.ok(!plain(hubOut).includes(code2), 'the rotated code is never printed');
     const tokBeta = await oauthConnect(base, code2, '/s/beta/mcp');
 
     // RFC 8707 resource binding: token for /mcp must be rejected on /s/beta/mcp and vice versa

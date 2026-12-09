@@ -6,6 +6,7 @@ class VScreen {
     this.rows = rows; this.columns = columns;
     this.scrollback = []; this.grid = Array.from({ length: rows }, () => ''); this.r = 0; this.c = 0;
     this.maxWidth = 0; this.tooWide = [];
+    this.alt = false; this.enters = 0; this.leaves = 0; this.saved = null; this.cursorHidden = false;
   }
   write(s) {
     s = String(s);
@@ -24,10 +25,26 @@ class VScreen {
   }
   csi(params, final) {
     const n = Number(params.split(';')[0]) || 0;
+    if (params.startsWith('?')) return this.mode(params.slice(1), final);
+    if (final === 'H' || final === 'f') { this.r = Math.min(this.rows - 1, Math.max(0, (n || 1) - 1)); this.c = Math.max(0, (Number(params.split(';')[1]) || 1) - 1); return; }
     if (final === 'A') this.r = Math.max(0, this.r - (n || 1)); // clamps at the top row: the cause of stacked blocks
     else if (final === 'B') this.r = Math.min(this.rows - 1, this.r + (n || 1));
     else if (final === 'J') { if (n === 0 || params === '') { this.grid[this.r] = this.grid[this.r].slice(0, this.c); for (let k = this.r + 1; k < this.rows; k++) this.grid[k] = ''; } else if (n === 2) this.grid = this.grid.map(() => ''); }
     else if (final === 'K') { if (n === 2) this.grid[this.r] = ''; else this.grid[this.r] = this.grid[this.r].slice(0, this.c); }
+  }
+  /** Private modes: 1049 is the alternate screen (the main screen is saved and restored untouched), 25 the cursor. */
+  mode(param, final) {
+    const on = final === 'h';
+    if (param === '1049') {
+      if (on && !this.alt) {
+        this.enters++; this.alt = true;
+        this.saved = { grid: this.grid, scrollback: this.scrollback, r: this.r, c: this.c };
+        this.grid = Array.from({ length: this.rows }, () => ''); this.scrollback = []; this.r = 0; this.c = 0;
+      } else if (!on && this.alt) {
+        this.leaves++; this.alt = false;
+        ({ grid: this.grid, scrollback: this.scrollback, r: this.r, c: this.c } = this.saved); this.saved = null;
+      }
+    } else if (param === '25') this.cursorHidden = !on;
   }
   put(ch) {
     if (this.c >= this.columns) { this.tooWide.push(this.grid[this.r]); this.newline(); }

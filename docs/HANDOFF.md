@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.15.7.
+Last updated: 2026-12-09, at 0.16.0 plus unreleased 0.17.0 work.
 
 0.15.7 adds a connect submenu opened from help with reliable Esc/Enter navigation in both hub-worker and standalone modes, and restores dim timestamps/durations plus per-event accent colours.
 
@@ -65,6 +65,7 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 
 ## History (by version)
 
+- **0.17.0 (unreleased, branch fullscreen-ui)**: tether runs on the terminal's alternate screen (`lib/fullscreen.js` is the only owner: enter once, leave once on quit, signals, thrown errors and `process.exit`; errors printed while it is up are repeated after leaving). Home is a repainted frame: header on top, activity in the middle, key bar on the last row; events are cut to the width, also after a resize. Never used when piped, NO_COLOR, TERM=dumb or `TETHER_ALTSCREEN=0` (tui-small tests use that to keep covering the inline path); setup, the update prompt and one-shot subcommands stay inline. Chooser and folder picker: `↑ N · ↓ M more` moved onto the title line, exactly one blank line before the key bar, same height at every scroll position. Connect screen: `r` makes a new approval code (standalone rotates locally, a worker asks the hub via `POST /approval-code/rotate`, old code dead at once). The approval code no longer appears in the activity feed (tests read the hub's rotated code from its health endpoint). Unverified on real terminals: VS Code terminal, Git Bash mintty, resize in a live window.
 - **0.16.0**: `supervisor_inbox` takes `wait_s` (default 45, cap 50, under Gemini's 60 s tool timeout) so one owner-started Gemini turn works through queued supervisor work: it returns at once when work is waiting, else waits for a note, answer, pause, stop, shutdown or client abort. Every result ends with the next step for Gemini. `tether supervise send --stop` ends the loop; work delivered with a stop note is still returned as work first. Empty waits fold into one activity line. Gemini scheduled actions were tried and dropped (no effort setting, so not Neon High). Unmeasured: max tool calls per Gemini turn.
 
 - **0.15.7 fix**: package.json restored without a BOM; the dead connect-steps path removed; the Connect screen keeps the quick-tunnel hint and shows revoke only once an app is known.

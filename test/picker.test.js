@@ -126,7 +126,7 @@ test('picker: a long list scrolls inside a fixed window', async () => {
   assert.match(t.text(), /\u2193 31 more/);
   for (let i = 0; i < 15; i++) t.input.write('j');
   await tick();
-  assert.match(t.text(), /\u2191 6 more[\s\S]*\u2193 25 more/);
+  assert.match(t.text(), /\u2191 6 \u00b7 \u2193 25 more/);
   t.input.write('q');
   await p;
 });
