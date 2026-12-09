@@ -65,6 +65,10 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 
 ## History (by version)
 
+- **0.16.0**: `supervisor_inbox` takes `wait_s` (default 45, cap 50, under Gemini's 60 s tool timeout) so one owner-started Gemini turn works through queued supervisor work: it returns at once when work is waiting, else waits for a note, answer, pause, stop, shutdown or client abort. Every result ends with the next step for Gemini. `tether supervise send --stop` ends the loop; work delivered with a stop note is still returned as work first. Empty waits fold into one activity line. Gemini scheduled actions were tried and dropped (no effort setting, so not Neon High). Unmeasured: max tool calls per Gemini turn.
+
+- **0.15.7 fix**: package.json restored without a BOM; the dead connect-steps path removed; the Connect screen keeps the quick-tunnel hint and shows revoke only once an app is known.
+
 - **0.15.7**: The `c` connect submenu is reachable only from help; a bare `c` on the home screen does nothing. It reads the initialized per-mode connection model instead of reaching into later block-scoped hub or standalone variables. Hub workers show their dedicated session URL; standalone mode shows the shared URL. The code row is bold cyan, matching the header. Fake-TTY tests cover bare `c`, `h` → `c` → Enter, and `h` → `c` → Esc → Esc in both modes, including exact home-screen restoration. Event lines dim clocks and durations, with cyan reads/summaries/auth, green writes/git/tasks, magenta supervisor lines and yellow blocks/errors; plain `stamp()` and `NO_COLOR`/`TERM=dumb`/non-TTY output stay unstyled.
 
 - **0.15.3**: Pause/resume refreshes the live home region instead of appending headers and duplicate event lines. Running uses steady green `●`; paused uses steady yellow `⏸` with a plain `paused` status and only the `r resume` hint. Supervisor changes defer redraw while an overlay owns the screen. Audit records and supervisor events remain intact; piped owner commands print one status line. Regression tests replay repeated toggles and remote pauses into small virtual terminals.

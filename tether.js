@@ -447,9 +447,9 @@ async function resolveSupervisorDescriptor(sessionRef) {
 
 async function runSuperviseCli(args) {
   const [sub, ...rest] = args;
-  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send <text> | answer <id> <text> | pause [reason] | resume | status> [--session <id>]';
+  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send [--stop] <text> | answer <id> <text> | pause [reason] | resume | status> [--session <id>]';
   if (!sub || sub === 'help' || sub === '--help') { console.log(usage); return; }
-  const flagSpec = { '--session': 'value', '--sender': 'value', '--since': 'value', '--all': 'bool', '--json': 'bool' };
+  const flagSpec = { '--session': 'value', '--sender': 'value', '--since': 'value', '--all': 'bool', '--json': 'bool', '--stop': 'bool' };
   const f = takeFlags(rest, flagSpec);
   const desc = await resolveSupervisorDescriptor(f.session || null);
 
@@ -471,8 +471,8 @@ async function runSuperviseCli(args) {
   }
   if (sub === 'send') {
     const text = f._.join(' ').trim();
-    if (!text) fail('Usage: tether supervise send <text> [--session <id>]');
-    const r = await req({ method: 'POST', path: '/message', body: { text, sender: f.sender || 'supervisor' } });
+    if (!text && !f.stop) fail('Usage: tether supervise send [--stop] <text> [--session <id>]');
+    const r = await req({ method: 'POST', path: '/message', body: { text, stop: f.stop === true, sender: f.sender || 'supervisor' } });
     if (r.status !== 201 || !r.json) fail(`Supervisor refused send (${r.status}): ${(r.json && r.json.error) || r.text}`);
     console.log(`Queued ${r.json.id} (${r.json.unread} unread).`);
     return;
@@ -824,6 +824,7 @@ async function start(argv) {
     a.resolve(result); askNext();
   };
   let supervisor = null;
+  const idleWait = (name) => name === 'supervisor_inbox' && !!supervisor && supervisor.takeIdleWait(); // an empty wait folds into one activity line
   let started = false;
   let onActiveChanged = () => {};
   let linked = false; // an app approved or connected during this run
@@ -1126,7 +1127,7 @@ async function start(argv) {
       mcp,
       onCall: ({ name, project, target, ms, error }) => {
         if (project) recordProjectUsage(project, usageFile);
-        activity.publish({ name, project, target, ms, error });
+        activity.publish({ name, project, target, ms, error, idle: idleWait(name) });
       },
     });
     const wInfo = await workerServer.listen();
@@ -1288,7 +1289,7 @@ async function start(argv) {
     onSignedOut: (name) => note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`),
     // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
     // Gemini sent nothing. Turn off with "activity": false in the config.
-    onCall: ({ name, project, target, ms, error }) => activity.publish({ name, project, target, ms, error }),
+    onCall: ({ name, project, target, ms, error }) => activity.publish({ name, project, target, ms, error, idle: idleWait(name) }),
     onActive: (name) => { linked = true; note(c.green(GLYPHS.dot), `${stripControl(name)} connected`); },
   });
 

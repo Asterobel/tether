@@ -305,7 +305,7 @@ test('P6: the scan bites: each laundering trick is detected in a mutated copy', 
 });
 
 test('P6: the supervisor receives only the narrow interface; any other key is refused', () => {
-  assert.deepStrictEqual([...sup.SUPERVISOR_INTERFACE_KEYS].sort(), ['activity', 'getContext', 'now', 'onAction', 'stateFile']);
+  assert.deepStrictEqual([...sup.SUPERVISOR_INTERFACE_KEYS].sort(), ['activity', 'clearTimer', 'getContext', 'now', 'onAction', 'setTimer', 'stateFile']);
   assert.deepStrictEqual([...sup.ACTIVITY_INTERFACE_KEYS].sort(), ['recent', 'subscribe']);
   assert.doesNotThrow(() => sup.createSupervisor({ stateFile: null, activity: null, onAction() {}, getContext() { return {}; }, now: Date.now }));
   for (const extra of ['approve', 'approveCommand', 'oauth', 'config', 'tools', 'registry', 'hub']) {
