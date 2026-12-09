@@ -5,8 +5,10 @@ const movedSettings = require('./lib/migrate').migrateStateDir();
 // tether: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
 // tunnel. Run `tether help`.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const readline = require('readline');
+const { spawn } = require('child_process');
 const {
   loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug,
   readProjectUsage, recordProjectUsage, orderProjectsForList,
@@ -57,8 +59,8 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
   tether revoke                   Sign out every connected app (they must approve again)
 
-Start options: --project <name|folder> (repeatable: share only these), --read-only, --port <n>, --tunnel <kind>,
-               --public-url <url>, --config <file>
+Start options: --project <name|folder> (repeatable: share only these), --read-only, --session <id>, --isolated,
+               --port <n>, --tunnel <kind>, --public-url <url>, --config <file>
 Changes made with add/remove apply to a running tether immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
 
 const c = { dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m`, magenta: (s) => `\x1b[35m${s}\x1b[0m` };
@@ -187,7 +189,11 @@ function commands(cmd, args, file) {
         if (liveSessions.length) {
           console.log(c.dim('open sessions:'));
           for (const s of liveSessions) {
-            console.log(`  ${c.green('●')} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.url ? c.dim(`  ${s.url}`) : ''}${s.local ? c.dim('  (hub)') : c.dim('  (worker)')}`);
+            const flags = [];
+            if (s.readOnly) flags.push('read-only');
+            if (s.isolated) flags.push('isolated');
+            const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
+            console.log(`  ${c.green('●')} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.folder && s.folder !== s.project ? c.dim(`  [${s.folder}]`) : ''}${tag}${s.url ? c.dim(`  ${s.url}`) : ''}`);
           }
         }
         for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
@@ -204,7 +210,11 @@ function commands(cmd, args, file) {
           return;
         }
         for (const s of probed.health.sessions) {
-          console.log(`${c.green('●')} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}  pid=${s.pid}${s.url ? `  ${s.url}` : ''}${s.local ? c.dim('  (hub)') : c.dim('  (worker)')}`);
+          const flags = [];
+          if (s.readOnly) flags.push('read-only');
+          if (s.isolated) flags.push('isolated');
+          const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
+          console.log(`${c.green('●')} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}${s.folder ? `  folder=${s.folder}` : ''}  pid=${s.pid}${tag}${s.url ? `  ${s.url}` : ''}`);
         }
       })();
     }
@@ -370,11 +380,12 @@ function commands(cmd, args, file) {
 }
 
 async function resolveSupervisorDescriptor(sessionRef) {
+  const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
+  const list = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
   if (sessionRef) {
-    const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
-    const list = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
     const low = String(sessionRef).toLowerCase();
-    const hit = list.find((s) => s.id.toLowerCase() === low || (s.project && s.project.toLowerCase() === low));
+    const hit = list.find((s) => s.id === sessionRef)
+      || list.find((s) => s.id.toLowerCase() === low || (s.project && s.project.toLowerCase() === low));
     if (hit && hit.supervisorFile) {
       const d = supervisorLib.readDescriptor(hit.supervisorFile);
       if (d) return d;
@@ -382,6 +393,21 @@ async function resolveSupervisorDescriptor(sessionRef) {
     const direct = supervisorLib.readDescriptor(path.join(STATE_DIR, `supervisor-${hubLib.sanitizeSessionId(sessionRef)}.json`));
     if (direct) return direct;
     fail(`No running tether supervisor found for session "${sessionRef}". Run: tether sessions`);
+  }
+  const withSup = list.filter((s) => s.supervisorFile);
+  if (withSup.length === 1) {
+    const d = supervisorLib.readDescriptor(withSup[0].supervisorFile);
+    if (d) return d;
+  } else if (withSup.length > 1) {
+    const here = path.resolve(process.cwd()).toLowerCase();
+    const byCwd = withSup.filter((s) => s.cwd && path.resolve(s.cwd).toLowerCase() === here);
+    if (byCwd.length === 1) {
+      const d = supervisorLib.readDescriptor(byCwd[0].supervisorFile);
+      if (d) return d;
+    }
+    const def = supervisorLib.readDescriptor(path.join(STATE_DIR, 'supervisor.json'));
+    if (def && hubLib.isPidAlive(def.pid)) return def;
+    fail(`Multiple tether sessions are open (${withSup.map((s) => s.id).join(', ')}). Pass --session <id>.`);
   }
   const desc = supervisorLib.readDescriptor(path.join(STATE_DIR, 'supervisor.json'));
   if (!desc) fail('Tether is not running (or supervision is disabled with "supervisor": false). Start tether first.');
@@ -479,10 +505,138 @@ function ask(rl, question) {
   return new Promise((resolve, reject) => q.waiters.push({ resolve, reject }));
 }
 
+/**
+ * Hidden detached router daemon (`tether --hub-daemon`): owns port 8787, OAuth, `/mcp` + `/s/<id>/mcp` routing,
+ * `hub.json`, and the tunnel. Has no workspace of its own; every terminal attaches as an equal worker over loopback.
+ * Auto-exits after a short grace period once the last worker closes (or all worker PIDs die).
+ */
+async function runHubDaemon(settings) {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  const errFile = path.join(STATE_DIR, 'hub-daemon.err');
+  const writeErr = (msg) => { try { fs.writeFileSync(errFile, String(msg) + '\n', { mode: 0o600 }); } catch {} };
+  try { fs.rmSync(errFile, { force: true }); } catch {}
+
+  if (defaultSandbox().active(settings)) {
+    try {
+      await defaultSandbox().protectSelf();
+      supervisorLib.setPrivateJsonProtector(defaultSandbox().descriptorProtector());
+    } catch {}
+  }
+
+  const auditFile = path.join(STATE_DIR, 'audit.log');
+  const audit = (entry) => fs.appendFile(auditFile, JSON.stringify({ t: new Date().toISOString(), daemon: true, ...entry }) + '\n', () => {});
+  const log = (kind, what, detail) => audit({ kind, what, detail });
+  const usageFile = path.join(STATE_DIR, 'usage.json');
+  const hubFile = path.join(STATE_DIR, 'hub.json');
+
+  const registry = createRegistry(settings);
+  let approvalCode = newApprovalCode();
+  let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
+  let tunnelReady = false;
+  let tunnel = null;
+  let stopping = false;
+  let server = null;
+  let oauth = null;
+
+  const envGrace = process.env.TETHER_HUB_GRACE_MS !== undefined ? Number(process.env.TETHER_HUB_GRACE_MS) : NaN;
+  const graceMs = Number.isFinite(envGrace) && envGrace >= 0 ? envGrace : (settings.tunnel === 'none' ? 250 : 10_000);
+  const sweepMs = settings.tunnel === 'none' ? 250 : 2000;
+
+  async function shutdown(code = 0) {
+    if (stopping) return;
+    stopping = true;
+    audit({ kind: 'hub', what: 'daemon stopping', detail: `code=${code}` });
+    if (tunnel) { try { tunnel.stop(); } catch {} }
+    registry.stop();
+    await hub.close();
+    if (server) { try { server.close(); } catch {} }
+    setTimeout(() => process.exit(code), 250).unref();
+  }
+
+  const hub = hubLib.createHub({
+    hubFile,
+    mainPort: settings.port,
+    daemon: true,
+    stateDir: STATE_DIR,
+    graceMs,
+    startupGraceMs: 20_000,
+    sweepMs,
+    onEmpty: () => shutdown(0),
+    getPublicUrl: () => publicUrl || `http://127.0.0.1:${settings.port}`,
+    getReady: () => tunnelReady,
+    getApprovalCode: () => approvalCode,
+    getConnections: () => (oauth ? oauth.connections() : []),
+  });
+
+  const created = createServer({
+    config: settings,
+    registry,
+    log,
+    approve: async () => false,
+    supervisor: null,
+    hub,
+    onUsage: (proj) => recordProjectUsage(proj, usageFile),
+    stateFile: path.join(STATE_DIR, 'oauth.json'),
+    requestLog: path.join(STATE_DIR, 'requests.log'),
+    approvalCode: () => approvalCode,
+    getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
+    allowLoopbackRedirects: settings.tunnel === 'none',
+    onApproved: (name) => {
+      approvalCode = newApprovalCode();
+      hub.emitEvent({ type: 'approved', clientName: name || 'App', nextCode: approvalCode });
+    },
+    onSignedOut: (name) => hub.emitEvent({ type: 'signed-out', clientName: name || 'App' }),
+    onActive: (name, sid) => hub.emitEvent({ type: 'active', clientName: name || 'App', sessionId: sid || null }),
+  });
+  server = created.server;
+  oauth = created.oauth;
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(settings.port, '127.0.0.1', () => { server.removeListener('error', reject); resolve(); });
+    });
+  } catch (e) {
+    writeErr(e.code === 'EADDRINUSE' ? `Port ${settings.port} is busy. Is tether already running? (or use --port)` : `Cannot listen on 127.0.0.1:${settings.port}: ${e.message}`);
+    process.exit(2);
+  }
+
+  await hub.listen(0);
+  registry.watch();
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+
+  function ready(url) {
+    publicUrl = url;
+    tunnelReady = true;
+    oauth.useIssuer(publicUrl);
+    hub.writeDescriptor();
+    hub.emitEvent({ type: 'ready', publicUrl, approvalCode, connections: oauth.connections() });
+  }
+
+  if (settings.tunnel === 'none') {
+    ready(publicUrl);
+    return;
+  }
+  try {
+    tunnel = await startTunnel(settings, {
+      onReady: ready,
+      onInfo: (text) => hub.emitEvent({ type: 'tunnel-info', text }),
+      onExit: (message) => { hub.emitEvent({ type: 'tunnel-exit', message }); shutdown(1); },
+      audit,
+    });
+  } catch (e) {
+    writeErr(e.message);
+    hub.emitEvent({ type: 'tunnel-exit', message: e.message });
+    await shutdown(1);
+  }
+}
+
 async function start(argv) {
   let settings;
   try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
   if (settings.help) { console.log(HELP); return; }
+  if (settings.hubDaemon) { await runHubDaemon(settings); return; }
 
   // Offer a newer release before starting. Interactive terminals only; quiet when offline or unreachable.
   if (process.stdin.isTTY && settings.updateCheck !== false) {
@@ -645,17 +799,73 @@ async function start(argv) {
     },
   });
 
-  // Multi-session routing: if a tether hub is already running for this port/config, attach as a worker session
-  // over loopback so the owner can open multiple terminals across projects without extra subdomains or tunnels.
+  // Multi-session routing: with hub enabled (default), a hidden detached router daemon (`--hub-daemon`) owns the
+  // tunnel, port 8787, OAuth and `hub.json`, and every terminal attaches as an equal worker over loopback. Closing the
+  // first terminal causes zero downtime for other terminals, and the daemon auto-exits after the last terminal closes.
   const explicitPort = argv.includes('--port');
-  const hubEnabled = settings.hub !== false; // default on; "hub": false means no hub listener, no hub.json, and a second terminal is refused as before 0.12
-  const probedHub = hubEnabled ? await hubLib.probeHub(hubFile) : null;
-  const attachAsWorker = !!(probedHub && (!explicitPort || probedHub.desc.mainPort === settings.port));
+  const hubEnabled = settings.hub !== false; // default on; "hub": false means no hub daemon, no hub.json, and a second terminal is refused as before 0.12
+  const hubLockFile = path.join(STATE_DIR, 'hub.lock');
+  const hubErrFile = path.join(STATE_DIR, 'hub-daemon.err');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  if (attachAsWorker) {
-    const tools = createWorkspace({ settings, approve, approveCommand, log, registry, supervisor });
+  async function ensureHubDaemon() {
+    let probed = await hubLib.probeHub(hubFile);
+    if (probed) return probed;
+    let locked = hubLib.acquireHubLock(hubLockFile);
+    let spawnedPid = 0;
+    try {
+      if (locked) {
+        probed = await hubLib.probeHub(hubFile);
+        if (probed) return probed;
+        try { fs.rmSync(hubErrFile, { force: true }); } catch {}
+        const dArgs = [__filename, '--hub-daemon', '--config', settings.configFile, '--port', String(settings.port), '--tunnel', settings.tunnel];
+        if (settings.publicUrl) dArgs.push('--public-url', settings.publicUrl);
+        // windowsHide + detached + stdio: 'ignore' guarantees Windows never flashes a console window.
+        const child = spawn(process.execPath, dArgs, {
+          cwd: os.tmpdir(),
+          env: process.env,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        spawnedPid = child.pid || 0;
+        child.unref();
+      }
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        probed = await hubLib.probeHub(hubFile);
+        if (probed) return probed;
+        if (spawnedPid && !hubLib.isPidAlive(spawnedPid)) {
+          let errText = '';
+          try { errText = fs.readFileSync(hubErrFile, 'utf8').trim(); } catch {}
+          throw new Error(errText || 'Tether hub daemon exited before starting.');
+        }
+        await sleep(60);
+      }
+      let errText = '';
+      try { errText = fs.readFileSync(hubErrFile, 'utf8').trim(); } catch {}
+      throw new Error(errText || 'Timed out waiting for the tether hub daemon to start.');
+    } finally {
+      if (locked) hubLib.releaseHubLock(hubLockFile);
+    }
+  }
+
+  const initialProbe = hubEnabled ? await hubLib.probeHub(hubFile) : null;
+  const useHubDaemon = hubEnabled && !(explicitPort && initialProbe && initialProbe.desc.mainPort !== settings.port);
+
+  if (useHubDaemon) {
+    let curHub;
+    try { curHub = initialProbe || await ensureHubDaemon(); }
+    catch (e) { fail(e.message); }
+
+    let liveSessions = [];
+    const tools = createWorkspace({
+      settings, approve, approveCommand, log, registry, supervisor,
+      extraActiveProjects: () => new Set(liveSessions.filter((s) => s.id !== sessionId && s.project).map((s) => s.project.toLowerCase())),
+      getSessions: () => liveSessions,
+    });
     accessOf = tools.accessOf;
-    const hubPublicUrl = (probedHub.health && probedHub.health.publicUrl) || probedHub.desc.publicUrl || `http://127.0.0.1:${probedHub.desc.mainPort}`;
+    let hubPublicUrl = (curHub.health && curHub.health.publicUrl) || curHub.desc.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`;
     const appName = settings.appName || defaultAppName(hubPublicUrl);
     const serverInfo = { name: slug(appName).toLowerCase(), title: appName, version: VERSION };
     const mcp = createMcp({ tools, serverInfo, supervisor });
@@ -667,45 +877,169 @@ async function start(argv) {
       },
     });
     const wInfo = await workerServer.listen();
-    const reg = await hubLib.registerWithHub(probedHub.desc, {
-      requestedId: registry.current().active || path.basename(settings.cwd),
+    const folderName = path.basename(settings.cwd);
+    const reg = await hubLib.registerWithHub(curHub.desc, {
+      requestedId: settings.session || registry.current().active || folderName,
       project: registry.current().active || null,
+      folder: folderName,
       cwd: settings.cwd,
       pid: process.pid,
+      readOnly: !!settings.readOnly,
+      isolated: !!settings.isolated,
       port: wInfo.port,
       token: wInfo.token,
     });
     sessionId = reg.id;
+    liveSessions = Array.isArray(reg.sessions) ? reg.sessions : [];
+    const isFirstSession = liveSessions.length <= 1;
+
     let supFile = null;
     if (supervisorEnabled) {
-      supFile = path.join(STATE_DIR, `supervisor-${sessionId}.json`);
+      const defaultSup = path.join(STATE_DIR, 'supervisor.json');
+      const curSup = supervisorLib.readDescriptor(defaultSup);
+      supFile = (!curSup || !hubLib.isPidAlive(curSup.pid)) ? defaultSup : path.join(STATE_DIR, `supervisor-${sessionId}.json`);
       await supervisor.listen(0, supFile);
-      await hubLib.updateHubSession(probedHub.desc, sessionId, { supervisorFile: supFile });
+      await hubLib.updateHubSession(curHub.desc, sessionId, { supervisorFile: supFile });
     }
-    onActiveChanged = (activeName) => { hubLib.updateHubSession(probedHub.desc, sessionId, { project: activeName || '' }); };
+    onActiveChanged = (activeName) => { hubLib.updateHubSession(curHub.desc, sessionId, { project: activeName || '' }); };
 
-    console.log(`${c.bold('tether')} ${VERSION} ${c.cyan(`(session "${sessionId}", routed through hub pid ${probedHub.desc.pid})`)}`);
+    const hubState = {
+      publicUrl: reg.publicUrl || hubPublicUrl,
+      ready: !!reg.ready,
+      approvalCode: reg.approvalCode || (curHub.health && curHub.health.approvalCode) || '',
+      connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
+    };
+    const showSteps = () => {
+      for (const line of banner.addSteps({ publicUrl: hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`, code: hubState.approvalCode, tunnel: settings.tunnel, known: hubState.connections, c })) console.log(line);
+    };
+    steps = showSteps;
+
+    console.log(`${c.bold('tether')} ${VERSION} ${c.cyan(`(session "${sessionId}")`)}`);
+    if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
     showProjects(registry.current().projects, registry.current().errors);
     started = true;
     if (!settings.only) registry.watch();
-    if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only; tether supervise --session ${sessionId} ...)`);
-    console.log(`  settings   ${settings.configFile}`);
-    console.log(`  audit log  ${auditFile}`);
-    if (reg.sessionUrl) {
-      console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub (no extra subdomain or tunnel needed).`);
-      console.log(`  Dedicated chat URL: ${c.bold(reg.sessionUrl)}`);
-      console.log(c.dim('  Only this URL reaches this terminal; the shared /mcp link is served by the hub terminal alone.'));
-    } else {
-      console.log(`\n${c.bold(c.green('Ready.'))} Attached to the running tether hub as session "${sessionId}".`);
+    {
+      const live = readConfigFile(settings.configFile);
+      const mode = live.mode || 'ask';
+      console.log(`  approvals mode ${mode === 'auto' ? c.yellow('auto (nothing is asked)') : 'ask'}  ${c.dim(describe(resolvePolicy({ mode, approvals: live.approvals, approveTasks: live.approveTasks })))}`);
+      const policy = resolvePolicy({ mode: live.mode, approvals: live.approvals, approveTasks: live.approveTasks });
+      const sb = defaultSandbox();
+      const on = sb.active(settings);
+      console.log(`  command   ${commandPolicyLabel(policy.command, on)}`);
+      console.log(`  sandbox   ${!sb.supported() ? 'Windows-only for now (commands run without one on this system)' : on ? 'on (commands can write only inside the project and a private temp folder)' : 'off ("sandbox": "off")'}`);
     }
-    console.log(c.dim('Type p to pause / r to resume. Press Ctrl+C to close this session.\n'));
+    if (supervisorEnabled) console.log(`  supervisor 127.0.0.1:${supervisor.port} (this PC only)`);
+    console.log(`  settings  ${settings.configFile}`);
+    console.log(`  audit log ${auditFile}`);
+    console.log(`  listening http://127.0.0.1:${curHub.desc.mainPort} (hub daemon pid ${curHub.desc.pid})\n`);
+
+    let bannerShown = false;
+    const printReady = () => {
+      if (bannerShown) return;
+      bannerShown = true;
+      if (isFirstSession) {
+        if (banner.needsFullSteps(hubState.connections)) {
+          console.log(c.bold(c.green('Ready.')) + ' Not connected yet.\n');
+          showSteps();
+        } else {
+          console.log(c.bold(c.green('Ready.')) + banner.readyLine(hubState.connections).slice('Ready.'.length));
+        }
+        console.log(`  session   ${c.bold(sessionId)}  ${c.dim(`(pass session: "${sessionId}" on your Gemini app)`)}`);
+      } else {
+        console.log(`${c.bold(c.green('Ready.'))} Attached to the running tether hub as session ${c.bold(sessionId)}.`);
+        if (settings.isolated) {
+          if (reg.sessionUrl) console.log(`  Dedicated chat URL: ${c.bold(reg.sessionUrl)}`);
+          console.log(c.dim('  Isolated (--isolated): shared /mcp refuses this session; only the dedicated URL reaches it.'));
+        } else {
+          console.log(`  Same Gemini app — pass ${c.bold(`session: "${sessionId}"`)} (or call list_sessions).`);
+          if (reg.sessionUrl) console.log(c.dim(`  Dedicated URL (optional): ${reg.sessionUrl}`));
+        }
+      }
+      console.log(c.dim('Type p to pause / r to resume. Press Ctrl+C to close this session.\n'));
+    };
+
+    if (hubState.ready) printReady();
+    else if (settings.tunnel !== 'none') console.log(c.dim(`Starting the ${settings.tunnel} tunnel…`));
 
     let stopping = false;
+    let tunnelExited = false;
+    let eventSub = null;
+    let reconnecting = false;
+
+    const attachEvents = () => {
+      if (eventSub) eventSub.close();
+      eventSub = hubLib.subscribeHubEvents(curHub.desc, {
+        onEvent: (ev) => {
+          if (!ev || typeof ev !== 'object') return;
+          if (ev.type === 'snapshot') {
+            if (ev.publicUrl) hubState.publicUrl = ev.publicUrl;
+            if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
+            if (Array.isArray(ev.connections)) hubState.connections = ev.connections;
+            if (Array.isArray(ev.sessions)) liveSessions = ev.sessions;
+            if (ev.ready) { hubState.ready = true; printReady(); }
+          } else if (ev.type === 'ready') {
+            if (ev.publicUrl) hubState.publicUrl = ev.publicUrl;
+            if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
+            if (Array.isArray(ev.connections)) hubState.connections = ev.connections;
+            hubState.ready = true;
+            printReady();
+          } else if (ev.type === 'sessions' && Array.isArray(ev.sessions)) {
+            liveSessions = ev.sessions;
+          } else if (ev.type === 'approved') {
+            if (ev.nextCode) hubState.approvalCode = ev.nextCode;
+            console.log(c.green(`  ✔ ${ev.clientName || 'App'} approved.`) + c.dim(` That code is used up. Next code (for another app or device): ${hubState.approvalCode}`));
+          } else if (ev.type === 'active') {
+            console.log(c.green(`  ● ${ev.clientName || 'App'} connected`) + c.dim(` (${new Date().toLocaleTimeString()})`));
+          } else if (ev.type === 'signed-out') {
+            console.log(c.yellow(`  ○ ${ev.clientName || 'App'} signed out (app removed or disconnected in Gemini)`));
+          } else if (ev.type === 'tunnel-info' && ev.text) {
+            console.log(c.yellow(ev.text));
+          } else if (ev.type === 'tunnel-exit') {
+            tunnelExited = true;
+            console.error(c.red(`${ev.message || 'Tunnel stopped.'} Nothing is shared any more; restart tether.`));
+            shutdownWorker(1);
+          }
+        },
+        onEnd: async () => {
+          if (stopping || tunnelExited || reconnecting) return;
+          reconnecting = true;
+          try {
+            await sleep(250);
+            if (stopping || tunnelExited) return;
+            curHub = await ensureHubDaemon();
+            const re = await hubLib.registerWithHub(curHub.desc, {
+              requestedId: sessionId,
+              project: registry.current().active || null,
+              folder: folderName,
+              cwd: settings.cwd,
+              pid: process.pid,
+              readOnly: !!settings.readOnly,
+              isolated: !!settings.isolated,
+              port: wInfo.port,
+              token: wInfo.token,
+            });
+            sessionId = re.id;
+            liveSessions = Array.isArray(re.sessions) ? re.sessions : [];
+            if (supFile) await hubLib.updateHubSession(curHub.desc, sessionId, { supervisorFile: supFile });
+            logEvent('config', `reconnected to hub daemon (pid ${curHub.desc.pid})`, `session ${sessionId}`);
+            attachEvents();
+          } catch (e) {
+            if (!stopping) console.error(c.red(`Lost connection to tether hub daemon (${e.message}). Restart tether.`));
+          } finally {
+            reconnecting = false;
+          }
+        },
+      });
+    };
+    attachEvents();
+
     const shutdownWorker = async (code = 0) => {
       if (stopping) return;
       stopping = true;
       console.log(c.dim(`\nStopping session "${sessionId}"…`));
-      await hubLib.unregisterFromHub(probedHub.desc, sessionId);
+      if (eventSub) eventSub.close();
+      await hubLib.unregisterFromHub(curHub.desc, sessionId);
       await supervisor.close();
       await workerServer.close();
       registry.stop();
@@ -719,23 +1053,7 @@ async function start(argv) {
 
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
-  const hub = !hubEnabled ? null : hubLib.createHub({
-    hubFile,
-    mainPort: settings.port,
-    getPublicUrl: () => publicUrl || `http://127.0.0.1:${settings.port}`,
-    localSession: {
-      id: sessionId,
-      project: registry.current().active || null,
-      cwd: settings.cwd,
-      supervisorFile: supervisorEnabled ? path.join(STATE_DIR, 'supervisor.json') : null,
-    },
-    onChange: (sessions) => {
-      if (!started) return;
-      const workers = sessions.filter((s) => !s.local);
-      logEvent('config', `sessions: ${sessions.length} open`, workers.length ? workers.map((w) => `${w.id}(${w.project || '-'})`).join(', ') : 'hub only');
-    },
-  });
-  if (hub) onActiveChanged = (activeName) => { hub.setLocalProject(activeName); };
+  const hub = null;
 
   const { server, oauth, tools: toolRegistry } = createServer({
     config: settings, registry, log, approve, approveCommand, supervisor, hub,

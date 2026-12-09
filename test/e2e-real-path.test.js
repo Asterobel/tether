@@ -109,27 +109,38 @@ test('real path: node tether.js over HTTP /mcp writes active project, refuses re
     assert.match(init.json.result.instructions, /- demo: E2E smoke skill/);
     t.diagnostic(`INITIALIZE: version=${init.json.result.serverInfo.version}`);
 
-    const wAct = await mcpCall(2, 'tools/call', { name: 'write_file', arguments: { project: 'act', path: 'hello.txt', content: 'phase1-ok\n' } });
+    const sessRes = await mcpCall(10, 'tools/call', { name: 'list_sessions', arguments: {} });
+    assert.strictEqual(sessRes.status, 200);
+    assert.strictEqual(sessRes.json.result.isError, false);
+    assert.match(sessRes.json.result.content[0].text, /- act — active project: act, folder: proj-act/);
+
+    const missingSess = await mcpCall(11, 'tools/call', { name: 'write_file', arguments: { project: 'act', path: 'nope.txt', content: 'x' } });
+    assert.strictEqual(missingSess.status, 200);
+    assert.strictEqual(missingSess.json.result.isError, true);
+    assert.match(missingSess.json.result.content[0].text, /Missing required "session" argument/);
+    assert.ok(!fs.existsSync(path.join(actDir, 'nope.txt')));
+
+    const wAct = await mcpCall(2, 'tools/call', { name: 'write_file', arguments: { session: 'act', project: 'act', path: 'hello.txt', content: 'phase1-ok\n' } });
     assert.strictEqual(wAct.status, 200);
     assert.strictEqual(wAct.json.result.isError, false);
     assert.strictEqual(fs.readFileSync(path.join(actDir, 'hello.txt'), 'utf8'), 'phase1-ok\n');
     t.diagnostic(`WRITE_ACTIVE: ${wAct.json.result.content[0].text}`);
 
-    const wRef = await mcpCall(3, 'tools/call', { name: 'write_file', arguments: { project: 'ref', path: 'blocked.txt', content: 'nope\n' } });
+    const wRef = await mcpCall(3, 'tools/call', { name: 'write_file', arguments: { session: 'act', project: 'ref', path: 'blocked.txt', content: 'nope\n' } });
     assert.strictEqual(wRef.status, 200);
     assert.strictEqual(wRef.json.result.isError, true);
     assert.match(wRef.json.result.content[0].text, /tether use ref/);
     assert.ok(!fs.existsSync(path.join(refDir, 'blocked.txt')));
     t.diagnostic(`WRITE_REF_REFUSED: ${wRef.json.result.content[0].text}`);
 
-    const sk = await mcpCall(4, 'tools/call', { name: 'load_skill', arguments: { name: 'demo' } });
+    const sk = await mcpCall(4, 'tools/call', { name: 'load_skill', arguments: { session: 'act', name: 'demo' } });
     assert.strictEqual(sk.status, 200);
     assert.strictEqual(sk.json.result.isError, false);
     assert.match(sk.json.result.content[0].text, /Smoke skill body\./);
     t.diagnostic(`LOAD_SKILL: ${sk.json.result.content[0].text.split('\n')[0]}`);
   } finally {
     child.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 600));
     if (!child.killed) child.kill('SIGKILL');
     fs.rmSync(baseTmp, { recursive: true, force: true });
   }

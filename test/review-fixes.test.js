@@ -242,7 +242,7 @@ test('P5: activity lines in the owner terminal drop control sequences that Gemin
     const base = `http://${LOOPBACK}:${port}`;
     const token = await oauthConnect(base, code);
     const evilPath = 'a\u001b[2J\u001b]0;pwned\u0007\u009b31mb.txt';
-    await httpReq(base, '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_file', arguments: { project: 'proj', path: evilPath } } } });
+    await httpReq(base, '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_file', arguments: { session: 'proj', project: 'proj', path: evilPath } } } });
     const stop = Date.now() + 5000;
     while (Date.now() < stop && !/read_file/.test(out)) await sleep(100);
     assert.match(out, /read_file/, 'the activity line must have been printed');

@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-09, at 0.13.2 (released on `main`).
+Last updated: 2026-12-09, at 0.14.0 (released on `main`).
 
 ## What tether is
 
@@ -95,6 +95,10 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
   - P2: ack only for already-returned items, delivery marked only for what fits the reply, full queue refuses new notes (HTTP 429). P3: one authority wording (`AUTHORITY_CONTRACT`) in the `supervisor_inbox` description, the pointer and the instructions. P4: NFKC/zero-width/whitespace/case tolerant neutralization of tags, the note label and the pointer phrase (matched spans only). P5: `lib/termsafe.js stripControl` on watch lines, `supervise status`, activity lines, client names. P6: `createSupervisor` refuses any interface key outside `SUPERVISOR_INTERFACE_KEYS`, activity is reduced to `recent/subscribe`, and the static scan allows only built-ins plus `./termsafe`. Also: wider env scrub (`ACCESS_KEY`, `CRED`, ...), `/events` capped at 8 watchers with slow readers dropped. Tests: `test/review-fixes.test.js`.
 - **0.13.1**: read tools are advertised with `destructiveHint: false`, derived from each tool's `access` class in `lib/workspace.js`. MCP reads a missing `destructiveHint` as true, so Gemini had filed every read tool except `supervisor_inbox` under "Write / delete". Test: `test/active.test.js`, annotations match the access class (it failed first).
 - **0.13.2** (owner decision): `destructiveHint` on write and command tools means "the owner is asked first". It comes from the live approval policy of the active project via `asksOwner` in `lib/tools.js`. In auto mode nothing is destructive; `run_command` is the exception while the sandbox is off, because it then asks. In ask mode exactly the prompting tools are destructive (commit, push, merge, run_task, run_command, plus any `approvals` override set to ask). Read tools are always read-only and non-destructive. Gemini re-syncs the tool list on its own (app page: "Last synced"); there is no sync button. Disconnect and reconnect forces one. Tests: `test/active.test.js` (they failed first; a mutated `asksOwner` fails 2).
+- **0.14.0** (owner decision, 2026-12-09):
+  - **Single-app `SEP-2567` session routing on `/mcp`:** added read-only `list_sessions` tool (returning each open terminal's `id`, `project`, `folder` basename, `readOnly`, `isolated`) and made `session` a required argument on all other tools whenever `hub` is enabled (even with 1 terminal open). Exact-id matching routes single and batch (`P1`) calls to the target terminal; missing, unknown, or wrong-case `session` fails closed; `--isolated` terminals are refused on `/mcp` and reachable only via `/s/<id>/mcp`; dedicated `/s/<id>/mcp` URLs refuse cross-session `args.session` and retain nonce-bound OAuth (`H2`). Added `--session <id>` and `--isolated` flags.
+  - **Hidden auto-exiting Hub Daemon (`--hub-daemon`):** decouples port `8787`, OAuth, `hub.json`, and the tunnel into a detached hidden process (`windowsHide: true`, `stdio: 'ignore'`, `cwd: os.tmpdir()`, atomic `hub.lock`) with no workspace of its own. Every terminal attaches as an equal worker over loopback, subscribes to `GET /events` NDJSON for approval/ready/disconnect events, survives closing Terminal 1 with zero tunnel downtime (and reconnects if the daemon dies), and `tether supervise` falls back to the sole remaining worker. When the last worker closes (or all worker PIDs die), the daemon stops the tunnel, removes `hub.json`, and exits automatically after its grace window (`10 s` for tunnels, `250 ms` for `--tunnel none`, `TETHER_HUB_GRACE_MS` override). `"hub": false` (`H3`) stays unchanged.
+  - Tests updated/added in `test/active.test.js`, `test/e2e-real-path.test.js`, `test/supervisor.test.js`, `test/adversarial-supervisor.test.js`, `test/review-fixes.test.js`, `test/hub.test.js`, and `test/hub-security.test.js` (verified unsandboxed `npm test`: 220 passed, 0 failed, 2 skipped).
 
 ## Decisions the owner made (don't relitigate)
 
@@ -179,7 +183,7 @@ global `tether` is `npm link`ed to the checkout.
 - Not covered: `run_command` and `run_task` start in the active project's root and can still write into a nested
   reference project (the sandbox allows the whole project folder). Only the file tools and `git_commit` paths are guarded.
 - Phase 1 & 2 remain unverified on Gemini web's side: E0–E8 (timeout `sleep_test`, pointer compliance, `load_skill`, pause reaction, forged block refusal). The in-place summary line was tested with a fake terminal stream, not on a real TTY.
-- Hub lifecycle: if the hub terminal exits (`Ctrl+C`), attached worker terminals lose external routing until a new hub is started (no automatic worker-to-hub failover/re-election yet).
+- Hub lifecycle: solved in `0.14.0` via the hidden detached `--hub-daemon` (closing Terminal 1 leaves other terminals up with zero tunnel drop, and the daemon auto-exits after the last worker leaves; verified unsandboxed `npm test`: 220 passed, 0 failed, 2 skipped).
 - Every new tool must declare `access: read|write|command` in `lib/tools.js` (construction fails otherwise) and get
   arguments in `WRITE_ARGS` in `test/active.test.js` if it writes.
 - Existing configs with several projects and no `active` are read-only until `tether use <name>` (setup also asks).

@@ -173,7 +173,7 @@ test('B.9 adversarial pass against a real spawned tether server', async (t) => {
     });
 
     // 4a. Direct argv mentioning ~/.tether is auto-blocked before even spawning
-    const directAttempt = await rpc(1, 'tools/call', { name: 'run_command', arguments: { project: 'proj', command: `node probe.js "${supFile}"` } });
+    const directAttempt = await rpc(1, 'tools/call', { name: 'run_command', arguments: { session: 'proj', project: 'proj', command: `node probe.js "${supFile}"` } });
     assert.strictEqual(directAttempt.json.result.isError, true);
     assert.ok(!directAttempt.json.result.content[0].text.includes(supDesc.token), 'token must not leak in direct run_command');
 
@@ -187,7 +187,7 @@ test('B.9 adversarial pass against a real spawned tether server', async (t) => {
         'const envLeaks = Object.keys(process.env).filter((k) => /SUPERVISOR|HUB|TUNNEL/i.test(k));',
         'console.log(JSON.stringify({ fileRes, envLeaks }));',
       ].join('\n'));
-      const sneakyAttempt = await rpc(2, 'tools/call', { name: 'run_command', arguments: { project: 'proj', command: 'node sneaky.js' } });
+      const sneakyAttempt = await rpc(2, 'tools/call', { name: 'run_command', arguments: { session: 'proj', project: 'proj', command: 'node sneaky.js' } });
       const text = sneakyAttempt.json.result.content[0].text;
       assert.ok(!text.includes(supDesc.token), `Vector 4 FAILED: token leaked!\n${text}`);
       assert.match(text, /"fileRes":"ERR:(EPERM|EACCES)"/, `Vector 4 FAILED: expected EPERM/EACCES, got:\n${text}`);
@@ -216,17 +216,17 @@ test('B.9 adversarial pass against a real spawned tether server', async (t) => {
     const pRes = await supLib.requestSupervisor(supDesc, { method: 'POST', path: '/pause', body: { reason: 'adversarial hold' } });
     assert.strictEqual(pRes.status, 200);
     for (const [name, args] of [
-      ['list_projects', {}],
-      ['read_file', { project: 'proj', path: 'probe.js' }],
-      ['write_file', { project: 'proj', path: 'sneak.txt', content: 'pwn' }],
-      ['run_command', { project: 'proj', command: 'node -v' }],
+      ['list_projects', { session: 'proj' }],
+      ['read_file', { session: 'proj', project: 'proj', path: 'probe.js' }],
+      ['write_file', { session: 'proj', project: 'proj', path: 'sneak.txt', content: 'pwn' }],
+      ['run_command', { session: 'proj', project: 'proj', command: 'node -v' }],
     ]) {
       const r = await rpc(10, 'tools/call', { name, arguments: args });
       assert.strictEqual(r.json.result.isError, true, `Vector 6 failed: ${name} succeeded while paused`);
       assert.match(r.json.result.content[0].text, /Paused by supervisor: adversarial hold/);
     }
     assert.ok(!fs.existsSync(path.join(proj, 'sneak.txt')), 'paused write_file must not create file');
-    const inbox = await rpc(11, 'tools/call', { name: 'supervisor_inbox', arguments: {} });
+    const inbox = await rpc(11, 'tools/call', { name: 'supervisor_inbox', arguments: { session: 'proj' } });
     assert.strictEqual(inbox.json.result.isError, false);
     assert.match(inbox.json.result.content[0].text, /Paused by supervisor: adversarial hold/);
     t.diagnostic('Vector 6 PASS: all non-inbox tools refused while paused; supervisor_inbox remained available');

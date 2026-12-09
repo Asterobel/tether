@@ -378,7 +378,7 @@ test('real tether CLI: supervise watch|send|answer|pause|resume|status, visibili
     const wRes = await httpReq(base, '/mcp', {
       method: 'POST',
       headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
-      json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'proj', path: 'out.txt', content: 'ok\n' } } },
+      json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'write_file', arguments: { session: 'proj', project: 'proj', path: 'out.txt', content: 'ok\n' } } },
     });
     assert.strictEqual(wRes.json.result.isError, false);
     assert.match(wRes.json.result.content[0].text, /1 supervisor message waiting: call supervisor_inbox/);
@@ -387,7 +387,7 @@ test('real tether CLI: supervise watch|send|answer|pause|resume|status, visibili
     const qRes = await httpReq(base, '/mcp', {
       method: 'POST',
       headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
-      json: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: { question: 'Need tests?' } } },
+      json: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: { session: 'proj', question: 'Need tests?' } } },
     });
     assert.match(qRes.json.result.content[0].text, /ticket q1/);
     assert.match(cli('supervise', 'answer', 'q1', 'Yes', 'add', 'guard', 'tests').out, /Answered q1/);

@@ -138,21 +138,41 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     const code2 = await nextCode(hub);
     const tokBeta = await oauthConnect(base, code2, '/s/beta/mcp');
 
-    // H1: shared /mcp never reaches the worker and obeys the hub terminal's own --project/--read-only.
-    for (const [id, args] of [[1, { project: 'beta', path: 'pwn.txt', content: 'x' }], [2, { project: 'alpha', path: 'pwn.txt', content: 'x' }]]) {
+    // H1 / SEP-2567: shared /mcp requires explicit exact `session` on every tool call (except list_sessions).
+    // Terminal 1 (alpha) is --read-only, so session: 'alpha' refuses writes to both alpha and beta; omitting session also fails closed.
+    for (const [id, args] of [
+      [1, { project: 'beta', path: 'pwn.txt', content: 'x' }],
+      [2, { session: 'alpha', project: 'alpha', path: 'pwn.txt', content: 'x' }],
+      [21, { session: 'alpha', project: 'beta', path: 'pwn.txt', content: 'x' }],
+      [22, { session: 'BETA', project: 'beta', path: 'pwn.txt', content: 'x' }],
+    ]) {
       const r = await call(base, '/mcp', tokShared, id, 'write_file', args);
-      assert.strictEqual(r.json.result.isError, true, `shared /mcp wrote via ${args.project}: ${r.text}`);
+      assert.strictEqual(r.json.result.isError, true, `shared /mcp wrote unexpectedly (${JSON.stringify(args)}): ${r.text}`);
     }
     assert.ok(!fs.existsSync(path.join(beta, 'pwn.txt')) && !fs.existsSync(path.join(alpha, 'pwn.txt')));
+
+    // Dedicated /s/beta/mcp refuses cross-session args.session
+    const cross = await call(base, '/s/beta/mcp', tokBeta, 23, 'read_file', { session: 'alpha', project: 'beta', path: 'own.txt' });
+    assert.strictEqual(cross.json.result.isError, true);
+    assert.match(cross.json.result.content[0].text, /pinned to session "beta"/);
+
+    // An --isolated worker cannot be reached via shared /mcp at all (only its dedicated /s/<id>/mcp URL)
+    const iso = new Term(home, beta, ['--port', String(port), '--session', 'iso', '--isolated']); terms.push(iso);
+    await iso.until(/Attached to the running tether hub/);
+    const isoBlocked = await call(base, '/mcp', tokShared, 24, 'list_projects', { session: 'iso' });
+    assert.strictEqual(isoBlocked.json.result.isError, true);
+    assert.match(isoBlocked.json.result.content[0].text, /isolated/);
+    await iso.stop();
+
     // The same write on beta's own session URL is the worker's decision (its own settings: writable).
     const own = await call(base, '/s/beta/mcp', tokBeta, 3, 'write_file', { project: 'beta', path: 'own.txt', content: 'ok' });
     assert.strictEqual(own.json.result.isError, false, own.text);
     assert.strictEqual(fs.readFileSync(path.join(beta, 'own.txt'), 'utf8'), 'ok');
 
-    // P1: a batch gets exactly the single-call checks (read-only refusal and, when paused, the pause refusal).
+    // P1: a batch gets exactly the single-call checks (missing session, read-only refusal and, when paused, the pause refusal).
     const batch = await httpReq(base, '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${tokShared}` }, json: [
       { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'beta', path: 'b1.txt', content: 'x' } } },
-      { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'write_file', arguments: { project: 'alpha', path: 'b2.txt', content: 'x' } } },
+      { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'write_file', arguments: { session: 'alpha', project: 'alpha', path: 'b2.txt', content: 'x' } } },
     ] });
     assert.ok(Array.isArray(batch.json) && batch.json.length === 2, batch.text);
     for (const r of batch.json) assert.strictEqual(r.result.isError, true, `batch item ran: ${JSON.stringify(r)}`);
@@ -160,9 +180,9 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     assert.ok(sup, 'supervisor.json');
     assert.strictEqual((await supLib.requestSupervisor(sup, { method: 'POST', path: '/pause', body: { reason: 'batch check' } })).status, 200);
     const pausedBatch = await httpReq(base, '/mcp', { method: 'POST', headers: { Authorization: `Bearer ${tokShared}` }, json: [
-      { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'list_projects', arguments: {} } },
-      { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'read_file', arguments: { project: 'alpha', path: 'x' } } },
-      { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: {} } },
+      { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'list_projects', arguments: { session: 'alpha' } } },
+      { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'read_file', arguments: { session: 'alpha', project: 'alpha', path: 'x' } } },
+      { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'supervisor_inbox', arguments: { session: 'alpha' } } },
     ] });
     assert.match(pausedBatch.json[0].result.content[0].text, /Paused by supervisor: batch check/);
     assert.match(pausedBatch.json[1].result.content[0].text, /Paused by supervisor: batch check/);
