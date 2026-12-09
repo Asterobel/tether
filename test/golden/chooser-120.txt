@@ -1,0 +1,20 @@
+Switch project
+14 projects
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ● project-00  active · D:\code\project-00
+    project-01  D:\code\project-01
+    project-02  D:\code\project-02
+❯   project-03  D:\code\project-03
+    project-04  D:\code\project-04
+    project-05  D:\code\project-05
+    project-06  D:\code\project-06
+    project-07  D:\code\project-07
+    project-08  D:\code\project-08
+    project-09  D:\code\project-09
+    project-10  D:\code\project-10
+    project-11  D:\code\project-11
+    project-12  D:\code\project-12
+    project-13  D:\code\project-13
+
+↑/↓ to navigate · enter to select · esc to go back

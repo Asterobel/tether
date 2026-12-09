@@ -10,75 +10,107 @@ const t = createTheme(false);
 const base = {
   version: '0.14.0', sessionId: 'tether', project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false }, others: 23,
   modeText: 'auto \u00b7 sandbox on', paused: false, connected: true, url: 'https://tether.example.com/mcp', code: 'ABCDE-FGHIJ',
-  hasSupervisor: true, interactive: true,
+  hasSupervisor: true, interactive: true, cols: 80,
 };
+const RULE80 = '\u2500'.repeat(79);
 
-test('running header: aligned rows, status, keybar with p pause', () => {
-  const text = screen.renderHeader(base, t).join('\n');
-  assert.match(text, /tether 0\.14\.0  session: tether/);
-  assert.match(text, /\n {2}project {3}tether {2}D:\\code\\tether {2}\(\+23 read-only\)/);
-  assert.match(text, /\n {2}mode {6}auto \u00b7 sandbox on/);
-  assert.match(text, /\n {2}\u25cf ready/);
-  assert.match(text, /h help {2}\u00b7 {2}p pause {2}\u00b7 {2}a add folder {2}\u00b7 {2}u switch project {2}\u00b7 {2}ctrl\+c quit/);
-  assert.doesNotMatch(text, /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
-  assert.doesNotMatch(text, /r resume/);
+test('running header: title, aligned rows, full-width rule, status; the hint line is separate', () => {
+  const { top, hint } = screen.renderHeaderParts(base, t);
+  assert.strictEqual(top[0], 'tether 0.14.0  session tether', 'no blank row above the title');
+  assert.strictEqual(top[1], 'project  tether  D:\\code\\tether  +23 read-only');
+  assert.strictEqual(top[2], 'mode     auto \u00b7 sandbox on');
+  assert.strictEqual(top[3], RULE80, 'a dim rule across the width');
+  assert.strictEqual(top[4], '\u25cf ready');
+  assert.strictEqual(hint, 'h for help \u00b7 p to pause \u00b7 a to add folder \u00b7 u to switch project \u00b7 ctrl+c to quit');
+  assert.strictEqual(hint.length, 80, 'the whole hint line fits an 80-column window exactly');
+  assert.doesNotMatch(top.join('\n'), /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
+  assert.doesNotMatch(hint, /resume/);
 });
 
-test('paused header: status is "paused" and the keybar offers resume', () => {
-  const text = screen.renderHeader({ ...base, paused: true }, t).join('\n');
-  assert.match(text, /ctrl\+c quit\n\n  \u23f8 paused$/);
-  assert.match(text, /\u23f8 paused/);
-  assert.match(text, /r resume/);
-  assert.doesNotMatch(text, /p pause/);
+test('inline header (piped or plain): blank, top block, blank, hint', () => {
+  const lines = screen.renderHeader(base, t);
+  assert.strictEqual(lines[0], '');
+  assert.strictEqual(lines[1], 'tether 0.14.0  session tether');
+  assert.strictEqual(lines[lines.length - 2], '');
+  assert.match(lines[lines.length - 1], /^h for help/);
 });
 
-test('not-connected header shows url, code, project, mode and the short keybar', () => {
-  const text = screen.renderHeader({ ...base, connected: false }, t).join('\n');
-  assert.match(text, /url {7}https:\/\/tether\.example\.com\/mcp/);
-  assert.match(text, /code {6}ABCDE-FGHIJ/);
-  assert.match(text, /h help {2}\u00b7 {2}a add folder {2}\u00b7 {2}ctrl\+c quit/);
-  assert.doesNotMatch(text, /status/);
+test('paused header: the word "paused", no emoji-width glyph, and the hint offers resume', () => {
+  const { top, hint } = screen.renderHeaderParts({ ...base, paused: true }, t);
+  assert.strictEqual(top[top.length - 1], '\u25cb paused');
+  assert.match(hint, /r to resume/);
+  assert.doesNotMatch(hint, /p to pause/);
+  assert.ok(![...top.join('')].includes('\u23f8'), 'the pause emoji glyph is gone');
+  assert.strictEqual(screen.renderHeaderParts({ ...base, paused: true, pausedNote: 'lunch' }, t).top.pop(), '\u25cb paused \u00b7 lunch');
+});
+
+test('not-connected header shows url, code, project, mode and the short hint line', () => {
+  const { top, hint } = screen.renderHeaderParts({ ...base, connected: false }, t);
+  const text = top.join('\n');
+  assert.match(text, /^url {6}https:\/\/tether\.example\.com\/mcp$/m);
+  assert.match(text, /^code {5}ABCDE-FGHIJ$/m);
+  assert.strictEqual(hint, 'h for help \u00b7 a to add folder \u00b7 ctrl+c to quit');
+  assert.doesNotMatch(text, /ready/);
 });
 
 test('pausing before any app is connected still shows status and the resume key', () => {
-  const text = screen.renderHeader({ ...base, connected: false, paused: true }, t).join('\n');
-  assert.match(text, /\u23f8 paused/);
-  assert.match(text, /r resume/);
+  const { top, hint } = screen.renderHeaderParts({ ...base, connected: false, paused: true }, t);
+  assert.match(top[top.length - 1], /paused/);
+  assert.match(hint, /r to resume/);
 });
 
 test('without a terminal the header offers only keys that work', () => {
-  const text = screen.renderHeader({ ...base, interactive: false }, t).join('\n');
-  assert.doesNotMatch(text, /add folder|switch project/);
+  const { hint } = screen.renderHeaderParts({ ...base, interactive: false }, t);
+  assert.doesNotMatch(hint, /add folder|switch project/);
 });
 
-test('help overlay lists keys and session details', () => {
-  const text = screen.renderHelp({ sessionId: 'tether', hub: '127.0.0.1:8787  pid 42', supervisor: '127.0.0.1:9001', configFile: '/h/config.json', auditFile: '/h/audit.log' }, t).join('\n');
-  for (const re of [/Keys/, /\n {2}h {3,}help/, /\n {2}c {3,}connect URL & code/, /\n {2}ctrl\+c {3,}quit/, /Session/, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
+test('the hint line drops hints from the right on a narrow terminal but keeps ctrl+c', () => {
+  const { hint } = screen.renderHeaderParts({ ...base, cols: 40 }, t);
+  assert.ok(hint.length <= 40, hint);
+  assert.match(hint, /h for help/);
+  assert.match(hint, /ctrl\+c to quit$/);
 });
 
-test('connect submenu styles its code like the header and stays plain without colour', () => {
-  const model = { url: 'https://tether.example.com/mcp', dedicatedUrl: 'https://tether.example.com/s/tether/mcp', code: 'ABCDE-FGHIJ' };
-  const plainText = screen.renderConnect(model, t).join('\n');
-  assert.match(plainText, /\n {2}url\s+https:\/\/tether\.example\.com\/mcp/);
-  assert.match(plainText, /\n {2}dedicated\s+https:\/\/tether\.example\.com\/s\/tether\/mcp/);
-  assert.match(plainText, /\n {2}code\s+ABCDE-FGHIJ/);
-  assert.doesNotMatch(plainText, /\x1b/);
+test('help lists keys and session details under a rule, ending with the hint', () => {
+  const lines = screen.renderHelp({ sessionId: 'tether', hub: '127.0.0.1:8787  pid 42', supervisor: '127.0.0.1:9001', configFile: '/h/config.json', auditFile: '/h/audit.log', cols: 80 }, t);
+  const text = lines.join('\n');
+  assert.strictEqual(lines[0], 'Help');
+  assert.strictEqual(lines[1], RULE80);
+  for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect another device$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
+  assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 c to connect');
+  assert.strictEqual(lines[lines.length - 2], '');
+});
+
+test('connect: the address and code in a quote gutter, esc first, r hidden when it cannot work', () => {
+  const model = { url: 'https://tether.example.com/mcp', dedicatedUrl: 'https://tether.example.com/s/tether/mcp', code: 'ABCDE-FGHIJ', cols: 80, canRotate: true };
+  const lines = screen.renderConnect(model, t);
+  const text = lines.join('\n');
+  assert.strictEqual(lines[0], 'Connect');
+  assert.strictEqual(lines[1], RULE80);
+  assert.match(text, /^ {2}\u2502 https:\/\/tether\.example\.com\/mcp$/m);
+  assert.match(text, /^ {2}\u2502 dedicated {2}https:\/\/tether\.example\.com\/s\/tether\/mcp$/m);
+  assert.match(text, /^ {2}\u2502 Code {3}ABCDE-FGHIJ$/m);
+  assert.match(text, /^Waiting for it to connect\u2026$/m);
+  assert.doesNotMatch(text, /\x1b/);
+  assert.strictEqual(lines[lines.length - 1], 'esc to go back \u00b7 r for a new code \u00b7 enter when done');
+  assert.strictEqual(screen.renderConnect({ ...model, canRotate: false }, t).pop(), 'esc to go back \u00b7 enter when done');
+  assert.match(screen.renderConnect({ ...model, connected: true }, t).join('\n'), /^\u2713 connected$/m);
 
   const on = createTheme(true);
   const codeLine = screen.renderConnect(model, on).find((line) => plain(line).includes('ABCDE-FGHIJ'));
-  assert.ok(codeLine.includes(on.bold(on.cyan(model.code))), 'the code row is bold cyan');
+  assert.ok(codeLine.includes(on.bold(on.accent(model.code))), 'the code is bold accent');
 });
 
-test('connect submenu shows the quick-tunnel hint and revoke only when they apply, and no empty dedicated row', () => {
-  const base = { url: 'https://x.example.com/mcp', dedicatedUrl: '', code: 'C' };
+test('connect shows the quick-tunnel hint and revoke only when they apply, and no empty dedicated row', () => {
+  const base = { url: 'https://x.example.com/mcp', dedicatedUrl: '', code: 'C', cols: 80 };
   const plainOf = (m) => screen.renderConnect(m, t).join('\n');
   const first = plainOf({ ...base, tunnel: 'cloudflare', known: [] });
   assert.doesNotMatch(first, /tether revoke/, 'revoke is only shown once an app is known');
   assert.doesNotMatch(first, /temporary/);
-  assert.doesNotMatch(first, /\n {2}dedicated/);
+  assert.doesNotMatch(first, /dedicated/);
   const quick = plainOf({ ...base, tunnel: 'quick', known: [{}] });
-  assert.match(quick, /tunnel\s+temporary · permanent: tether setup/);
-  assert.match(quick, /revoke\s+tether revoke/);
+  assert.match(quick, /temporary .* tether setup/);
+  assert.match(quick, /tether revoke/);
 });
 
 test('mode text comes from the active project policy and shows only non-default overrides', () => {
@@ -92,14 +124,27 @@ test('mode text comes from the active project policy and shows only non-default 
   assert.strictEqual(screen.modeValue(perProject, { mode: 'ask', sandboxActive: false, sandboxSupported: true }), 'ask (task:auto) \u00b7 sandbox off');
 });
 
-test('approval prompt: same choices as before, on the shared grid', () => {
+test('approval prompt: rule, what and where, the command in a gutter, the same choices as before, the pointer on No', () => {
   const o = { project: 'tether', command: 'npm test', cwd: 'D:\\code\\tether', exact: 'npm test', allowPrefix: 'npm *' };
-  const lines = screen.renderApproval(o, { theme: t }).join('\n');
-  assert.match(lines, /Approve command\n {2}project {3}tether\n {2}command {3}npm test\n {2}cwd {7}D:\\code\\tether/);
-  assert.match(lines, /y run once {2}\u00b7 {2}a always allow "npm test" {2}\u00b7 {2}p allow "npm \*" {2}\u00b7 {2}n deny/);
-  assert.doesNotMatch(screen.renderApproval({ ...o, allowPrefix: null }, { theme: t }).join('\n'), /\bp allow/);
+  const lines = screen.renderApproval(o, { theme: t, cols: 80 });
+  const text = lines.join('\n');
+  assert.strictEqual(lines[0], RULE80);
+  assert.strictEqual(lines[1], 'Run command \u00b7 from project tether');
+  assert.strictEqual(lines[2], 'Asks to run a shell command in D:\\code\\tether');
+  assert.strictEqual(lines[3], '\u254c'.repeat(79));
+  assert.match(text, /^ {2}\u2502 npm test$/m);
+  assert.match(text, /^Allow this\?$/m);
+  assert.match(text, /^ {2}y {2}Yes, run once$/m);
+  assert.match(text, /^ {2}a {2}Yes, and always allow "npm test"$/m);
+  assert.match(text, /^ {2}p {2}Yes, and always allow "npm \*"$/m);
+  assert.match(text, /^\u276f n {2}No$/m, 'Enter and Esc deny, so the pointer is on No');
+  assert.strictEqual(lines[lines.length - 1], 'esc to decline');
+  assert.doesNotMatch(screen.renderApproval({ ...o, allowPrefix: null }, { theme: t }).join('\n'), /^ {2}p /m);
   const evil = screen.renderApproval({ ...o, command: 'a\x1b[2Jb' }, { theme: t, clean: (x) => String(x).replace(/[\u0000-\u001f]/g, '?') }).join('\n');
   assert.ok(!evil.includes('\x1b'));
+  const text2 = screen.renderApprovalText('Commit 2 files', { theme: t, cols: 80 }).join('\n');
+  assert.match(text2, /^ {2}\u2502 Commit 2 files$/m);
+  assert.match(text2, /^\u276f n {2}No$/m);
 });
 
 test('approval answers: only y/a/p/n answer; Enter and Esc deny; stray keys never approve', () => {
@@ -157,42 +202,54 @@ test('line mode (piped stdin): h is help, bare c does nothing, pause keeps its r
   assert.strictEqual(l('a'), null);
 });
 
-test('event lines dim clocks/durations and use accent colours when colour is on', () => {
+test('event lines: dim clock, a coloured glyph for the state (green done, red failed, yellow blocked), plain names', () => {
   const at = new Date(2026, 11, 9, 2, 18, 11).getTime();
   const on = createTheme(true);
   const f = (e) => screen.formatEvent(e, { theme: on, strip: String, now: at });
   const clock = '\x1b[2m02:18:11\x1b[0m';
   assert.strictEqual(
     f({ name: 'read_file', target: 'lib/hub.js', ms: 18, at }),
-    `  ${clock}  \x1b[2m\u203a\x1b[0m  \x1b[36mread_file\x1b[0m  lib/hub.js\x1b[2m  18ms\x1b[0m`,
+    `${clock}  \x1b[32m\u2713\x1b[0m read_file  lib/hub.js\x1b[2m  18ms\x1b[0m`,
   );
   assert.strictEqual(
-    f({ type: 'summary', lastAt: at, text: 'read_file x3', open: false }),
-    `  ${clock}  \x1b[2m\u203a\x1b[0m  \x1b[36mread_file x3\x1b[0m`,
+    f({ type: 'summary', lastAt: at, text: 'read_file \u00d73', open: false }),
+    `${clock}  \x1b[32m\u2713\x1b[0m read_file \u00d73`,
   );
   assert.strictEqual(
     f({ kind: 'log', logKind: 'auth', name: 'app approved', detail: 'device code' }),
-    `  ${clock}  \x1b[36m\u2713\x1b[0m  \x1b[36mauth  app approved\x1b[0m\x1b[2m  device code\x1b[0m`,
+    `${clock}  \x1b[32m\u2713\x1b[0m auth  app approved\x1b[2m  device code\x1b[0m`,
   );
-  assert.match(f({ name: 'edit_file', target: 'a.js', ms: 2, at }), /\x1b\[32medit_file\x1b\[0m/);
-  assert.match(f({ name: 'write_file', target: 'a.js', ms: 2, at }), /\x1b\[32mwrite_file\x1b\[0m/);
-  assert.match(f({ kind: 'log', logKind: 'git', name: 'commit abc', detail: '2 files' }), /\x1b\[32mgit {2}commit abc\x1b\[0m/);
-  assert.match(f({ kind: 'log', logKind: 'task', name: 'npm test', detail: 'passed' }), /\x1b\[32mtask {2}npm test\x1b\[0m/);
-  assert.match(f({ kind: 'log', logKind: 'super', name: 'pause owner pause' }), /\x1b\[35msuper {2}pause owner pause\x1b\[0m/);
-  assert.match(f({ kind: 'log', logKind: 'blocked', name: 'curl x', detail: 'not allowed' }), /\x1b\[33mblocked {2}curl x {2}not allowed\x1b\[0m/);
-  assert.match(f({ kind: 'log', logKind: 'config', name: 'reloaded' }), /\x1b\[2mconfig {2}reloaded\x1b\[0m/);
-  assert.match(f({ name: 'run_command', error: 'boom', at }), /\x1b\[33mrun_command\x1b\[0m.*\x1b\[33mfailed: boom\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'super', name: 'pause owner pause' }), /\x1b\[36m\u25cf\x1b\[0m super {2}pause owner pause/);
+  assert.match(f({ kind: 'log', logKind: 'blocked', name: 'curl x', detail: 'not allowed' }), /\x1b\[33m\u2717\x1b\[0m \x1b\[33mblocked {2}curl x {2}not allowed\x1b\[0m/);
+  assert.match(f({ kind: 'log', logKind: 'config', name: 'reloaded' }), /\x1b\[2m\u25cb\x1b\[0m \x1b\[2mconfig {2}reloaded\x1b\[0m/);
+  assert.match(f({ name: 'run_command', error: 'boom', at }), /\x1b\[31m\u2717\x1b\[0m run_command.*\x1b\[31mfailed: boom\x1b\[0m/);
 });
 
-test('event lines share one layout: HH:MM:SS, one glyph, no dim middle dot', () => {
+test('event lines share one layout: HH:MM:SS, two spaces, one glyph, one space, text; flush left', () => {
   const at = new Date(2026, 11, 9, 2, 18, 11).getTime();
   const strip = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
   const f = (e) => plain(screen.formatEvent(e, { theme: t, strip, now: at }));
-  assert.strictEqual(f({ name: 'edit_file', target: 'lib/hub.js', ms: 18, at }), '  02:18:11  \u203a  edit_file  lib/hub.js  18ms');
-  assert.strictEqual(f({ type: 'summary', lastAt: at, text: 'read_file x3', open: false }), '  02:18:11  \u203a  read_file x3');
-  assert.match(f({ kind: 'log', logKind: 'git', name: 'commit 0bda4bc', detail: '2 files' }), /^ {2}02:18:11 {2}\u2713 {2}git {2}commit 0bda4bc {2}2 files$/);
-  assert.match(f({ kind: 'log', logKind: 'blocked', name: 'curl x', detail: 'not allowed' }), /^ {2}02:18:11 {2}\u2715 {2}blocked {2}curl x {2}not allowed$/);
-  assert.match(f({ name: 'run_command', error: 'boom', at }), /^ {2}02:18:11 {2}\u2715 {2}run_command {2}failed: boom$/);
+  assert.strictEqual(f({ name: 'edit_file', target: 'lib/hub.js', ms: 18, at }), '02:18:11  \u2713 edit_file  lib/hub.js  18ms');
+  assert.strictEqual(f({ type: 'summary', lastAt: at, text: 'read_file \u00d73', open: false }), '02:18:11  \u2713 read_file \u00d73');
+  assert.strictEqual(f({ kind: 'log', logKind: 'git', name: 'commit 0bda4bc', detail: '2 files' }), '02:18:11  \u2713 git  commit 0bda4bc  2 files');
+  assert.strictEqual(f({ kind: 'log', logKind: 'blocked', name: 'curl x', detail: 'not allowed' }), '02:18:11  \u2717 blocked  curl x  not allowed');
+  assert.strictEqual(f({ name: 'run_command', error: 'boom', at }), '02:18:11  \u2717 run_command  failed: boom');
   assert.ok(!f({ name: 'x\x1b[2Jy', at, ms: 1 }).includes('\x1b'), 'model text is stripped');
-  for (const l of [f({ name: 'a', at, ms: 1 }), f({ kind: 'log', logKind: 'auth', name: 'x' })]) assert.match(l, /^ {2}\d\d:\d\d:\d\d {2}\S {2}/);
+  for (const l of [f({ name: 'a', at, ms: 1 }), f({ kind: 'log', logKind: 'auth', name: 'x' })]) assert.match(l, /^\d\d:\d\d:\d\d {2}\S /);
+});
+
+test('home layout: header block, one blank, feed, one blank, hint line, each right after the other', () => {
+  const { top, hint } = screen.renderHeaderParts(base, t);
+  const ev = ['14:44:51  \u2713 Google approved', '14:48:43  \u2713 read_file  .java-version  6ms'];
+  const lines = screen.layoutHome({ top, footer: [hint], events: ev, rows: 24, cols: 80 });
+  assert.strictEqual(lines[0], top[0]);
+  assert.deepStrictEqual(lines.slice(top.length, top.length + 5), ['', ev[0], ev[1], '', hint]);
+  assert.strictEqual(lines.length, top.length + 5);
+  const none = screen.layoutHome({ top, footer: [hint], events: [], rows: 24, cols: 80 });
+  assert.deepStrictEqual(none.slice(top.length), ['', hint], 'no feed: one blank, then the hint');
+  const many = screen.layoutHome({ top, footer: [hint], events: Array.from({ length: 99 }, (_, i) => `e${i}`), rows: 12, cols: 80 });
+  assert.strictEqual(many.length, 12);
+  assert.strictEqual(many[11], hint, 'once the feed fills the window the hint sits on the last row');
+  assert.strictEqual(many[10], '');
+  assert.strictEqual(many[9], 'e98');
 });

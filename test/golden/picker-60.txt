@@ -1,0 +1,11 @@
+Add folder
+<dir>
+───────────────────────────────────────────────────────────
+
+    .      current
+❯   alpha
+  ✓ beta   shared
+    delta
+    gamma
+
+↑/↓ to navigate · → to open · esc to go back

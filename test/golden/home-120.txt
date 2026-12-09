@@ -1,0 +1,14 @@
+tether 0.16.0  session tether
+project  tether  D:\code\tether  +3 read-only
+mode     ask · sandbox on
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+● ready
+
+14:44:51  ✓ Google approved
+14:44:52  ● Google connected
+14:48:43  ✓ read_file  .java-version  6ms
+14:48:44  ✓ read_file ×3
+14:49:02  ✗ run_command  failed: exit 1
+14:49:30  ✗ blocked  curl x  not allowed
+
+h for help · p to pause · a to add folder · u to switch project · ctrl+c to quit

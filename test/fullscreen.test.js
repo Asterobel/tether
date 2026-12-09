@@ -142,26 +142,26 @@ test('resize clears and redraws at the new size; paint writes only changed rows'
 // ---- unit: layout, no wrapped event lines ---------------------------------------------------------------------
 
 test('home layout: top-anchored and flowing, then scrolling above a footer on the last row; never wider than the terminal', () => {
-  const long = `  12:00:01  \u2192  super send m1 (209 chars, sender=supervisor)  ${'Loop test 1/3: read .java-version '.repeat(8)}`;
-  const longPath = `  12:00:02  \u2192  read_file  C:\\very\\${'deep\\'.repeat(40)}file.txt  [proj]`;
+  const long = `12:00:01  \u2713 super send m1 (209 chars, sender=supervisor)  ${'Loop test 1/3: read .java-version '.repeat(8)}`;
+  const longPath = `12:00:02  \u2713 read_file  C:\\very\\${'deep\\'.repeat(40)}file.txt  [proj]`;
   for (const cols of [60, 100, 140]) {
     const rows = 20;
-    const top = ['', '  tether 1.0', '', '  mode  ask'];
-    const lines = screen.layoutHome({ top, footer: ['  ready', '  h help'], events: [long, longPath, '  short'], rows, cols });
-    assert.strictEqual(lines[0], '  tether 1.0', 'no blank row at the top');
-    assert.deepStrictEqual(lines.slice(-3), ['', '  ready', '  h help'], 'one blank, status, key bar directly after the content');
-    assert.ok(plain(lines[lines.length - 4]).includes('short'), 'the footer follows the last event at once');
+    const top = ['', 'tether 1.0', 'mode  ask', '\u25cf ready'];
+    const lines = screen.layoutHome({ top, footer: ['h for help'], events: [long, longPath, 'short'], rows, cols });
+    assert.strictEqual(lines[0], 'tether 1.0', 'no blank row at the top');
+    assert.deepStrictEqual(lines.slice(-2), ['', 'h for help'], 'one blank, then the hint line directly after the content');
+    assert.ok(plain(lines[lines.length - 3]).includes('short'), 'the footer follows the last event at once');
     assert.ok(lines.length < rows, 'not padded down to the last row while there is room');
     for (const l of lines) assert.ok(plain(l).length <= cols - 1, `${cols}: "${plain(l)}" fits`);
-    assert.ok(plain(lines[3]).endsWith('\u2026'), `${cols}: a long event ends in an ellipsis`);
+    assert.ok(plain(lines[4]).endsWith('\u2026'), `${cols}: a long event ends in an ellipsis`);
     // content that fills the terminal: events scroll, the key bar sits on the last row
-    const many = Array.from({ length: 100 }, (_, i) => `  event ${i}`);
-    const full = screen.layoutHome({ top, footer: ['  ready', '  h help'], events: many, rows, cols });
+    const many = Array.from({ length: 100 }, (_, i) => `event ${i}`);
+    const full = screen.layoutHome({ top, footer: ['h for help'], events: many, rows, cols });
     assert.strictEqual(full.length, rows);
-    assert.strictEqual(full[rows - 1], '  h help');
-    assert.strictEqual(full[rows - 4], '  event 99');
-    const narrower = screen.layoutHome({ top: ['  t'], footer: ['  k'], events: [long], rows: 5, cols: 30 });
-    assert.ok(narrower.every((l) => plain(l).length <= 29));
+    assert.strictEqual(full[rows - 1], 'h for help');
+    assert.strictEqual(full[rows - 3], 'event 99');
+    const narrower = screen.layoutHome({ top: ['t'], footer: ['k'], events: [long], rows: 5, cols: 30 });
+    assert.ok(narrower.every((l, i) => plain(l).length <= (i === narrower.length - 1 ? 30 : 29)));
   }
 });
 
@@ -188,12 +188,12 @@ test('chooser: one blank line before the key bar, none at the top, same height a
       if (where === 'middle') for (let i = 0; i < 15; i++) { t.input.write('\x1b[B'); await tick(); }
       if (where === 'bottom') { t.input.write('\x1b[A'); await tick(); }
       const block = t.vs.visible();
-      const bar = block.findIndex((l) => /move\s+\S\s+enter select/.test(l));
+      const bar = block.findIndex((l) => /to navigate · enter to select/.test(l));
       assert.ok(bar > 2, `${rows}/${where}: key bar present`);
       assert.strictEqual(block[bar - 1], '', `${rows}/${where}: exactly one blank line before the key bar`);
       assert.notStrictEqual(block[bar - 2], '', `${rows}/${where}: never two`);
-      assert.ok(/^ {2}Switch project/.test(block[0]) && block[1] !== '', `${rows}/${where}: no blank at the top`);
-      assert.ok(!block.slice(0, bar).some((l, i) => i > 0 && l === '' && i !== bar - 1), `${rows}/${where}: no other blank rows`);
+      assert.ok(/^Switch project/.test(block[0]) && block[1] !== '', `${rows}/${where}: no blank at the top`);
+      assert.ok(!block.slice(0, bar).some((l, i) => i > 3 && l === '' && i !== bar - 1), `${rows}/${where}: no other blank rows`);
       heights.add(block.length);
       assert.strictEqual(block.length, bar + 1);
       t.input.write('\x1b'); await p; io.close();
@@ -274,15 +274,15 @@ test('real process: every screen is top-anchored, one blank before the key bar, 
         assert.ok(bar < rows - 1 || name !== 'home', `${rows}/${name}: ${bar}`);
         return bar;
       };
-      const homeBar = flowing('home', /ctrl\+c quit/);
+      const homeBar = flowing('home', /ctrl\+c to quit/);
       assert.ok(homeBar < rows - 3, `${rows}: the key bar follows the header instead of being pinned to the last row (row ${homeBar})`);
       assert.ok(g()[homeBar - 1] === '' && g()[homeBar - 2] !== '', 'exactly one blank line above the key bar');
       await s.key('h'); await s.until(() => /Session/.test(s.screen()), 'help');
-      const helpBar = flowing('help', /esc back/);
+      const helpBar = flowing('help', /esc to close/);
       assert.ok(g()[helpBar - 1] === '' && g()[helpBar - 2] !== '');
       await s.key('c'); await s.until(() => /Connect/.test(s.screen()), 'connect');
-      const conBar = flowing('connect', /esc back/);
-      assert.match(g()[conBar], /esc back\s+\S\s+r new code\s+\S\s+enter done/, 'esc first, then r, then enter');
+      const conBar = flowing('connect', /esc to go back/);
+      assert.match(g()[conBar], /esc to go back · r for a new code · enter when done/, 'esc first, then r, then enter');
       assert.ok(g()[conBar - 1] === '' && g()[conBar - 2] !== '');
       await s.key('\x1b', 200); await s.key('\x1b', 200);
       await s.key('\x03', 100);
@@ -353,20 +353,20 @@ async function connectAndRotate(hub) {
     assert.ok(oldCode, 'the first code is on the header');
     await s.key('h'); await s.until(() => /Session/.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /Connect/.test(s.screen()), 'connect');
-    assert.match(s.screen(), /r new code/);
-    const shown = () => (/\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
+    assert.match(s.screen(), /r for a new code/);
+    const shown = () => (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     assert.strictEqual(shown(), oldCode);
     const heightBefore = s.vs.visible().length;
     await s.key('r');
     await s.until(() => shown() && shown() !== oldCode, 'new code redrawn in place');
     assert.strictEqual(s.vs.visible().length, heightBefore, 'redrawn in place, same height');
-    assert.strictEqual(s.vs.visible().filter((l) => /^ {2}Connect$/.test(l)).length, 1);
+    assert.strictEqual(s.vs.visible().filter((l) => /^Connect$/.test(l)).length, 1);
     const newCode = shown();
     // the old code is dead at once; the new one works
     assert.strictEqual(await oauthApprove(s.base, oldCode), 200, 'old code refused (the approval page again)');
     await s.key('\x1b', 200); await s.key('\x1b', 200);
     await s.until(() => /code refreshed/.test(s.screen()), 'activity line');
-    const body = () => s.vs.visible().filter((l) => !/^ {2}code {6}/.test(l)).join('\n');
+    const body = () => s.vs.visible().filter((l) => !/^code {5}/.test(l)).join('\n');
     assert.ok(!body().includes(newCode) && !body().includes(oldCode), 'no code in the activity feed');
     assert.strictEqual(s.code(), newCode, 'the header shows the new code, not the old one');
     assert.strictEqual(await oauthApprove(s.base, newCode), 302, 'new code approves');
@@ -379,10 +379,10 @@ async function connectAndRotate(hub) {
     await s.key('h'); await s.until(() => /Session/.test(s.screen()), 'help again');
     await s.key('c'); await s.until(() => /Connect/.test(s.screen()), 'connect again');
     assert.ok(!/new code/.test(s.screen()), 'no "r new code" once an app is connected');
-    assert.match(s.screen(), /esc back\s+\S\s+enter done/);
-    const before = (/\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
+    assert.match(s.screen(), /esc to go back · enter when done/);
+    const before = (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     await s.key('r', 400);
-    assert.strictEqual((/\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1], before, 'r is ignored');
+    assert.strictEqual((/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1], before, 'r is ignored');
     await s.key('\x1b', 200); await s.key('\x1b', 200);
     assert.strictEqual(count(s.screen(), 'code refreshed'), 1, 'r did not refresh again');
     if (hub) {
@@ -402,10 +402,10 @@ test('an older hub: the user is told once, "r new code" is hidden, r does nothin
     await s.key('h'); await s.until(() => /Session/.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /Connect/.test(s.screen()), 'connect');
     assert.ok(!/new code/.test(s.screen()));
-    const code = (/\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
+    const code = (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     for (let i = 0; i < 5; i++) await s.key('r', 30);
     await sleep(300);
-    assert.strictEqual((/\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1], code);
+    assert.strictEqual((/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1], code);
     await s.key('\x1b', 200); await s.key('\x1b', 200);
     assert.ok(!/not refreshed|refused/.test(s.screen()), 'no error line');
     assert.strictEqual(count(s.screen(), 'older tether'), 1);
@@ -434,7 +434,7 @@ test('key repeat on r makes one request while one is in flight', async () => {
     await s.until(() => /\bmode\s+\S/.test(s.screen()), 'header');
     await s.key('h'); await s.until(() => /Session/.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /Connect/.test(s.screen()), 'connect');
-    assert.match(s.screen(), /r new code/);
+    assert.match(s.screen(), /r for a new code/);
     await s.key('rrrrrrrr', 600); // eight keys in one chunk, like a held key
     const n = fs.existsSync(countFile) ? fs.readFileSync(countFile, 'utf8').split('\n').filter(Boolean).length : 0;
     assert.strictEqual(n, 1, `one rotation request, not eight (${n})`);
@@ -468,7 +468,7 @@ function checkLayout(s, name, { list = false } = {}) {
   assert.match(rows[last], /esc|ctrl\+c/, `${where}: the hint line is last and keeps the way out\n${rows.join('\n')}`);
   assert.strictEqual(rows[last - 1], '', `${where}: one blank line before the hint line`);
   assert.notStrictEqual(rows[last - 2], '', `${where}: never two`);
-  if (list) assert.ok(rows.some((l) => /^ {2}\u203a /.test(l)), `${where}: the selection is visible\n${rows.join('\n')}`);
+  if (list) assert.ok(rows.some((l) => /^\u276f /.test(l)), `${where}: the selection is visible\n${rows.join('\n')}`);
 }
 
 test('resize: home and every overlay re-lay out at each size, shrinking and growing (40x10 up to 160x50, and too small)', async () => {
@@ -476,7 +476,7 @@ test('resize: home and every overlay re-lay out at each size, shrinking and grow
   try {
     await s.until(() => /\bmode\s+\S/.test(s.screen()), 'header');
     const screens = [
-      ['home', [], /ctrl\+c quit|ctrl\+c/, false],
+      ['home', [], /ctrl\+c to quit/, false],
       ['chooser', ['u'], /Switch project/, true],
       ['help', ['h'], /Session|Keys/, false],
       ['connect', ['h', 'c'], /Connect/, false],

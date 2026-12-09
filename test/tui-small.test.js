@@ -59,10 +59,10 @@ test('chooser (u) on a small terminal: one live block, Esc restores home, home h
     assert.strictEqual(blocks(s, 'Switch project'), 1, 'still exactly one block');
     assert.ok(!/Session|paused|Add folder/.test(s.vs.visible().join('\n')), s.vs.visible().join('\n'));
     assert.strictEqual(s.vs.tooWide.length, wrapped, 'the chooser wrapped no line');
-    const before = s.vs.visible().find((l) => /› /.test(l));
+    const before = s.vs.visible().find((l) => /^❯ /.test(l));
     s.child.stdin.write('\x1b'); await sleep(5); s.child.stdin.write('[B'); await sleep(150); // one arrow, split across chunks
     assert.strictEqual(blocks(s, 'Switch project'), 1, 'a split arrow is not Esc');
-    assert.notStrictEqual(s.vs.visible().find((l) => /› /.test(l)), before);
+    assert.notStrictEqual(s.vs.visible().find((l) => /^❯ /.test(l)), before);
     await s.key('\x1b', 200);
     assert.deepStrictEqual(s.lines(), home, 'Esc restored the home screen');
   } finally { await s.stop(); }
@@ -98,7 +98,7 @@ test('picker (a): home hotkeys are silent inside it, Esc restores home', async (
 });
 
 test('approval: home hotkeys are silent, Esc denies and the prompt is replaced by one result line', async () => {
-  const s = await session(120);
+  const s = await session(120, 24); // the prompt is ~15 rows: it replaces the home block only when it fits
   try {
     const code = /\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.text())[1];
     const base = `http://${LOOPBACK}:${s.port}`;
@@ -114,25 +114,25 @@ test('approval: home hotkeys are silent, Esc denies and the prompt is replaced b
     await sleep(300);
     const home = s.lines();
     const call = req('/mcp', { method: 'POST', headers: { Authorization: `Bearer ${tok.json.access_token}`, Accept: 'application/json, text/event-stream' }, json: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_command', arguments: { session: 'proj-00', project: 'proj-00', command: 'npm test' } } } });
-    await s.until(() => blocks(s, 'Approve command') === 1, 'approval prompt');
+    await s.until(() => blocks(s, 'Run command') === 1, 'approval prompt');
     for (const k of ['h', 'u', 'c']) await s.key(k);
-    assert.strictEqual(blocks(s, 'Approve command'), 1, 'hotkeys did not touch the prompt');
-    assert.ok(!/tether \d+\.\d+\.\d+ .*session:|ctrl\+c quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
-    assert.ok(!/Switch project|Session|url\s/.test(s.vs.visible().join('\n').split('Approve command')[1] || ''));
+    assert.strictEqual(blocks(s, 'Run command'), 1, 'hotkeys did not touch the prompt');
+    assert.ok(!/tether \d+\.\d+\.\d+ .*session |ctrl\+c to quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
+    assert.ok(!/Switch project|Session|url\s/.test(s.vs.visible().join('\n').split('Run command')[1] || ''));
     await s.key('\x1b', 250);
     const res = await call;
     assert.match(JSON.stringify(res.json), /declined/);
     const after = s.lines();
-    assert.strictEqual(blocks(s, 'Approve command'), 0, 'prompt erased');
+    assert.strictEqual(blocks(s, 'Run command'), 0, 'prompt erased');
     assert.deepStrictEqual(after.slice(0, home.length), home);
     const extra = after.slice(home.length);
-    assert.strictEqual(extra.filter((l) => /\u2715\s+denied\s+npm test/.test(l)).length, 1, 'one result line replaces the prompt');
-    assert.ok(extra.every((l) => /^ {2}\d\d:\d\d:\d\d /.test(l)), `only event lines follow the home screen: ${extra.join(' | ')}`);
+    assert.strictEqual(extra.filter((l) => /\u2717 denied\s+npm test/.test(l)).length, 1, 'one result line replaces the prompt');
+    assert.ok(extra.every((l) => /^\d\d:\d\d:\d\d /.test(l)), `only event lines follow the home screen: ${extra.join(' | ')}`);
   } finally { await s.stop(); }
 });
 
-const HOME_HEADER = /tether \d+\.\d+\.\d+ .*session:/;
-const HOME_KEYS = /ctrl\+c quit/;
+const HOME_HEADER = /tether \d+\.\d+\.\d+ .*session /;
+const HOME_KEYS = /ctrl\+c to quit/;
 
 test('an open screen replaces the home block; the home block returns only when it closes', async () => {
   const s = await session(100, 30);
@@ -176,11 +176,11 @@ test('pause and resume replace the home status without flooding scrollback', asy
       const home = s.lines();
       for (let i = 0; i < 5; i++) {
         s.child.stdin.write('p');
-        await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused header');
+        await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused header');
         assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
         assert.ok(!/super.*owner pause/.test(s.text()), 'no duplicate supervisor output');
-        assert.match(s.vs.visible().join('\n'), /\u23f8 paused/);
-        assert.match(s.vs.visible().join('\n'), /r resume/);
+        assert.match(s.vs.visible().join('\n'), /\u25cb paused/);
+        assert.match(s.vs.visible().join('\n'), /r to resume/);
         assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
         s.child.stdin.write('r');
         await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'resumed header');
@@ -208,10 +208,10 @@ test('supervisor pause updates the indicator after an overlay closes; owner resu
     await change('/pause');
     assert.strictEqual(blocks(s, 'Keys'), 1, 'remote pause leaves help intact');
     await s.key('\x1b', 200);
-    await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused header after help');
+    await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused header after help');
     await s.key('r');
-    assert.match(s.vs.visible().join('\n'), /\u23f8 paused/);
-    assert.match(s.vs.visible().join('\n'), /r resume/);
+    assert.match(s.vs.visible().join('\n'), /\u25cb paused/);
+    assert.match(s.vs.visible().join('\n'), /r to resume/);
     assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
     await change('/resume');
     await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'remote resume');
@@ -236,13 +236,13 @@ test('pause after activity scrolls the header away preserves events and repeated
     }
     await s.until(() => s.lines().some((l) => l.includes('event-24')), 'activity');
     await s.key('p');
-    await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused');
+    await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused');
     const count = s.lines().filter((l) => HOME_HEADER.test(l)).length;
     for (let i = 0; i < 3; i++) {
       await s.key('r');
       await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'running');
       await s.key('p');
-      await s.until(() => /\u23f8 paused/.test(s.vs.visible().join('\n')), 'paused again');
+      await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused again');
       assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, count);
     }
     for (let i = 0; i < 25; i++) {

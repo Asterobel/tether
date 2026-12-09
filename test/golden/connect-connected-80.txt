@@ -1,0 +1,13 @@
+Connect
+───────────────────────────────────────────────────────────────────────────────
+
+Open this on the other device:
+
+  │ https://tether.example.com/mcp
+  │
+  │ Code   ABCDE-FGHIJ
+
+✓ connected
+In Gemini: Connected Apps > Custom app
+
+esc to go back · enter when done

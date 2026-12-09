@@ -68,10 +68,10 @@ test('picker: j/k move, filter narrows, s selects the highlighted folder, shared
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, sharedPaths: [path.join(root, 'beta')] });
   await tick();
   assert.match(t.text(), /alpha/);
-  assert.match(t.text(), /beta\s+\u2713 shared/);
+  assert.match(t.text(), /\u2713 beta\s+shared/);
   t.input.write('/'); t.input.write('g'); t.input.write('a'); t.input.write('m'); await tick();
   t.input.write('\r'); await tick(); // Enter locks the filter
-  assert.match(t.text(), /\/ gam/);
+  assert.match(t.text(), /⌕ gam/);
   t.input.write('j'); await tick();
   t.input.write('s');
   assert.strictEqual(await p, path.join(root, 'gamma'));
@@ -123,10 +123,11 @@ test('picker: a long list scrolls inside a fixed window', async () => {
   const t = fake();
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, pageSize: 10 });
   await tick();
-  assert.match(t.text(), /\u2193 31 more/);
+  assert.match(t.text(), /\u2193 32 more/, 'nine rows and the more-line fill the ten-line window');
+  assert.doesNotMatch(t.text(), /\u2191 \d+ more/);
   for (let i = 0; i < 15; i++) t.input.write('j');
   await tick();
-  assert.match(t.text(), /\u2191 6 \u00b7 \u2193 25 more/);
+  assert.match(t.text(), /\u2191 \d+ more[\s\S]*\u2193 \d+ more/);
   t.input.write('q');
   await p;
 });

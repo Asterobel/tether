@@ -54,7 +54,7 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether skills [list|enable <name>|disable <name>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
-  tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default) · auto: never ask
+  tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default); auto: never ask
   tether approvals [<action> <ask|auto|deny>] [--project <name>]
                                        Fine-tune one action: edit, branch, commit, push, merge, task, command
   tether commands                 Show the commands Gemini may run (run_command): built-in lists and your saved rules
@@ -106,7 +106,7 @@ function addProject(file, folderArg, opts = {}) {
     if (opts.description) spec.description = opts.description;
     if (opts['read-only']) spec.readOnly = true;
     cfg.projects[name] = spec;
-    return `Shared "${name}" → ${folder}${spec.readOnly ? ' (read-only)' : ''}`;
+    return `Shared "${name}" ${GLYPHS.arrow} ${folder}${spec.readOnly ? ' (read-only)' : ''}`;
   });
 }
 
@@ -213,13 +213,13 @@ function commands(cmd, args, file) {
             if (s.readOnly) flags.push('read-only');
             if (s.isolated) flags.push('isolated');
             const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
-            console.log(`  ${c.green('●')} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.folder && s.folder !== s.project ? c.dim(`  [${s.folder}]`) : ''}${tag}${s.url ? c.dim(`  ${s.url}`) : ''}`);
+            console.log(`  ${c.green(GLYPHS.dot)} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.folder && s.folder !== s.project ? c.dim(`  [${s.folder}]`) : ''}${tag}${s.url ? c.dim(`  ${s.url}`) : ''}`);
           }
         }
         for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
         for (const e of errors) console.log(c.yellow(`! ${e}`));
         console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
-        console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} → ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
+        console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} ${GLYPHS.arrow} ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
       })();
     }
     case 'sessions': {
@@ -234,7 +234,7 @@ function commands(cmd, args, file) {
           if (s.readOnly) flags.push('read-only');
           if (s.isolated) flags.push('isolated');
           const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
-          console.log(`${c.green('●')} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}${s.folder ? `  folder=${s.folder}` : ''}  pid=${s.pid}${tag}${s.url ? `  ${s.url}` : ''}`);
+          console.log(`${c.green(GLYPHS.dot)} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}${s.folder ? `  folder=${s.folder}` : ''}  pid=${s.pid}${tag}${s.url ? `  ${s.url}` : ''}`);
         }
       })();
     }
@@ -320,10 +320,10 @@ function commands(cmd, args, file) {
           if (typeof p === 'string') c2.projects[f.project] = { path: p };
           const spec = c2.projects[f.project];
           spec.approvals = { ...(spec.approvals || {}), [action]: value };
-          return `${f.project}: ${action} → ${value}`;
+          return `${f.project}: ${action} ${GLYPHS.arrow} ${value}`;
         }
         c2.approvals = { ...(c2.approvals || {}), [action]: value };
-        return `${action} → ${value} (all projects). A running tether uses it right away.`;
+        return `${action} ${GLYPHS.arrow} ${value} (all projects). A running tether uses it right away.`;
       }));
       return;
     }
@@ -376,7 +376,7 @@ function commands(cmd, args, file) {
       const sb = defaultSandbox();
       if (sub === 'check') {
         if (!sb.supported()) { console.log('The sandbox is Windows-only for now; on this system commands run without it.'); return; }
-        console.log('Checking the sandbox (the first run builds its launcher; this can take a few seconds)…');
+        console.log(`Checking the sandbox (the first run builds its launcher; this can take a few seconds)${GLYPHS.ellipsis}`);
         return sb.check({ log: (t) => console.log(`  ${t}`) }).then((r) => {
           console.log(r.ok ? c.green('The sandbox works.') : c.red('The sandbox does not work on this computer. run_command will refuse to run until you fix it or set "sandbox": "off" in the config.'));
           if (!r.ok) process.exitCode = 1;
@@ -684,7 +684,7 @@ async function start(argv) {
       io.close();
       if (answer !== 'n' && answer !== 'no') {
         if (installRelease(update.latest)) {
-          console.log(c.green(`Updated to ${update.latest}. Starting it…\n`));
+          console.log(c.green(`Updated to ${update.latest}. Starting it${GLYPHS.ellipsis}\n`));
           const r = require('child_process').spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
           process.exit(r.status === null ? 1 : r.status);
         }
@@ -757,11 +757,11 @@ async function start(argv) {
   const evKey = (l) => String(l).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/^\s*\d\d:\d\d:\d\d\s+/, '');
   const pushEvent = (l) => {
     const k = evKey(l);
-    if (k.trim() && home.events.length && k === home.dupKey) { home.dupN++; home.events[home.events.length - 1] = `${l}${c.dim(` \u00d7${home.dupN}`)}`; return; }
+    if (k.trim() && home.events.length && k === home.dupKey) { home.dupN++; home.events[home.events.length - 1] = `${l}${c.dim(` ${GLYPHS.times}${home.dupN}`)}`; return; }
     home.dupKey = k; home.dupN = 1; home.events.push(l);
   };
   // Full-screen screens start on row 1 and end on their last content row; inline ones keep their spacing.
-  const flow = (lines) => (fsx.active() ? screen.trimBlankEdges(lines) : lines);
+  const flow = (lines) => (fsx.active() ? screen.trimBlankEdges(lines) : ['', ...lines]);
   const trackFull = (t) => {
     let text = String(t);
     if (text.startsWith('\r\x1b[2K')) { text = text.slice(5); home.open = null; }
@@ -843,9 +843,11 @@ async function start(argv) {
   const askNext = () => {
     if (asking || stack.length || !queue.length) return;
     asking = queue.shift();
-    const shown = flow(asking.cmd
-      ? screen.renderApproval(asking.cmd, { theme: c, clean })
-      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String }));
+    const prompt = asking.cmd
+      ? screen.renderApproval(asking.cmd, { theme: c, clean, cols: cols() })
+      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String, cols: cols() });
+    const shown = flow(prompt);
+    if (!fsx.active()) shown.push('');
     // On a terminal the prompt replaces the home block and is erased once answered (a one-line result replaces it);
     // other output waits meanwhile. Never truncated: a prompt with a line that would wrap stays in the scrollback.
     const fits = !!io && (fsx.active() || (shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows()));
@@ -855,7 +857,7 @@ async function start(argv) {
     stack = modal.open(stack, 'approval');
     asking.erase = fits ? shown.length : 0;
     if (io) holding = true;
-    asking.timer = setTimeout(() => { note(c.yellow(GLYPHS.err), c.dim('no answer, denied')); done(asking.cmd ? 'deny' : false); }, 120_000);
+    asking.timer = setTimeout(() => { note(c.error(GLYPHS.err), c.dim('no answer, denied')); done(asking.cmd ? 'deny' : false); }, 120_000);
   };
   const done = (result) => {
     const a = asking; asking = null; clearTimeout(a.timer);
@@ -865,7 +867,7 @@ async function start(argv) {
     audit({ kind: 'approval', what: a.cmd ? `${a.text} [cwd ${a.cmd.cwd}]` : a.text, detail: a.cmd ? result : result ? 'allowed' : 'declined' });
     const ok = a.cmd ? result !== 'deny' : !!result;
     const what = a.cmd ? `  ${clean(a.cmd.command)}` : '';
-    note(ok ? c.green(GLYPHS.ok) : c.yellow(GLYPHS.err), `${ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied'}${what}`);
+    note(ok ? c.success(GLYPHS.ok) : c.error(GLYPHS.err), `${ok ? (a.cmd && result !== 'once' ? 'allowed' : 'run once') : 'denied'}${what}`);
     flushHeld();
     if (homeRefreshPending) refreshHome();
     a.resolve(result); askNext();
@@ -913,7 +915,7 @@ async function start(argv) {
   };
   const headerParts = () => {
     const p = screen.renderHeaderParts(currentModel(), c);
-    return { top: p.top, footer: p.status ? [p.status, p.keybar] : [p.keybar] };
+    return { top: p.top, footer: [p.hint] };
   };
   const printHeader = () => {
     if (fsx.active()) { home.ready = true; home.parts = headerParts(); paintHome(); return; }
@@ -975,6 +977,7 @@ async function start(argv) {
       tunnel: settings.tunnel,
       cols: cols(),
       known: current.known || [],
+      connected: currentModel().connected,
       canRotate: canRotate() && !currentModel().connected, // once an app is connected (the header's own signal) a new code is pointless
     };
   };
@@ -995,8 +998,11 @@ async function start(argv) {
   const switchProject = () => withOverlay('switch', async () => {
     const projects = registry.current().projects;
     if (!projects.length) return;
-    const items = projects.map((p) => ({ label: p.name, note: p.inactive ? '' : 'active' }));
-    const i = await io.choose('Switch project', items, { initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true, collapse: false });
+    const items = projects.map((p) => ({ label: p.name, status: p.inactive ? '' : 'dot', meta: `${p.inactive ? '' : `active ${GLYPHS.sep} `}${p.path}` }));
+    const i = await io.choose('Switch project', items, {
+      initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true, collapse: false,
+      sub: `${projects.length} project${projects.length === 1 ? '' : 's'}`,
+    });
     if (i < 0) return;
     try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
   });
@@ -1096,7 +1102,7 @@ async function start(argv) {
     if (active) recordProjectUsage(active.name, usageFile);
     if (started) {
       if (!projects.length) note(c.yellow(GLYPHS.err), 'no projects shared');
-      else if (active) note(GLYPHS.arrow, `project  ${c.bold(active.name)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}`);
+      else if (active) note(c.success(GLYPHS.ok), `project  ${c.bold(active.name)}  ${active.path}${active.readOnly ? c.yellow('  read-only') : ''}`);
       else note(c.yellow(GLYPHS.err), c.yellow('no active project: tether use <name>'));
       for (const e of errors) note(c.yellow(GLYPHS.err), c.yellow(`skipped ${e}`));
     }
@@ -1112,7 +1118,7 @@ async function start(argv) {
     getContext: () => ({ active: registry.current().active || null, sessionId }),
     onAction: (action, detail, fullText) => {
       audit({ kind: 'super', action, what: `${action} ${detail}`, text: fullText });
-      logEvent('super', `${action} ${detail}`, fullText && fullText.length > 160 ? fullText.slice(0, 160) + '…' : (fullText || ''));
+      logEvent('super', `${action} ${detail}`, fullText && fullText.length > 160 ? fullText.slice(0, 160) + GLYPHS.ellipsis : (fullText || ''));
       if (action === 'pause' || action === 'resume') refreshHome();
     },
   });

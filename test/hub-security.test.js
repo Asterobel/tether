@@ -114,7 +114,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     const code1 = (await hub.until(/\bcode\s+([A-Z0-9-]+)/))[1];
     await hub.until(/\bmode\s+\S/);
     let worker = new Term(home, beta, ['--port', String(port)]); terms.push(worker);
-    await worker.until(/session: beta/);
+    await worker.until(/session beta/);
     assert.ok(fs.existsSync(path.join(home, 'hub.json')));
 
     // H2: authorize refuses a session that is not registered, on the page and on the submit.
@@ -158,7 +158,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
 
     // An --isolated worker cannot be reached via shared /mcp at all (only its dedicated /s/<id>/mcp URL)
     const iso = new Term(home, beta, ['--port', String(port), '--session', 'iso', '--isolated']); terms.push(iso);
-    await iso.until(/session: iso/);
+    await iso.until(/session iso/);
     const isoBlocked = await call(base, '/mcp', tokShared, 24, 'list_projects', { session: 'iso' });
     assert.strictEqual(isoBlocked.json.result.isError, true);
     assert.match(isoBlocked.json.result.content[0].text, /isolated/);
@@ -197,7 +197,7 @@ test('H1/H2/P1: real hub + worker (hub terminal is --project alpha --read-only)'
     const ghostAgain = await authParams(base, '/s/beta/mcp');
     assert.strictEqual((await httpReq(base, '/authorize?' + new URLSearchParams(ghostAgain.params))).status, 400, 'authorize refuses a session that has closed');
     worker = new Term(home, beta, ['--port', String(port)]); terms.push(worker);
-    await worker.until(/session: beta/);
+    await worker.until(/session beta/);
     assert.ok(plain(worker.out).includes(`${base}/s/beta/mcp`), 'same id is reused');
     const stale = await rpc(base, '/s/beta/mcp', tokBeta, 31, 'ping');
     assert.strictEqual(stale.status, 401, 'the old token must not work against the new registration');

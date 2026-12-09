@@ -40,14 +40,14 @@ async function checkHotkeys(hub) {
   const lines = () => vs.all().filter(Boolean);
   const visible = () => vs.visible().join('\n');
   try {
-    await until(/\bmode\s+\S/);
+    await until(/mode\s+\S/);
     await sleep(200);
-    assert.match(strip(raw), /h help.*a add folder.*ctrl\+c quit/);
+    assert.match(strip(raw), /h for help.*a to add folder.*ctrl\+c to quit/);
     const home = lines();
 
     const before = raw.length;
     child.stdin.write('h'); // one keystroke, no Enter
-    await until(/Session[\s\S]*esc back/, 20_000, before);
+    await until(/Session[\s\S]*esc to close/, 20_000, before);
     assert.match(strip(raw), /supervisor\s+127\.0\.0\.1:\d+/);
     assert.match(strip(raw), /config\s+\S+config\.json/);
     child.stdin.write('\x1b'); // esc closes help
@@ -58,16 +58,16 @@ async function checkHotkeys(hub) {
     const bareMark = raw.length;
     child.stdin.write('c');
     await sleep(250);
-    assert.doesNotMatch(strip(raw.slice(bareMark)), /\bConnect\b|url\s+http|code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
+    assert.doesNotMatch(strip(raw.slice(bareMark)), /\bConnect\b|│ http|Code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
     assert.deepStrictEqual(lines(), home, `${mode}: bare c does nothing on the home screen`);
 
     const enterHelpMark = raw.length;
     child.stdin.write('h');
-    await until(/Session[\s\S]*esc back/, 20_000, enterHelpMark);
+    await until(/Session[\s\S]*esc to close/, 20_000, enterHelpMark);
     const enterConnectMark = raw.length;
     child.stdin.write('c');
-    const connectText = await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, enterConnectMark);
-    assert.match(connectText, /code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
+    const connectText = await until(/Connect[\s\S]*│ http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, enterConnectMark);
+    assert.match(connectText, /Code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
     if (hub) assert.match(connectText, /dedicated\s+http:\/\/127\.0\.0\.1:\d+\/s\/[^/\s]+\/mcp/);
     else assert.doesNotMatch(connectText, /dedicated/);
     assert.doesNotMatch(connectText, /ReferenceError|currentCode|publicUrl/);
@@ -77,14 +77,14 @@ async function checkHotkeys(hub) {
 
     const helpMark = raw.length;
     child.stdin.write('h');
-    await until(/Session[\s\S]*esc back/, 20_000, helpMark);
+    await until(/Session[\s\S]*esc to close/, 20_000, helpMark);
     const nestedMark = raw.length;
     child.stdin.write('c');
-    await until(/Connect[\s\S]*url\s+http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, nestedMark);
+    await until(/Connect[\s\S]*│ http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, nestedMark);
     const backMark = raw.length;
     child.stdin.write('\x1b');
-    await until(/Session[\s\S]*esc back/, 20_000, backMark);
-    assert.match(visible(), /Session[\s\S]*esc back/, `${mode}: Esc from connect returns to help`);
+    await until(/Session[\s\S]*esc to close/, 20_000, backMark);
+    assert.match(visible(), /Session[\s\S]*esc to close/, `${mode}: Esc from connect returns to help`);
     assert.doesNotMatch(visible(), /\bConnect\b/);
     child.stdin.write('\x1b');
     await sleep(200);
@@ -92,9 +92,9 @@ async function checkHotkeys(hub) {
     assert.doesNotMatch(visible(), /\bConnect\b|\bSession\b/);
 
     child.stdin.write('p');
-    await until(/\u23f8 paused/);
-    assert.match(strip(raw), /\u23f8 paused/);
-    assert.match(strip(raw), /r resume/);
+    await until(/\u25cb paused/);
+    assert.match(strip(raw), /\u25cb paused/);
+    assert.match(strip(raw), /r to resume/);
     child.stdin.write('\x03'); // ctrl+c in raw mode
     assert.strictEqual(await Promise.race([exited, sleep(10_000).then(() => 'timeout')]), 0, `${mode}: Ctrl+C exits cleanly`);
   } finally {

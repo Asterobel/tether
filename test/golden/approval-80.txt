@@ -1,0 +1,13 @@
+───────────────────────────────────────────────────────────────────────────────
+Run command · from project tether
+Asks to run a shell command in D:\code\tether
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  │ npm test
+
+Allow this?
+  y  Yes, run once
+  a  Yes, and always allow "npm test"
+  p  Yes, and always allow "npm *"
+❯ n  No
+
+esc to decline

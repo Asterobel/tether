@@ -111,7 +111,7 @@ test('multi-session Hub + Worker routing: two terminals share one port/domain wi
       if (/\bmode\s+\S/.test(plain(workerOut))) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    assert.match(plain(workerOut), /session: beta/, `Worker did not attach:\n${workerOut}`);
+    assert.match(plain(workerOut), /session beta/, `Worker did not attach:\n${workerOut}`);
     assert.ok(plain(workerOut).includes(`${base}/s/beta/mcp`), `Worker banner missing session URL:\n${workerOut}`);
 
     // `tether sessions` lists both sessions with project and folder

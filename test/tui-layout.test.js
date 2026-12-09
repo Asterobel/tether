@@ -22,7 +22,7 @@ function term(rows, columns) {
 }
 const names = Array.from({ length: 30 }, (_, i) => `project-${String(i).padStart(2, '0')}`);
 const count = (vs, text) => vs.all().filter((l) => l.includes(text)).length;
-const cursorRow = (vs) => vs.visible().find((l) => /^ {2}› /.test(l));
+const cursorRow = (vs) => vs.visible().find((l) => /^❯ /.test(l));
 
 async function press(t, seq, n = 1) { for (let i = 0; i < n; i++) { t.input.write(seq); await tick(); } }
 
@@ -33,7 +33,7 @@ test('chooser taller than the terminal: one live block, window follows the curso
   const p = io.choose('Switch project', names.map((label) => ({ label })), { cancellable: true });
   await tick();
   const seen = new Set();
-  const note = () => { const l = cursorRow(t.vs); if (l) seen.add(l.replace(/^ {2}› /, '').trim()); };
+  const note = () => { const l = cursorRow(t.vs); if (l) seen.add(l.replace(/^❯\s+/, '').trim()); };
   note();
   for (let i = 0; i < 29; i++) { await press(t, '\x1b[B'); note(); }
   assert.strictEqual(seen.size, 30, 'every item was reachable going down');

@@ -1,0 +1,19 @@
+Help
+───────────────────────────────────────────────────────────────────────────────
+
+Keys
+  h           help
+  p / r       pause / resume
+  a           add a folder
+  u           switch project
+  c           connect another device
+  ctrl+c      quit
+
+Session
+  id          tether
+  hub         127.0.0.1:8787  pid 42
+  supervisor  127.0.0.1:9001
+  config      ~/.tether/config.json
+  audit       ~/.tether/audit.log
+
+esc to close · c to connect
