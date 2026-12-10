@@ -75,7 +75,7 @@ Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r
 | `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
 | `tether sessions` | Show open tether terminals and their same-domain session URLs |
 | `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
-| `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`) |
+| `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`, `reports`, `report <id>`) |
 | `tether skills` | Choose which skills (SKILL.md folders) Gemini may load; none by default |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |
@@ -87,7 +87,7 @@ Gemini works directly with your local files, so keeping your projects under vers
 
 ## Supervising Gemini and running multiple sessions
 
-Claude Code (or any local agent) can watch and steer Gemini over a loopback-only supervisor channel: run `tether supervise watch`, `send <text>`, `answer <id> <text>`, `pause [reason]`, `resume`, or `status`. In Claude Code, a single permission rule — `Bash(tether supervise *)` — covers the CLI without extra MCP configuration or tokens in project files. The supervisor listener never passes through the tunnel and cannot approve actions or change tether's config.
+Claude Code (or any local agent) can watch and steer Gemini over a loopback-only supervisor channel: run `tether supervise watch`, `send <text>`, `answer <id> <text>`, `pause [reason]`, `resume`, `status`, `reports` or `report <id>`. Gemini sends task results back with `supervisor_inbox`'s `report` input; `reports` lists them and `report <id>` prints one in full. In Claude Code, a single permission rule — `Bash(tether supervise *)` — covers the CLI without extra MCP configuration or tokens in project files. The supervisor listener never passes through the tunnel and cannot approve actions or change tether's config.
 
 To keep Gemini busy through a queue in one chat turn, tell it to call `supervisor_inbox` with `wait_s 45`. The call returns as soon as you `send` something, or after 45 seconds with a "no work yet, call again" note, so Gemini keeps looping without you typing in between. `tether supervise send --stop` ends the loop, and `pause` does too. Repeated empty waits show up as a single line in the tether window.
 

@@ -49,7 +49,7 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether list                     Show what is shared (sorted by recent use; active sessions at the bottom)
   tether sessions                 Show open tether terminals and their session URLs (same domain, no extra subdomains)
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
-  tether supervise <watch|send|answer|pause|resume|status> [--session <id>]
+  tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                        Supervise a running tether session over loopback (never tunneled)
   tether skills [list|enable <name>|disable <name>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
@@ -449,7 +449,7 @@ async function resolveSupervisorDescriptor(sessionRef) {
 
 async function runSuperviseCli(args) {
   const [sub, ...rest] = args;
-  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send [--stop] <text> | answer <id> <text> | pause [reason] | resume | status> [--session <id>]';
+  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send [--stop] <text> | answer <id> <text> | pause [reason] | resume | status | reports [--since <n>] | report <id>> [--session <id>]';
   if (!sub || sub === 'help' || sub === '--help') { console.log(usage); return; }
   const flagSpec = { '--session': 'value', '--sender': 'value', '--since': 'value', '--all': 'bool', '--json': 'bool', '--stop': 'bool' };
   const f = takeFlags(rest, flagSpec);
@@ -469,6 +469,28 @@ async function runSuperviseCli(args) {
     console.log(`pause: ${s.pause.paused ? s.pause.state : 'none'}${s.pause.ownerPaused ? ` (owner: ${s.pause.ownerReason || 'paused'})` : ''}${s.pause.supervisorPaused ? ` (supervisor: ${s.pause.supervisorReason || 'paused'})` : ''}`);
     console.log(`unread: ${s.unread}  open questions: ${s.openQuestions.length}`);
     for (const q of s.openQuestions) console.log(`  ${stripControl(q.id)}: ${stripControl(q.question)}`); // Gemini wrote these
+    return;
+  }
+  if (sub === 'reports') {
+    const r = await req({ method: 'GET', path: `/reports?since=${Math.max(0, Number(f.since) || 0)}` });
+    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
+    if (f.json) { console.log(JSON.stringify(r.json.reports, null, 2)); return; }
+    if (!r.json.reports.length) { console.log('No reports.'); return; }
+    for (const x of r.json.reports) {
+      // Gemini wrote these: strip control characters before printing.
+      console.log(`${stripControl(x.id)}  reply_to=${stripControl(x.replyTo || '-')}  ${new Date(x.createdAt).toISOString()}  ${x.size} chars  ${stripControl(x.first)}`);
+    }
+    return;
+  }
+  if (sub === 'report') {
+    const id = f._[0];
+    if (!id || !/^r\d+$/.test(id)) fail('Usage: tether supervise report <id> [--session <id>]  (ids look like r1)');
+    const r = await req({ method: 'GET', path: `/reports/${id}` });
+    if (r.status === 404) fail(`No report ${id}.`);
+    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
+    if (f.json) { console.log(JSON.stringify(r.json, null, 2)); return; }
+    console.log(`${stripControl(r.json.id)}  reply_to=${stripControl(r.json.replyTo || '-')}  ${new Date(r.json.createdAt).toISOString()}  ${r.json.size} chars\n`);
+    console.log(String(r.json.text).split(/\r?\n/).map((line) => stripControl(line)).join('\n')); // line breaks kept, control characters stripped
     return;
   }
   if (sub === 'send') {
