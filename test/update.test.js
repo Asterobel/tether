@@ -12,7 +12,6 @@ const {
   extractCompleteRelease,
   latestTag,
   installCommand,
-  gitInstallCommand,
   localInstallCommand,
   stagedPackageDir,
   validateInstallDir,
@@ -91,8 +90,10 @@ test('canonical install commands use release tarballs, allow-remote=root, and np
   const winVer = installCommand('0.20.0', 'win32');
   const vUrl = versionTarballUrl('0.20.0');
   assert.strictEqual(winVer, `npm.cmd install -g --allow-remote=root --allow-scripts=${vUrl} ${vUrl}`);
-  assert.match(gitInstallCommand('0.20.0', 'win32'), /^npm\.cmd install -g --allow-git=root --allow-scripts=github:Asterobel\/tether github:Asterobel\/tether#v0\.20\.0$/);
   assert.match(localInstallCommand('C:\\tmp\\tether-0.20.0.tgz', { prefix: 'C:\\tmp\\stage', platform: 'win32' }), /--allow-file=root --allow-scripts="[^"]+tether-0\.20\.0\.tgz"/);
+  // A github: spec breaks global installs of a package with a postinstall (0.19.x shipped empty installs).
+  for (const cmd of [winLatest, linLatest, winVer, installCommand('0.20.0', 'linux')]) assert.doesNotMatch(cmd, /github:|--allow-git/);
+  assert.strictEqual(require('../lib/update').gitInstallCommand, undefined);
 });
 test('a staged CLI that fails its startup probe cannot replace the live package', async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-probe-'));
