@@ -256,10 +256,16 @@ test('release discovery never advertises incomplete releases, drafts, or prerele
   assert.match(notices[0], /checkout/i);
 });
 
-test('repository package.json resilient postinstall and full REQUIRED_RUNTIME_FILES pass validation', () => {
+test('repository package.json has no install scripts (github: installs) and full REQUIRED_RUNTIME_FILES pass validation', () => {
   const repoRoot = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.postinstall, /remove-ps1-shim\.js/);
+  // Any of these makes npm run a nested global install of the git clone, which leaves the 0.19.x updaters an empty install.
+  for (const s of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'build']) {
+    assert.strictEqual(pkg.scripts[s], undefined, `package.json must not define scripts.${s}`);
+  }
+  // The release archive carries the postinstall instead, and it still passes validation there.
+  const { POSTINSTALL } = require('../lib/remove-ps1-shim');
+  assert.match(POSTINSTALL, /remove-ps1-shim\.js/);
   assert.ok(pkg.files.includes('lib/'), 'lib/ must be included in package files');
   assert.strictEqual(validateInstallDir(repoRoot, pkg.version).ok, true);
   assert.strictEqual(inspectInstallation({ root: repoRoot }).filesOk, true);

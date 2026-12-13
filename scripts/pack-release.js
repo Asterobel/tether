@@ -7,7 +7,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 const { REQUIRED_RUNTIME_FILES, sha256File } = require('../lib/update');
+const { POSTINSTALL } = require('../lib/remove-ps1-shim');
+
+// Any of these makes npm prepare a git dependency with a nested install (pacote lib/git.js, #prepareDir).
+const INSTALL_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'build'];
 
 const ROOT = path.resolve(__dirname, '..');
 const CONTENTS = new Set([...REQUIRED_RUNTIME_FILES, 'README.md', 'docs/reference.md',
@@ -20,9 +25,22 @@ function main() {
   const cacheDir = path.join(outDir, '.npm-cache');
   const options = { cwd: ROOT, encoding: 'utf8', windowsHide: true,
     env: { ...process.env, npm_config_cache: cacheDir, npm_config_pack_destination: outDir } };
-  const pack = process.platform === 'win32'
-    ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd pack'], options)
-    : spawnSync('npm', ['pack', '--pack-destination', outDir], options);
+  // The archive gets the Windows shim postinstall; the repository's package.json must not have it (see POSTINSTALL).
+  const pkgPath = path.join(ROOT, 'package.json');
+  const sourcePkgText = fs.readFileSync(pkgPath, 'utf8');
+  if (INSTALL_SCRIPTS.some((s) => pkg.scripts && pkg.scripts[s])) {
+    throw new Error('package.json must not have install scripts; they break github: installs. See lib/remove-ps1-shim.js.');
+  }
+  const releasePkgText = JSON.stringify({ ...pkg, scripts: { ...pkg.scripts, postinstall: POSTINSTALL } }, null, 2) + '\n';
+  let pack;
+  try {
+    fs.writeFileSync(pkgPath, releasePkgText);
+    pack = process.platform === 'win32'
+      ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd pack'], options)
+      : spawnSync('npm', ['pack', '--pack-destination', outDir], options);
+  } finally {
+    fs.writeFileSync(pkgPath, sourcePkgText);
+  }
   // Every file under lib is runtime code. Additions must update both inventories.
   for (const file of fs.readdirSync(path.join(ROOT, 'lib'), { recursive: true, withFileTypes: true })) {
     if (!file.isFile()) continue;
@@ -66,7 +84,10 @@ function main() {
     if (extract.status !== 0) throw new Error('Archive extraction failed');
     for (const rel of CONTENTS) {
       const file = path.join(check, 'package', rel);
-      if (!fs.lstatSync(file).isFile() || sha256File(file) !== sha256File(path.join(ROOT, rel))) {
+      const expected = rel === 'package.json'
+        ? crypto.createHash('sha256').update(releasePkgText).digest('hex')
+        : sha256File(path.join(ROOT, rel));
+      if (!fs.lstatSync(file).isFile() || sha256File(file) !== expected) {
         throw new Error('Packed bytes differ for ' + rel);
       }
     }
