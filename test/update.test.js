@@ -13,6 +13,8 @@ const {
   latestTag,
   installCommand,
   localInstallCommand,
+  parseNpmMajor,
+  needsAllowFlags,
   stagedPackageDir,
   validateInstallDir,
   validateLaunchers,
@@ -94,6 +96,18 @@ test('canonical install commands use release tarballs, allow-remote=root, and np
   // A github: spec breaks global installs of a package with a postinstall (0.19.x shipped empty installs).
   for (const cmd of [winLatest, linLatest, winVer, installCommand('0.20.0', 'linux')]) assert.doesNotMatch(cmd, /github:|--allow-git/);
   assert.strictEqual(require('../lib/update').gitInstallCommand, undefined);
+});
+
+test('npm 12 allow flags are passed only when npm is 12+ or its version is unknown', () => {
+  assert.strictEqual(parseNpmMajor('11.6.0\n'), 11);
+  assert.strictEqual(parseNpmMajor('12.0.1'), 12);
+  assert.strictEqual(parseNpmMajor('garbage'), null);
+  assert.strictEqual(parseNpmMajor(''), null);
+  assert.strictEqual(needsAllowFlags(11), false);
+  assert.strictEqual(needsAllowFlags(10), false);
+  assert.strictEqual(needsAllowFlags(12), true);
+  assert.strictEqual(needsAllowFlags(13), true);
+  assert.strictEqual(needsAllowFlags(null), true);
 });
 test('a staged CLI that fails its startup probe cannot replace the live package', async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-probe-'));
