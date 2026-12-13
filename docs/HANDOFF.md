@@ -92,7 +92,7 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/skills.js` | Skill discovery (SKILL.md folders), enabled list, instructions block, `load_skill` text behind a per-skill jail |
 | `lib/oauth.js` | OAuth 2.1 + PKCE, dynamic registration and CIMD, RFC 8707 resource binding (for `/mcp` and `/s/<session>/mcp`), hashed refresh and access tokens, revoke, supersede |
 | `lib/config.js` | Settings file, defaults, project resolution (projects + workspaces), live reload, `usage.json` LRU ordering for `tether list` |
-| `scripts/gemini-experiments.js` | Throwaway experiment harness for Gemini web E0–E9 (including `sleep_test`, E6 forged fixtures, and offline E9) |
+| `scripts/gemini-experiments.js` | Throwaway experiment harness for Gemini web E0–E9 (including `sleep_test` and offline E9; E6 retired, see Decisions) |
 | `lib/jail.js` | Path containment and deny globs for file tools |
 | `lib/workspace.js` | Live project registry (watches the settings file and workspace folders) |
 | `lib/detect.js` | Task detection (npm, Maven, Gradle, Cargo, Go, .NET, pytest, Make) |
