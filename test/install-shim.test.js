@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { removePowerShellShim, cleanup } = require('../lib/remove-ps1-shim');
+const { removePowerShellShim, cleanup, cleanupAtStartup } = require('../lib/remove-ps1-shim');
 
 const SHIM = `#!/usr/bin/env pwsh
 $basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent
@@ -125,6 +125,42 @@ test('manual repair derives the global prefix from the installed script', { skip
   const r = spawnSync(process.execPath, [path.join(libDir, 'remove-ps1-shim.js')], { env, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr || (r.error && r.error.message) || 'spawn failed');
   assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), false);
+});
+
+test('startup cleanup removes the shim for a global install whose postinstall never ran', (t) => {
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-shim-start-'));
+  const packageDir = path.join(prefix, 'node_modules', 'tether');
+  fs.mkdirSync(packageDir, { recursive: true });
+  fs.writeFileSync(path.join(prefix, 'tether.ps1'), SHIM);
+  fs.writeFileSync(path.join(prefix, 'tether.cmd'), '@ECHO off\r\n');
+  t.after(() => fs.rmSync(prefix, { recursive: true, force: true }));
+
+  assert.strictEqual(cleanupAtStartup({ packageDir, platform: 'linux' }), false);
+  assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), true, 'non-Windows leaves it');
+  assert.strictEqual(cleanupAtStartup({ packageDir, platform: 'win32' }), true);
+  assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), false);
+  assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.cmd')), true);
+  assert.strictEqual(cleanupAtStartup({ packageDir, platform: 'win32' }), false, 'idempotent');
+});
+
+test('startup cleanup never touches anything from a checkout or another copy', (t) => {
+  // A checkout two levels below a folder with a tether.ps1: not under node_modules, so nothing happens.
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-shim-co-'));
+  const checkout = path.join(outer, 'src', 'tether');
+  fs.mkdirSync(checkout, { recursive: true });
+  fs.writeFileSync(path.join(outer, 'tether.ps1'), SHIM);
+  // A copy under some node_modules that is not the package installed at that prefix.
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-shim-other-'));
+  fs.mkdirSync(path.join(prefix, 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(prefix, 'tether.ps1'), SHIM);
+  t.after(() => { fs.rmSync(outer, { recursive: true, force: true }); fs.rmSync(prefix, { recursive: true, force: true }); });
+
+  assert.strictEqual(cleanupAtStartup({ packageDir: checkout, platform: 'win32' }), false);
+  assert.strictEqual(fs.existsSync(path.join(outer, 'tether.ps1')), true);
+  assert.strictEqual(cleanupAtStartup({ packageDir: path.join(prefix, 'node_modules', 'tether'), platform: 'win32' }), false,
+    'package folder missing: not installed there');
+  assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), true);
+  assert.strictEqual(cleanupAtStartup({ packageDir: path.resolve(__dirname, '..'), platform: 'win32' }), false, 'this repository');
 });
 
 test('failed optional shim cleanup never throws or breaks an installation', () => {
