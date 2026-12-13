@@ -99,7 +99,7 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/setup.js`, `lib/prompt.js` | Guided setup and the raw-mode terminal menus |
 | `lib/tunnel.js` | Starting and watching tunnels |
 | `lib/update.js` | Update check at start (newest `vX.Y.Z` tag via `git ls-remote`) and staged/validated self-update with backup & rollback |
-| `lib/remove-ps1-shim.js` | Windows `postinstall`: remove npm's verified `tether.ps1` shim after linking so PowerShell uses `tether.cmd` |
+| `lib/remove-ps1-shim.js` | Remove npm's verified `tether.ps1` shim so PowerShell uses `tether.cmd`: the release archive's `postinstall` (`POSTINSTALL`, added by `scripts/pack-release.js`) and `cleanupAtStartup()` |
 | `lib/migrate.js` | One-time move of `~/.neon-bridge` to `~/.tether` (CLI only) |
 | `lib/cimd.js` | Client ID metadata document fetching |
 | `docs/releases/` | Historical release notes and the current candidate |
@@ -111,6 +111,17 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+### Unreleased (after the 0.21.0 candidate)
+
+Closed out the 0.19.x git-install bug (`docs/bug-git-install-0.19.md`): the postinstall moved out of the repository's
+`package.json` into the packed archive only, plus a startup shim cleanup, so git installs work again and 0.19.1 users
+can self-update to the next tag ("Candidate package validation failed: Installation directory is missing" before);
+removed the unused `gitInstallCommand()`;
+the updater rejects a staged or live package folder that is a link and rolls back to a real folder (the old rollback
+crashed on a dangling junction); `--allow-*` flags are skipped on npm 11 and older; README, reference and the
+0.19.x release notes tell 0.19.0 users to decline the update prompt and everyone to install from release archives.
+`npm test` now runs `scripts/run-tests.js`, since `node --test test/` fails on Node 24.
 
 ### 0.21.0 (2026-12-13)
 
@@ -136,7 +147,8 @@ terminal rendering improvements and archive recovery. Removed the T3 Code integr
 
 ### 0.19.1 (2026-12-13, installation packaging & self-update reliability hotfix)
 
-- Moved `scripts/remove-ps1-shim.js` to `lib/remove-ps1-shim.js` (inside `"lib/"` in `package.json` `"files"`) so `github:` installs pack the postinstall script reliably across npm 11 and npm 12; hardened `cleanup()`/`main()` so optional shim cleanup never fails an installation and resolves junctions cleanly.
+- Moved `scripts/remove-ps1-shim.js` to `lib/remove-ps1-shim.js` (inside `"lib/"` in `package.json` `"files"`), meant to make `github:` installs pack the postinstall script (it didn't help: any git install of 0.19.x installs no
+files, see the Gotchas); hardened `cleanup()`/`main()` so optional shim cleanup never fails an installation and resolves junctions cleanly.
 - Replaced direct in-place `installRelease()` with `safeInstallRelease()` in `lib/update.js` and `tether.js`: stages and validates candidate packages (version, required runtime files including `lib/sandbox/TetherSandbox.cs`, and `postinstall` target) in an isolated `--prefix` before modifying the live install, backs up the existing install + `recovery.json` outside the target directory, validates post-install files, and rolls back automatically on failure or interruption.
 
 ### 0.19.0 (2026-12-13, unified TUI, session lifecycle & Windows PowerShell launcher fix)
@@ -162,7 +174,8 @@ terminal rendering improvements and archive recovery. Removed the T3 Code integr
   falls back to `tether.cmd`, CMD keeps `.cmd`, and POSIX keeps the extensionless shim. npm 12 blocks install scripts
   by default, so the install command and self-update pass `--allow-scripts=github:Asterobel/tether`; tarball installs
   must pass the tarball's absolute path. If scripts are disabled, run
-  `node "$(npm root -g)/tether/scripts/remove-ps1-shim.js"` or delete `<prefix>\tether.ps1`. Verified from an
+  `node "$(npm root -g)/tether/scripts/remove-ps1-shim.js"` or delete `<prefix>\tether.ps1` (since 0.19.1 the script
+  is `lib/remove-ps1-shim.js`, and the `github:` install route is broken; see the Gotchas). Verified from an
   npm-packed tarball in isolated prefixes under PowerShell 5.1 Restricted and AllSigned: fresh install, reinstall,
   upgrade, space/Unicode prefix, `npm link` and uninstall; a local install leaves the global prefix alone; npm 9-11
   still run the postinstall with the flag.
@@ -304,9 +317,21 @@ terminal rendering improvements and archive recovery. Removed the T3 Code integr
 - Some agents saved files with CRLF; keep everything LF.
 - Gemini is stateless over MCP: it re-initializes before calls and never tells tether when an app is removed, so
   "connected" can only mean "a stored sign-in exists / it called recently".
-- npm 12 refuses git installs unless `--allow-git=root` (or `all`) is passed. It also blocks install scripts unless
-  `--allow-scripts` names the dependency; git installs match `github:Asterobel/tether`, tarballs match only the
-  tarball's absolute path.
+- **The repository's `package.json` must never have an install-type script** (`preinstall`, `install`,
+  `postinstall`, `prepare`, `prepack`, `build`); a test and `scripts/pack-release.js` enforce it. For a git dependency
+  with one, npm's fetcher runs `npm install` inside its temporary clone, and that nested npm inherits the outer
+  `-g`/`--prefix` through `npm_config_*` env vars (which beat a project `.npmrc`). It globally links the clone, so
+  `<prefix>/node_modules/tether` becomes a junction to the clone, which npm deletes straight after: 0 files installed
+  (verified 2026-12-13, npm 11.6, Windows; git installs of 0.19.0 to 0.20.1 are all empty). The 0.19.0 and 0.19.1
+  updaters install the newest tag from git, so every tag must stay git-installable. The Windows shim postinstall
+  (`POSTINSTALL` in `lib/remove-ps1-shim.js`) is added only to the packed archive's `package.json` by
+  `scripts/pack-release.js`, and `tether.js` runs `cleanupAtStartup()` for installs that skipped it. Re-verified with a
+  real `npm install -g git+file://...`: 50 files without the postinstall, 0 files and a junction with it.
+  `lib/update.js` has no git command; the updater rejects a staged or live package folder that is a link.
+  0.19.0's updater has no rollback, so 0.19.0 users should still decline its prompt (README).
+- npm 12 blocks install scripts unless `--allow-scripts` names the dependency; tarballs match only the tarball's
+  absolute path. npm 11 and older warn "Unknown cli config" for `--allow-*`, so the updater checks `npm -v` and leaves
+  them out there.
 - Windows PowerShell resolves `tether.ps1` before `tether.cmd` and `.exe`, even when an earlier PATH entry has the
   `.cmd`. npm recreates its `.ps1` on every global install; tether's postinstall removes it. Don't change execution
   policies, delete the `.cmd`, or add a native wrapper.
@@ -322,6 +347,11 @@ global `tether` is `npm link`ed to the checkout.
 ## Open items
 
 - Exercise provider editor re-entry and live DNS reconciliation on a dedicated test account.
+- Not yet verified for the git-install fix: npm 12 with the archive URL and `--allow-scripts`, and the self-update on
+  Linux/macOS (the npm cause is platform-independent; the unit tests cover the link checks with symlinks there).
+- Release the git-install fix soon: until a tag without the postinstall exists, 0.19.1 self-updates keep failing and
+  0.19.0 self-updates keep deleting the install. Build the archive with `scripts/pack-release.js` (it adds the
+  postinstall), never a bare `npm pack`.
 - npm 12+ blocks lifecycle scripts by default, so a global install must pass `--allow-scripts` (tarballs: the absolute
   path) or the PowerShell shim must be removed manually. A blocked install cannot repair its own first run; keep the
   README, reference and troubleshooting current.
