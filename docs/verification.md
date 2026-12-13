@@ -1,3 +1,28 @@
+# Release verification, 0.21.0
+
+## Completed in-environment verification (2026-12-13)
+
+- [M] **Broad non-spawning unit, UI, font, notification/mouse, golden, CLI, server, skills, and efficiency/usage sweep** (33 test files, 272 tests): **270 passed, 0 failed, 2 expected Windows file-symlink skips** (`13.76s`).
+- [M] **Workspace schema & isolation regression verification** (`test/workspace.test.js`): **8/8 non-spawning tests passed**, plus `2` child-process task tests (`workspace.test.js:126,141`) hitting Restricted Token `spawn EPERM` pending host verification. Confirmed `load_skill` wording, `read_file(path)` / `read_file(files)` mutual exclusion, empty-batch rejection, per-item jail/deny isolation, Gemini-compatible schema (no `oneOf`/`anyOf`), and preserved `required` schemas on `write_file`/`delete_file`/`task_status`.
+- [M] **Production preview matrix (`scripts/preview-tui.js`)**:
+  - Plain (`--all --matrix --verify`): **639/639 renders passed** (`71` states × `9` sizes `30x7` through `200x48`, `13.4s`, zero width/height overflows).
+  - ANSI color (`--all --matrix --verify --color`): **639/639 renders passed** (`13.4s`, zero overflows).
+  - Verified rendered 120×18 frames for `picker`, `picker-continue`, `picker-disabled`, `picker-overflow`, `picker-unsaved`, `setup-folders`, `setup-continue`, `font-install`, `palette-notice`, and `palette-usage-output`.
+- [M] **Single-worker runtime benchmark (`node scripts/bench-tui.js --worker .`)**: `moduleLoadMs: 28.49 ms`, `renderPerFrameMs: 0.0700 ms`, `warmUs: 4.70 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `mcpLatencyMs: 1.14 ms`, `mcpThroughputRps: 877.7 req/s`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`, `rssBytes: 80.66 MB`.
+- [M] **Runtime package inventory (`lib/update.js` `REQUIRED_RUNTIME_FILES`, `scripts/pack-release.js`, `scripts/verify-release.js`)**: Updated to include `lib/fonts.js`, `lib/output.js`, `lib/usage.js`, and `lib/notify.js` (48 runtime files + 5 package metadata/doc files = 53 canonical archive entries). `scripts/verify-release.js` extended to verify installed batched `read_file`/`edit_file`, `if_rev`, `outline`, `summarizeExecution`, `task_status` output retrieval, `tether usage --json`, Settings Commands classification, isolated font detection, and notification scope isolation.
+
+## Pending standalone host verification (outside Restricted Token sandbox)
+
+The following operations spawn child `node`, `git`, `npm`, or sandbox launcher processes blocked by the Restricted Token sandbox (`spawn EPERM`) and must complete on the Windows host before tagging/publishing `v0.21.0`:
+
+- [U] Full `npm.cmd test` (including `test/active.test.js`, `test/tools.test.js`, `test/hub.test.js`, `test/hub-security.test.js`, `test/workspace.test.js` task runs, `test/process-protect.test.js`, `test/non-interactive.test.js`, `test/tui-small.test.js`, `test/hotkeys.test.js`, `test/header-bug.test.js`).
+- [U] `node tether.js sandbox check`.
+- [U] 5-run alternating MCP efficiency benchmark (`node scripts/bench-mcp.js --base d6f2f12 --runs 5 --json-out ...`) establishing measured before/after requests, payload bytes, estimated payload tokens, schema overhead, and latency against published `v0.20.1` (`d6f2f12`).
+- [U] 5-run alternating TUI/runtime benchmark (`node scripts/bench-tui.js --compare d6f2f12`).
+- [U] Canonical archive packing (`node scripts/pack-release.js`), checksum verification, and installed-artifact + rollback verification (`node scripts/verify-release.js`).
+
+---
+
 # Release verification, 0.20.0
 
 ## Merged results

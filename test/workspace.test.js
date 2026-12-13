@@ -26,10 +26,60 @@ function workspace(cfgObj, { approve = async () => true, flags = [] } = {}) {
 }
 
 test('one project: "project" is optional', async () => {
-  const { ws } = workspace({ projects: { solo: folder({ 'a.txt': 'alpha' }) } });
+  const { ws } = workspace({ projects: { solo: folder({ 'a.txt': 'alpha', 'b.txt': 'beta' }) } });
   assert.match((await ws.call('read_file', { path: 'a.txt' })).text, /alpha/);
   assert.match((await ws.call('read_file', { project: 'solo', path: 'a.txt' })).text, /alpha/);
-  assert.deepStrictEqual(ws.list().find((t) => t.name === 'read_file').inputSchema.required, ['path']);
+  assert.match((await ws.call('read_file', { files: [{ path: 'a.txt' }, { path: 'b.txt' }] })).text, /alpha[\s\S]*beta/);
+  // read_file accepts either "path" or "files" (no oneOf/anyOf for Gemini schema compatibility), while write_file keeps required path+content
+  const readSchema = ws.list().find((t) => t.name === 'read_file').inputSchema;
+  assert.strictEqual(readSchema.required, undefined);
+  assert.strictEqual(readSchema.oneOf, undefined);
+  assert.strictEqual(readSchema.anyOf, undefined);
+  assert.deepStrictEqual(readSchema.properties.files.items.required, ['path']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'write_file').inputSchema.required, ['path', 'content']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'delete_file').inputSchema.required, ['path']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'task_status').inputSchema.required, ['job_id']);
+});
+
+test('read_file schema & runtime guards: neither, ambiguous both, empty batch, and per-item isolation', async () => {
+  const one = folder({ 'a.txt': 'from one', '.env': 'SECRET=1' });
+  const two = folder({ 'b.txt': 'from two' });
+  const { ws } = workspace({ active: 'one', projects: { one, two: { path: two, readOnly: true } } });
+
+  // Neither path nor files is rejected
+  const neither = await ws.call('read_file', { project: 'one' });
+  assert.strictEqual(neither.isError, true);
+  assert.match(neither.text, /Missing argument "path"/);
+
+  // Ambiguous request with both path and files is rejected explicitly and deterministically
+  const both = await ws.call('read_file', { project: 'one', path: 'a.txt', files: [{ path: 'a.txt' }] });
+  assert.strictEqual(both.isError, true);
+  assert.match(both.text, /not both/);
+
+  // Top-level single-file options paired with files are also rejected
+  const mixed = await ws.call('read_file', { project: 'one', offset: 2, files: [{ path: 'a.txt' }] });
+  assert.strictEqual(mixed.isError, true);
+  assert.match(mixed.text, /not both/);
+
+  // Empty batch is rejected
+  const empty = await ws.call('read_file', { project: 'one', files: [] });
+  assert.strictEqual(empty.isError, true);
+  assert.match(empty.text, /at least 1 item/);
+
+  // Every batched item independently enforces deny list and project jail containment
+  const batch = await ws.call('read_file', {
+    project: 'one',
+    files: [
+      { path: 'a.txt' },
+      { path: '.env' },
+      { path: path.relative(one, path.join(two, 'b.txt')) },
+    ],
+  });
+  assert.strictEqual(Boolean(batch.isError), false);
+  assert.match(batch.text, /from one/);
+  assert.match(batch.text, /\.env \[ERROR\]:.*deny list/);
+  assert.match(batch.text, /b\.txt \[ERROR\]:.*outside/);
+  assert.doesNotMatch(batch.text, /SECRET|from two/);
 });
 
 test('several projects: calls are routed and isolated, read-only is per project', async () => {
@@ -45,7 +95,9 @@ test('several projects: calls are routed and isolated, read-only is per project'
   assert.ok(!(await ws.call('write_file', { project: 'one', path: 'b.txt', content: 'x' })).isError);
   assert.match((await ws.call('write_file', { project: 'two', path: 'b.txt', content: 'x' })).text, /not available for project "two" \(read-only\)/);
   assert.ok(!fs.existsSync(path.join(two, 'b.txt')));
-  assert.deepStrictEqual(ws.list().find((t) => t.name === 'read_file').inputSchema.required, ['project', 'path']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'read_file').inputSchema.required, ['project']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'write_file').inputSchema.required, ['project', 'path', 'content']);
+  assert.deepStrictEqual(ws.list().find((t) => t.name === 'delete_file').inputSchema.required, ['project', 'path']);
   const listed = (await ws.call('list_projects', {})).text;
   assert.match(listed, /two \(read-only\) — docs/);
   assert.doesNotMatch(listed, new RegExp(path.basename(one)), 'absolute folders are not revealed to the model');

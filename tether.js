@@ -44,7 +44,8 @@ const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
 const { openPalette } = require('./lib/palette');
 const { createSessionState, createAdmissionGate } = require('./lib/session-state');
-const { createNotifier } = require('./lib/notify');
+const { createNotificationCenter } = require('./lib/notify');
+const { createUsageTracker } = require('./lib/usage');
 
 const c = createTheme(); // NO_COLOR / non-TTY aware
 const fail = (msg) => { console.error(c.red(`Error: ${msg}`)); process.exit(2); };
@@ -509,6 +510,8 @@ async function start(argv) {
   let extraRows = [];
 
   const usageFile = path.join(STATE_DIR, 'usage.json');
+  const metricsFile = path.join(STATE_DIR, 'metrics.json');
+  let usageTracker = null;
   const interactive = !!io;
   const currentModel = () => {
     const cur = registry.current();
@@ -546,10 +549,11 @@ async function start(argv) {
   sessionState = createSessionState({
     onChange: () => { if (started) refreshHome(); },
   });
-  notifier = createNotifier({
+  notifier = createNotificationCenter({
     onChange: () => { if (started && fsx.active() && home.live) paintHome(); },
   });
   const notify = (text, opts = {}) => { if (notifier) notifier.show(text, opts); };
+  const notifyApp = (text, opts = {}) => { if (notifier) notifier.show(text, { ...opts, scope: 'app' }); };
   const headerLines = () => {
     let lines = screen.renderHeader(currentModel(), c);
     if (io) {
@@ -567,12 +571,12 @@ async function start(argv) {
     if (!fsx.active()) return rawLog(text);
     tunnelStarting = true;
     home.ready = true;
-    notify(text, { kind: 'info', ttlMs: Infinity });
+    notifyApp(text, { kind: 'info', ttlMs: Infinity });
   };
   const printHeader = () => {
     if (tunnelStarting) {
       tunnelStarting = false;
-      notify('Tunnel established.', { kind: 'ok' });
+      notifyApp('Tunnel established.', { kind: 'ok' });
     }
     if (fsx.active()) { home.ready = true; home.parts = headerParts(); paintHome(); return; }
     const lines = headerLines();
@@ -743,27 +747,27 @@ async function start(argv) {
     }
   };
   const runManualUpdateCheck = async () => {
-    notify('Checking for updates...', { kind: 'info', ttlMs: 3000 });
+    notifyApp('Checking for updates...', { kind: 'info', ttlMs: 3000 });
     let unavailable;
     const update = await checkForUpdate({ version: VERSION, root: __dirname, env: { ...process.env, TETHER_NO_UPDATE_CHECK: '' },
       onUnavailable: message => { unavailable = message; } });
     if (unavailable) {
-      notify(unavailable, { kind: 'warn' });
+      notifyApp(unavailable, { kind: 'warn' });
       return;
     }
     availableUpdate = update;
     if (update) {
-      notify(`Update v${update.latest} available (open / to install)`, { kind: 'update' });
+      notifyApp(`Update v${update.latest} available (open / to install)`, { kind: 'update' });
       refreshHome();
     } else {
-      notify(`Tether (${VERSION}) is up to date`, { kind: 'ok' });
+      notifyApp(`Tether (${VERSION}) is up to date`, { kind: 'ok' });
     }
   };
   const runGuidedUpdate = async () => {
     if (!availableUpdate) return;
     const isBusy = () => !!asking || queue.length > 0 || (sessionState && sessionState.snapshot().activeCount > 0);
     if (admissionGate.inflight > 0 || isBusy()) {
-      notify('Finish active requests or approvals before updating', { kind: 'warn' });
+      notifyApp('Finish active requests or approvals before updating', { kind: 'warn' });
       return;
     }
     const target = availableUpdate.latest;
@@ -779,7 +783,7 @@ async function start(argv) {
     // If any request entered while the confirmation dialog was open, refuse atomically without altering pause state.
     const lock = admissionGate.beginExclusive({ isBusy });
     if (!lock.ok) {
-      notify('Update cancelled: active request or approval in progress', { kind: 'warn' });
+      notifyApp('Update cancelled: active request or approval in progress', { kind: 'warn' });
       return;
     }
     try {
@@ -818,7 +822,6 @@ async function start(argv) {
       settings[key] = value;
       registry.refresh();
       refreshHome();
-      notify(labelText, { kind: 'ok' });
       return labelText;
     };
 
@@ -895,13 +898,49 @@ async function start(argv) {
         },
       },
       {
-        id: 'setting-icons', kind: 'setting', label: 'Icon Style',
-        description: 'Nerd Font requires a compatible terminal font.',
-        value: require('./lib/format').formatIconStyle(live.iconStyle), defaultValue: 'Standard', scope: 'global',
-        onToggle: (direction) => {
-          const styles = ['standard', 'nerd', 'ascii'];
-          const current = Math.max(0, styles.indexOf(live.iconStyle));
-          return saveSetting('iconStyle', styles[(current + direction + styles.length) % styles.length], 'Icon style saved.');
+        id: 'setting-icons', kind: 'setting', label: 'Icon Style', category: 'Settings',
+        description: 'Automatic uses Nerd Font icons when supported, else Standard. Installing Symbols Only preserves your terminal font.',
+        value: require('./lib/format').formatIconStyle(live.iconStyle || 'auto'), defaultValue: 'Automatic', scope: 'global',
+        keywords: ['settings', 'icons', 'nerd', 'font', 'ascii', 'standard'],
+        onToggle: async (direction) => {
+          const styles = ['auto', 'nerd', 'standard', 'ascii'];
+          const curVal = styles.includes(live.iconStyle) ? live.iconStyle : 'auto';
+          const next = styles[(styles.indexOf(curVal) + direction + styles.length) % styles.length];
+          if (next === 'nerd') {
+            const fonts = require('./lib/fonts');
+            const support = fonts.detectNerdFontSupport({ force: true });
+            if (!support.supported) {
+              const choice = await io.choose('Terminal Icons', [
+                { label: 'Install Nerd Font', detail: ['Nerd Fonts provide dedicated file, folder, and workspace icons throughout Tether.', 'Installs official Nerd Fonts Symbols Only without changing your terminal typeface.'] },
+                { label: 'Use Standard Icons', detail: ['Keep Standard icons without downloading fonts.'] },
+              ], { initial: 0, cancellable: true, confirmation: true });
+              if (choice === 0) {
+                const res = await fonts.installSymbolsNerdFont();
+                if (!res.ok) {
+                  return res.cancelled ? 'Font installation cancelled.' : `Font install failed: ${res.error}`;
+                }
+                if (support.terminal && support.terminal.kind === 'vscode' && !support.terminal.usesNerdFont) {
+                  const cfgChoice = await io.choose('Configure VS Code Icon Fallback?', [
+                    { label: 'Append Icon Fallback', detail: ['Appends Symbols Nerd Font Mono after your existing VS Code terminal font.', 'Your primary typeface, size, weight, and line height stay unchanged.'] },
+                    { label: 'Skip Configuration', detail: ['Keep VS Code settings.json untouched.'] },
+                  ], { initial: 0, cancellable: true, confirmation: true });
+                  if (cfgChoice === 0) fonts.configureVscodeIconFallback();
+                }
+                editConfig(settings.configFile, (cfg) => { cfg.iconStyle = 'nerd'; cfg.fontPromptDeclined = false; });
+                settings.iconStyle = 'nerd';
+                refreshHome();
+                return 'Nerd Font symbols installed. Restart terminal if icons do not appear immediately.';
+              }
+              if (choice === 1) {
+                editConfig(settings.configFile, (cfg) => { cfg.iconStyle = 'standard'; cfg.fontPromptDeclined = true; });
+                settings.iconStyle = 'standard';
+                refreshHome();
+                return 'Using Standard icons.';
+              }
+              return;
+            }
+          }
+          return saveSetting('iconStyle', next, `Icon style set to ${require('./lib/format').formatIconStyle(next)}`);
         },
       },
       ...(availableUpdate ? [{
@@ -923,7 +962,7 @@ async function start(argv) {
     if (effect === 'supervisor' && supervisor && sessionState) sessionState.setPause(supervisor.pauseState());
     refreshHome();
   };
-  const showPalette = async (state = {}) => {
+  const showPalette = async (state = {}, initialNotice = null) => {
     if (!io) return;
     const picked = await withOverlay('palette', () => openPalette({
       getCommands: buildPaletteCommands,
@@ -931,6 +970,8 @@ async function start(argv) {
       title: 'Settings',
       state,
       allowCli: true,
+      createNoticeScope: notifier ? (name, opts) => notifier.createScope(name, opts) : null,
+      initialNotice,
       getCliContext: () => ({
         configFile: settings.configFile,
         projects: registry.current().projects.map((p) => p.name),
@@ -963,8 +1004,6 @@ async function start(argv) {
           if (res.ok && res.changed) {
             syncRuntimeFromConfig(res.effect || 'config');
           }
-          if (res.ok && res.summary) notify(res.summary, { kind: 'ok' });
-          else if (!res.ok && res.error) notify(res.error, { kind: 'error' });
           return res;
         }
         const res = await cli.executeCliLine(commandLine, {
@@ -973,13 +1012,14 @@ async function start(argv) {
           mode: 'session',
           sessionId,
           isTTY: true,
+          metricsFile,
+          liveUsageSnapshot: usageTracker ? usageTracker.snapshot() : null,
+          onResetUsage: (epoch) => { if (usageTracker) usageTracker.reset(epoch); },
         });
         if (res.delegate) return res;
         if (res.ok && res.changed) {
           syncRuntimeFromConfig(res.effect || 'config');
         }
-        if (res.ok && res.summary) notify(res.summary, { kind: 'ok' });
-        else if (!res.ok && res.error) notify(res.error, { kind: 'error' });
         return res;
       },
       io,
@@ -993,6 +1033,7 @@ async function start(argv) {
         return;
       }
       if (kind === 'add-workspace') {
+        let delegateNotice = null;
         await withOverlay('picker', async () => {
           const cfg = readConfigFile(targetFile || settings.configFile);
           const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
@@ -1001,27 +1042,24 @@ async function start(argv) {
           const cli = require('./lib/cli');
           const msg = cli.addWorkspace(targetFile || settings.configFile, folder, flags || {});
           syncRuntimeFromConfig('registry');
-          notify(msg, { kind: 'ok' });
+          delegateNotice = { text: msg, kind: 'ok' };
         });
-        return showPalette(state);
+        return showPalette(state, delegateNotice);
       }
       if (kind === 'skills-select') {
         await withOverlay('skills', async () => {
           await chooseSkills({ configFile: targetFile || settings.configFile, io });
           syncRuntimeFromConfig('config');
-          notify('Skills updated', { kind: 'ok' });
         });
-        return showPalette(state);
+        return showPalette(state, { text: 'Skills updated', kind: 'ok' });
       }
       if (kind === 'setup') {
+        let ok = false;
         await withOverlay('setup', async () => {
-          const ok = await runSetup({ configFile: targetFile || settings.configFile, io });
-          if (ok) {
-            syncRuntimeFromConfig('registry');
-            notify('Setup updated', { kind: 'ok' });
-          }
+          ok = await runSetup({ configFile: targetFile || settings.configFile, io });
+          if (ok) syncRuntimeFromConfig('registry');
         });
-        return showPalette(state);
+        return showPalette(state, ok ? { text: 'Setup updated', kind: 'ok' } : null);
       }
       return showPalette(state);
     }
@@ -1205,8 +1243,9 @@ async function start(argv) {
     catch (e) { fail(e.message); }
 
     let liveSessions = [];
+    usageTracker = createUsageTracker({ sessionId: settings.session || registry.current().active || path.basename(settings.cwd), file: metricsFile, persist: true });
     const tools = createWorkspace({
-      settings, approve, approveCommand, log, registry, supervisor,
+      settings, approve, approveCommand, log, registry, supervisor, usage: usageTracker,
       extraActiveProjects: () => new Set(liveSessions.filter((s) => s.id !== sessionId && s.project).map((s) => s.project.toLowerCase())),
       getSessions: () => liveSessions,
     });
@@ -1214,7 +1253,7 @@ async function start(argv) {
     let hubPublicUrl = (curHub.health && curHub.health.publicUrl) || curHub.desc.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`;
     const appName = settings.appName || defaultAppName(hubPublicUrl);
     const serverInfo = { name: slug(appName).toLowerCase(), title: appName, version: VERSION };
-    const mcp = createMcp({ tools, serverInfo, supervisor });
+    const mcp = createMcp({ tools, serverInfo, supervisor, usage: usageTracker });
     const workerServer = hubLib.createWorkerServer({
       mcp,
       admissionGate,
@@ -1322,7 +1361,7 @@ async function start(argv) {
             pendingConnect?.abort();
             sessionState.touchActivity({ clientName: stripControl(ev.clientName || 'App') });
             note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved`);
-            notify(`${stripControl(ev.clientName || 'App')} connected`, { kind: 'ok' });
+            notifyApp(`${stripControl(ev.clientName || 'App')} connected`, { kind: 'ok' });
             refreshHome();
           } else if (ev.type === 'code-rotated') {
             if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
@@ -1338,9 +1377,9 @@ async function start(argv) {
               sessionState.syncConnections(ev.connections, { isConnected: linked });
             }
             note(c.yellow(GLYPHS.ring), `${stripControl(ev.clientName || 'App')} signed out`);
-            notify(`${stripControl(ev.clientName || 'App')} signed out`, { kind: 'warn' });
+            notifyApp(`${stripControl(ev.clientName || 'App')} signed out`, { kind: 'warn' });
           } else if (ev.type === 'tunnel-info' && ev.text) {
-            if (!tunnelStarting) notify(stripControl(ev.text), { kind: 'info' });
+            if (!tunnelStarting) notifyApp(stripControl(ev.text), { kind: 'info' });
           } else if (ev.type === 'tunnel-exit') {
             tunnelExited = true;
             console.error(c.red(`${ev.message || 'Tunnel stopped.'} Nothing is shared any more; restart tether.`));
@@ -1385,6 +1424,7 @@ async function start(argv) {
       stopping = true;
       console.log(c.dim(`\n  Stopping session "${sessionId}"${GLYPHS.ellipsis}`));
       if (sessionState) sessionState.close();
+      if (usageTracker) usageTracker.flush();
       if (notifier) notifier.close();
       if (eventSub) eventSub.close();
       await hubLib.unregisterFromHub(curHub.desc, sessionId);
@@ -1403,8 +1443,9 @@ async function start(argv) {
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
   const hub = null;
 
+  usageTracker = createUsageTracker({ sessionId: settings.session || registry.current().active || 'standalone', file: metricsFile, persist: true });
   const { server, oauth, tools: toolRegistry } = createServer({
-    config: settings, registry, log, approve, approveCommand, supervisor, hub, admissionGate,
+    config: settings, registry, log, approve, approveCommand, supervisor, hub, admissionGate, usage: usageTracker,
     onUsage: (proj) => recordProjectUsage(proj, usageFile),
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     requestLog: path.join(STATE_DIR, 'requests.log'),
@@ -1417,14 +1458,14 @@ async function start(argv) {
       pendingConnect?.abort();
       sessionState.touchActivity({ clientName: stripControl(name || 'App') });
       note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved`);
-      notify(`${stripControl(name || 'App')} connected`, { kind: 'ok' });
+      notifyApp(`${stripControl(name || 'App')} connected`, { kind: 'ok' });
       refreshHome();
     },
     onSignedOut: (name) => {
       linked = !banner.needsFullSteps(oauth.connections());
       sessionState.syncConnections(oauth.connections(), { isConnected: linked });
       note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`);
-      notify(`${stripControl(name)} signed out`, { kind: 'warn' });
+      notifyApp(`${stripControl(name)} signed out`, { kind: 'warn' });
     },
     onCallStart: ({ name, project, clientName, background }) => {
       linked = true;
@@ -1478,6 +1519,7 @@ async function start(argv) {
     stopping = true;
     console.log(c.dim(`\n  Stopping${GLYPHS.ellipsis}`));
     if (sessionState) sessionState.close();
+    if (usageTracker) usageTracker.flush();
     if (notifier) notifier.close();
     if (oauth) { try { oauth.flush(); } catch {} }
     if (tunnel) tunnel.stop();
@@ -1496,7 +1538,7 @@ async function start(argv) {
   try {
     tunnel = await startTunnel(settings, {
       onReady: ready,
-      onInfo: (t) => { if (!tunnelStarting) notify(stripControl(t), { kind: 'info' }); },
+      onInfo: (t) => { if (!tunnelStarting) notifyApp(stripControl(t), { kind: 'info' }); },
       onExit: (m) => { console.error(c.red(`${m} Nothing is shared any more; restart tether.`)); shutdown(1); },
       audit,
     });

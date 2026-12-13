@@ -22,12 +22,12 @@ winget install OpenJS.NodeJS.LTS Git.Git
 brew install node git
 ```
 
-Download [tether-0.20.0.tgz and SHA256SUMS.txt](https://github.com/Asterobel/tether/releases/tag/v0.20.0).
+Download [tether-0.21.0.tgz and SHA256SUMS.txt](https://github.com/Asterobel/tether/releases/tag/v0.21.0).
 Verify the archive checksum, then open PowerShell in the download directory. Close other
 Tether sessions before upgrading.
 
 ```powershell
-$a = (Resolve-Path .\tether-0.20.0.tgz).Path
+$a = (Resolve-Path .\tether-0.21.0.tgz).Path
 npm.cmd install -g --allow-file=root "--allow-scripts=$a" "$a"
 tether.cmd --version
 ```
@@ -39,8 +39,9 @@ launch with `tether.cmd`. Keep your execution policy unchanged. See the
 
 ## Getting started
 
-Run `tether` to open the File Browser. Select folders with Enter, then press Tab twice
-and Enter to review what you will share. Esc lets you correct an earlier choice.
+Run `tether` to open the File Browser. Select folders with Enter (including the current
+directory path at the top of the tree), then press Tab and Enter to continue to sharing
+review. Esc prompts before discarding unsaved selections, or steps back to an earlier choice.
 When skills are available, open **Skills** in Review Setup. Choose **Select All** or **Clear All**,
 then toggle individual skills with Space or Enter. Focus stays on that row. Tab jumps to **Done**.
 Esc cancels the edit. **Finish Setup** saves the accepted choices.
@@ -77,6 +78,7 @@ URL and follow the prompts. Keep the approval code private.
 | `tether remove my-game` | Stop sharing a project |
 | `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
 | `tether status` | Show the running hub, active sessions, install diagnostics, config, and audit paths |
+| `tether usage` | Show local MCP requests, exact payload bytes, batch savings, and estimated payload tokens (`--session`, `--tools`, `--json`, `--reset`) |
 | `tether doctor` | Run installation, launcher, sandbox, and update-recovery diagnostics |
 | `tether --version`, `-v` | Print the installed version and exit |
 | `tether sessions` | Show open tether terminals and their same-domain session URLs |

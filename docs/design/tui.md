@@ -13,21 +13,29 @@ Use the available width for paths in Diagnostics after allocating Shortcuts.
 
 ## Tokens and type
 
-Use the glyph registry in lib/ui.js and the file registry in lib/file-icons.js.
-Standard, Nerd Font and ASCII icons use the selected font convention. Private-use
-icons assume a mono font. Use TETHER_ASCII=1 for terminals without compatible glyphs.
-Use Title Case for known labels, natural case for prose and exact spelling for paths,
-commands and identifiers. Highlight focus across the row and distinguish persistent
-selection in green. Use cyan foreground for keys. Preserve rejection controls on approvals.
+Use the glyph registry in lib/ui.js, the file registry in lib/file-icons.js, and local font
+detection in lib/fonts.js. Icon Style supports Automatic, Nerd Font, Standard, and ASCII.
+Automatic distinguishes installed Nerd Fonts from active terminal glyph support; optional
+Symbols Only installation preserves the user's primary terminal typeface. Use TETHER_ASCII=1
+for terminals without compatible glyphs. Use Title Case for known labels, natural case for prose,
+and exact spelling for paths, commands and identifiers. Highlight focus across the row and
+distinguish persistent selection in green. Use cyan foreground for keys. Preserve rejection
+controls on approvals.
 
 ## Interaction
 
 Home uses / for Settings, U for Projects and H for Help. Settings pairs a flat list
-with Details. Inside lists / starts search and Esc clears it before going back.
+with Details; / inside Settings opens Commands (`tether ` prefilled) without filtering Settings.
+Inside Projects and File Browser, / starts search and Esc clears it before going back.
 Projects opens registered workspaces and switches authorized projects. Search includes
-eligible children. File Browser alone navigates the filesystem. Tab cycles through
-Browser, Selection, Continue and Drives & Options, skipping disabled regions.
-Enter toggles a folder or removes a provisional selection. Right opens a directory.
+eligible children. File Browser (n) alone navigates the filesystem, showing Path and Size
+columns, the actual browsed directory path as the selectable root row, folder/file-specific
+icons, and rounded terminating connectors (╰─). Settings shows Apply and Setup shows Continue →.
+Tab cycles in prioritized order through File Browser, Confirmation Action (Apply / Continue →),
+Selection, and Drives & Options, skipping disabled actions so Tab → Enter confirms immediately.
+Enter toggles a folder or removes a provisional selection. Right opens a directory. Esc with
+unsaved provisional changes opens Unsaved Selection (Keep Editing / Discard Changes). Mouse hit
+testing uses exact rendered panel rectangles and ignores borders, gaps, and empty selection space.
 
 Setup retains a draft through sharing review and connection choices. Back restores the
 prior editor. Q opens cancellation outside text input. Resume Setup keeps the draft.
@@ -41,8 +49,10 @@ Restart after interruption uses committed data. There is no persisted editor dra
 Home keeps identity, project, mode and version in the header. Status owns readiness
 and relative time. Activity begins with a muted one-line invitation only when usable.
 Real events replace it. Transient operational notices occupy space below Status.
-Schedule Last Active relative to the newest qualifying event. Preserve exact timestamps
-even when the visible value stays Now. Connection information belongs in Connect.
+lib/notify.js NotificationCenter isolates Settings and Commands notification scopes from Home
+and disposes child scopes and timers on exit so overlay notices never leak onto Home while
+app-wide notices remain intact. Schedule Last Active relative to the newest qualifying event.
+Preserve exact timestamps even when the visible value stays Now. Connection information belongs in Connect.
 
 ## Rendering and verification
 

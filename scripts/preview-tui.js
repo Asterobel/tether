@@ -81,7 +81,7 @@ function buildFixtures() {
     setting('setting-activity', 'Activity Feed', 'Stream real-time tool calls and summaries in the Activity panel.'),
     setting('setting-autotasks', 'Auto-Detect Tasks', 'Detect tasks in the active project.'),
     setting('setting-updatecheck', 'Automatic Update Checks', 'Check published releases on startup.'),
-    setting('setting-icons', 'Icon Style', 'Nerd Font requires a compatible terminal font.', 'Standard', 'Standard'),
+    setting('setting-icons', 'Icon Style', 'Automatic uses Nerd Font icons when supported, else Standard. Installing Symbols Only preserves your terminal font.', 'Automatic', 'Automatic'),
     action('check-updates', 'Check for Updates', 'Updates', '', 'Check published GitHub releases for a newer Tether release.'),
     action('help', 'Help', 'Help', 'h', 'View keyboard shortcuts, hub/supervisor ports, and file paths.'),
     action('quit', 'Quit', 'Session', 'ctrl+c', 'Stop sharing and exit cleanly.'),
@@ -161,7 +161,7 @@ async function captureInteractive(cols, rows, color, fn, { timeoutMs = 3000, dis
 }
 
 // A virtual filesystem keeps preview paths deterministic and independent of the host.
-function browserPreview(tabs = 0, iconStyle = 'standard', setup = false, selected = true, keys = []) {
+function browserPreview(tabs = 0, iconStyle = 'standard', setup = false, selected = true, keys = [], opts = {}) {
   const startDir = 'D:\\code';
   const dirs = ['assets', 'germanium', 'minecraft-server', 'tether', 'tools'];
   const files = [['backup.zip', 13002342], ['config.json', 2176], ['index.js', 3686], ['README.md', 4915]];
@@ -169,20 +169,28 @@ function browserPreview(tabs = 0, iconStyle = 'standard', setup = false, selecte
     ...dirs.map(name => ({ isDir: true, name, fullPath: path.win32.join(startDir, name) })),
     ...files.map(([name, size]) => ({ isDir: false, name, size, fullPath: path.win32.join(startDir, name) })),
   ];
+  const initialSelected = Array.isArray(selected)
+    ? selected
+    : (selected ? ['C:\\Projects\\Roblox-Game', entries[1].fullPath, entries[3].fullPath] : []);
   return (cols, rows, _theme, color) => captureInteractive(cols, rows, color, (input, output) => ({
     done: picker.chooseFolders({
       input, output, color, iconStyle, setup, startDir, pathApi: path.win32,
       listDrives: () => ['C:\\', 'D:\\', 'E:\\'],
       readDirectory: dir => ({ entries: dir === startDir ? entries.slice() : [], error: '' }),
-      validate: target => entries.some(e => e.isDir && e.fullPath === target) ? '' : 'Unavailable in this fixture.',
-      draft: { selected: selected ? ['C:\\Projects\\Roblox-Game', entries[1].fullPath, entries[3].fullPath] : [] },
+      validate: target => entries.some(e => e.isDir && e.fullPath === target) || target === startDir ? '' : 'Unavailable in this fixture.',
+      draft: { selected: initialSelected },
     }),
     afterRender: async inp => {
       inp.write('\x1b[B');
       for (let i = 0; i < tabs; i++) inp.write('\t');
-      for (const key of keys) inp.write(key);
+      for (const key of keys) {
+        await tick(10);
+        inp.write(key);
+        if (key === '\x1b') await tick(65);
+      }
+      if (opts.waitMs) await tick(opts.waitMs);
     },
-  }), { dismissKeys: ['q'] });
+  }), { dismissKeys: opts.dismissKeys || ['q'] });
 }
 
 function createRenderers(fx) {
@@ -224,6 +232,74 @@ function createRenderers(fx) {
         color,
       }),
     }), { dismissKeys: ['\x1b'] });
+  const usageOutputPreview = () => (cols, rows, _theme, color) => {
+    const usageLib = require('../lib/usage');
+    const tracker = usageLib.createUsageTracker({ sessionId: 'tether' });
+    tracker.recordProtocol({ method: 'initialize', requestBytes: 180, responseBytes: 940, instructionsBytes: 620 });
+    tracker.recordProtocol({ method: 'tools/list', requestBytes: 64, responseBytes: 6420, schemaBytes: 6340 });
+    tracker.recordProtocol({ method: 'tools/call', requestBytes: 310, responseBytes: 1850 });
+    tracker.recordToolCall({ name: 'read_file', ok: true, requestBytes: 310, responseBytes: 1850, latencyMs: 6, ops: 5, unchangedReadSkips: 2, incrementalDiffReads: 1 });
+    tracker.recordProtocol({ method: 'tools/call', requestBytes: 420, responseBytes: 510 });
+    tracker.recordToolCall({ name: 'edit_file', ok: true, requestBytes: 420, responseBytes: 510, latencyMs: 9, ops: 4 });
+    tracker.recordProtocol({ method: 'tools/call', requestBytes: 140, responseBytes: 480 });
+    tracker.recordToolCall({ name: 'run_task', ok: true, requestBytes: 140, responseBytes: 480, latencyMs: 1200, ops: 1, summarized: true, rawOutputBytesSaved: 24800 });
+    const agg = usageLib.aggregateMetrics({ sessions: [tracker.snapshot()] });
+    const reportLines = usageLib.formatUsageReport(agg, { showSessions: true, showTools: true });
+    return captureInteractive(cols, rows, color, (input, output) => ({
+      done: palette.showCommandOutput({
+        title: 'Usage',
+        summary: '3 tool calls (7 saved)',
+        lines: reportLines,
+        input,
+        output,
+        color,
+      }),
+    }), { dismissKeys: ['\x1b'] });
+  };
+  const fontInstallPreview = () => (cols, rows, theme) =>
+    require('../lib/prompt').choiceFrame({
+      title: 'Terminal Icons',
+      items: [
+        {
+          label: 'Install Nerd Font',
+          detail: [
+            'Nerd Fonts provide dedicated file, folder, and workspace icons throughout Tether.',
+            'Installs official Nerd Fonts Symbols Only without changing your terminal typeface.',
+          ],
+        },
+        {
+          label: 'Use Standard Icons',
+          detail: ['Keep Standard icons without downloading fonts.'],
+        },
+      ],
+      index: 0,
+      rows,
+      cols,
+      theme,
+      confirmation: true,
+    });
+  const paletteNoticePreview = () => (cols, rows, _theme, color) => {
+    const cmds = paletteCommands.map((item) => item.id === 'setting-mode'
+      ? { ...item, onToggle: () => 'Approval mode set to auto' }
+      : item);
+    return captureInteractive(cols, rows, color, (input, output) => ({
+      done: palette.openPalette({
+        commands: cmds,
+        title: 'Settings',
+        state: { cursor: 4 },
+        allowCli: true,
+        input,
+        output,
+        color,
+      }),
+      afterRender: async (inp) => {
+        await tick(10);
+        inp.write('\r');
+        await tick(15);
+      },
+    }), { dismissKeys: ['\x1b'] });
+  };
+  const overflowSelection = Array.from({ length: 12 }, (_, i) => `D:\\code\\service-${String(i + 1).padStart(2, '0')}`);
   const reviewConfirmPreview = () => (cols, rows, theme) =>
     require('../lib/prompt').choiceFrame({
       title: 'Review Command',
@@ -331,15 +407,22 @@ function createRenderers(fx) {
       onRunCli: async () => ({ cancelled: true }),
     }),
     'palette-cmd-output': commandOutputPreview(),
+    'palette-usage-output': usageOutputPreview(),
+    'palette-notice': paletteNoticePreview(),
     'palette-cmd-return': settings(4, 'status', { afterKeys: ['\x1b'] }),
+    'font-install': fontInstallPreview(),
     picker: browserPreview(),
-    'picker-selection': browserPreview(1),
-    'picker-continue': browserPreview(2),
+    'picker-continue': browserPreview(1),
+    'picker-selection': browserPreview(2),
     'picker-drives': browserPreview(3),
+    'picker-disabled': browserPreview(0, 'standard', false, false),
+    'picker-overflow': browserPreview(2, 'standard', false, overflowSelection),
+    'picker-unsaved': browserPreview(0, 'standard', false, false, ['\r', '\x1b'], { waitMs: 25, dismissKeys: ['\x1b[B', '\r'] }),
     'picker-drive-switch': browserPreview(3, 'standard', false, true, ['\r']),
     'picker-nerd': browserPreview(0, 'nerd'),
     'picker-ascii': browserPreview(0, 'ascii'),
     'setup-folders': browserPreview(0, 'standard', true, false),
+    'setup-continue': browserPreview(1, 'standard', true, true),
     'setup-restored': browserPreview(0, 'standard', true),
     'setup-replaced': browserPreview(0, 'standard', true, true, ['\x1b[B', '\r', '\x1b[B', '\r']),
     ...Object.fromEntries(['setup-tunnel', 'setup-review', 'setup-edit', 'setup-return', 'setup-cancel',

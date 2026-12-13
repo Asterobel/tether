@@ -49,20 +49,122 @@ async function verify(dir, cli) {
       if (flag === '--version' || flag === '-v') assert.equal(run.stdout.trim(), version);
       if (flag === 'status') assert.ok(run.stdout.includes(version), run.stdout);
     }
-    // Verify installed shared CLI engine and Settings Commands surface load and evaluate cleanly from the installed prefix.
-    const cliEntry = path.join(pkg, 'lib', 'cli.js');
-    const palEntry = path.join(pkg, 'lib', 'palette.js');
-    delete require.cache[require.resolve(cliEntry)];
-    delete require.cache[require.resolve(palEntry)];
-    const installedCli = require(cliEntry);
-    const installedPalette = require(palEntry);
+    // Verify installed runtime modules, MCP efficiency features, usage reporting, notifications, and font detection in isolation.
+    const loadInstalled = (rel) => {
+      const full = path.join(pkg, rel);
+      delete require.cache[require.resolve(full)];
+      return require(full);
+    };
+    const installedCli = loadInstalled(path.join('lib', 'cli.js'));
+    const installedPalette = loadInstalled(path.join('lib', 'palette.js'));
+    const installedFonts = loadInstalled(path.join('lib', 'fonts.js'));
+    const installedOutput = loadInstalled(path.join('lib', 'output.js'));
+    const installedUsage = loadInstalled(path.join('lib', 'usage.js'));
+    const installedNotify = loadInstalled(path.join('lib', 'notify.js'));
+    const installedJail = loadInstalled(path.join('lib', 'jail.js'));
+    const installedTools = loadInstalled(path.join('lib', 'tools.js'));
+    const installedConfig = loadInstalled(path.join('lib', 'config.js'));
+
+    // CLI & Settings Commands compatibility (including security-gated usage --reset)
     const parsed = installedCli.inspectCliLine('tether commands allow "npm test" --project demo', { inSession: true });
     assert.equal(parsed.valid, true);
     assert.equal(parsed.requiresReview, true);
+    const usageRead = installedCli.inspectCliLine('tether usage --tools --session', { inSession: true });
+    assert.equal(usageRead.valid, true);
+    assert.equal(usageRead.category, 'read');
+    const usageReset = installedCli.inspectCliLine('tether usage --reset', { inSession: true });
+    assert.equal(usageReset.valid, true);
+    assert.equal(usageReset.category, 'security');
     const prefixCheck = installedCli.inspectCliLine('tether s', { inSession: true });
     assert.equal(prefixCheck.incomplete, true);
     assert.ok(prefixCheck.matches.includes('status'));
     assert.equal(installedPalette.CLI_PREFIX, 'tether ');
+
+    // Font detection (purely isolated read-only check; never modifies host fonts or terminal config)
+    const fontSupport = installedFonts.detectNerdFontSupport({ force: true, env: { TERM_PROGRAM: 'dumb' } });
+    assert.equal(typeof fontSupport.supported, 'boolean');
+    assert.equal(installedFonts.resolveIconStyle('ascii', { supported: true }), 'ascii');
+
+    // Notification scope isolation
+    const nc = installedNotify.createNotificationCenter();
+    nc.show('Home intact', { scope: 'home', ttlMs: Infinity });
+    const scope = nc.createScope('settings');
+    scope.show('Settings only', { ttlMs: 1000 });
+    assert.equal(nc.get().text, 'Home intact');
+    scope.dispose();
+    nc.close();
+
+    // Isolated fixture: batched read_file, revision-aware if_rev skip/diff, outline, batched edit_file, compact output & task_status retrieval, usage tracking
+    const fxDir = fs.mkdtempSync(path.join(root, 'mcp-fx-'));
+    try {
+      fs.writeFileSync(path.join(fxDir, 'a.js'), 'function a() {\n  return 1;\n}\n');
+      fs.writeFileSync(path.join(fxDir, 'b.js'), 'function b() {\n  return 2;\n}\n');
+      const metricsPath = path.join(fxDir, 'metrics.json');
+      const usage = installedUsage.createUsageTracker({ sessionId: 'verify', file: metricsPath, persist: true, flushIntervalMs: 0 });
+      const shared = { jobs: new Map(), jobSeq: 0, running: null };
+      const tools = installedTools.createTools({
+        jail: installedJail.createJail(fxDir, installedConfig.BASE_DENY),
+        config: { ...installedConfig.SETTING_DEFAULTS, policy: { edit: 'auto', task: 'auto', command: 'auto' } },
+        approve: async () => true,
+        log: () => {},
+        shared,
+        usage,
+        label: 'fx',
+      });
+      // Synchronously verify output summarization + bounded store
+      const sum = installedOutput.summarizeExecution({
+        kind: 'Task', name: 'npm:test', exitCode: 0, durationSec: '0.5',
+        output: [...Array.from({ length: 40 }, (_, i) => `✔ t${i}`), 'ℹ tests 40', 'ℹ pass 40', 'ℹ fail 0'].join('\n'),
+        outputId: 'job1',
+      });
+      assert.equal(sum.summarized, true);
+      assert.ok(sum.text.includes('Tests: 40 | Passed: 40 | Failed: 0'));
+      return { tools, usage, shared, fxDir, metricsPath, installedCli, installedUsage };
+    } catch (e) {
+      fs.rmSync(fxDir, { recursive: true, force: true });
+      throw e;
+    }
+  };
+  const checkAsync = async (disabled) => {
+    const ctx = check(disabled);
+    try {
+      const { tools, usage, shared, fxDir, metricsPath, installedCli } = ctx;
+      const rBatch = await tools.call('read_file', { files: [{ path: 'a.js' }, { path: 'b.js' }] });
+      assert.equal(Boolean(rBatch.isError), false);
+      assert.equal(rBatch.meta.ops, 2);
+      const revA = /a\.js \([^)]*rev=([0-9a-f]{12})/.exec(rBatch.text)[1];
+      const rSkip = await tools.call('read_file', { path: 'a.js', if_rev: revA });
+      assert.equal(rSkip.meta.unchangedReadSkips, 1);
+      const rOut = await tools.call('read_file', { path: 'a.js', outline: true });
+      assert.ok(rOut.text.includes('function a()'));
+      const eBatch = await tools.call('edit_file', {
+        edits: [
+          { path: 'a.js', old_text: 'return 1;', new_text: 'return 10;', if_rev: revA },
+          { path: 'b.js', old_text: 'return 2;', new_text: 'return 20;' },
+        ],
+      });
+      assert.equal(Boolean(eBatch.isError), false);
+      assert.equal(eBatch.meta.ops, 2);
+      const stored = shared.outputs.put('line1\nWARN: check\nline3', { scope: 'local:fx', label: 'test', originAction: 'diff', readOnlyAllowed: true });
+      const slice = await tools.call('task_status', { job_id: stored.id, query: 'WARN' });
+      assert.equal(Boolean(slice.isError), false);
+      assert.ok(slice.text.includes('WARN: check'));
+      usage.recordProtocol({ method: 'tools/call', requestBytes: 100, responseBytes: 250 });
+      usage.recordToolCall({ name: 'read_file', ok: true, requestBytes: 100, responseBytes: 250, ops: 2 });
+      assert.equal(usage.flush(), true);
+      const uRes = await installedCli.executeCliLine('tether usage --json', { metricsFile: metricsPath, mode: 'cli' });
+      assert.equal(uRes.ok, true);
+      const uData = JSON.parse(uRes.lines.join('\n'));
+      assert.equal(uData.measured.batchCallsSaved, 1);
+      // Verify CLI `tether usage --json` executes from installed launcher cleanly
+      const bin = win ? 'tether.cmd' : path.join(prefix, 'bin', 'tether');
+      const uRun = spawnSync(win ? 'cmd.exe' : bin, win ? ['/d', '/c', bin, 'usage', '--json'] : ['usage', '--json'],
+        { cwd: prefix, encoding: 'utf8', timeout: 10000 });
+      assert.equal(uRun.status, 0, uRun.stderr);
+      assert.ok(JSON.parse(uRun.stdout).measured);
+    } finally {
+      fs.rmSync(ctx.fxDir, { recursive: true, force: true });
+    }
   };
   try {
     process.env.TETHER_HOME = path.join(root, 'state');
@@ -77,24 +179,24 @@ async function verify(dir, cli) {
       assert.ok(!fs.existsSync(pkg));
     };
     await install(archive);
-    check(false);
+    await checkAsync(false);
     await install(archive);
-    check(false);
+    await checkAsync(false);
     await uninstall();
     await install(archive, true);
-    check(win);
+    await checkAsync(win);
     await uninstall();
     console.log('local, reinstall, disabled, uninstall OK');
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     await install('http://127.0.0.1:' + server.address().port + '/latest/tether.tgz');
-    check(false);
+    await checkAsync(false);
     console.log('redirected remote OK');
     if (cli) return;
     const options = { currentRoot: pkg, currentVersion: version, tmpRoot: root,
       downloadAsset: (url, dest) => fs.copyFileSync(url.endsWith('.tgz') ? archive : path.join(dir, 'SHA256SUMS.txt'), dest) };
     const updated = await safeInstallRelease(version, options);
     assert.ok(updated.ok, JSON.stringify(updated));
-    check(false);
+    await checkAsync(false);
     const failed = await safeInstallRelease(version, { ...options, run(command, info) {
       const result = spawnSync(command, { shell: true, cwd: root, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
@@ -105,7 +207,7 @@ async function verify(dir, cli) {
       return result;
     } });
     assert.ok(!failed.ok && failed.restored, JSON.stringify(failed));
-    check(false);
+    await checkAsync(false);
     console.log('live replacement and induced partial-install rollback OK');
   } finally {
     server.close();

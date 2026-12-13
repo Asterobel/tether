@@ -10,6 +10,8 @@ tether setup                   rerun setup
 tether add [folder]            share a folder (no folder: pick one)   [--name x] [--read-only] [--description "..."]
 tether add-workspace [folder]  share every folder inside it (no folder: pick one)
 tether status                  hub address and pid, sessions, install diagnostics, config and audit paths
+tether usage [--session|--tools|--json|--reset]
+                               local MCP requests, exact payload bytes, batch savings and heuristic payload token estimates
 tether doctor                  installation, launcher, sandbox and update-recovery diagnostics
 tether --version, -v           print the installed version and exit
 tether remove <name>           stop sharing
@@ -44,12 +46,21 @@ Gemini has its own per-tool permission prompt on top of this. That one's control
 
 ## Tools Gemini gets
 
-- `list_projects`, `list_dir`, `read_file`, `search`, `load_skill`, `supervisor_inbox`
-- `write_file`, `edit_file`, `delete_file`
-- `git_status`, `git_diff`, `git_log`, `git_branches`, `git_create_branch`, `git_switch_branch`, `git_commit`,
-  `git_push`, `git_merge`
-- `list_tasks`, `run_task`, `task_status`
-- `run_command` (see Commands below)
+- `list_projects` (`active_only`), `list_sessions`, `list_dir` (`paths` batch), `read_file` (`files` batch, `if_rev`, `outline`), `search` (`queries`/`paths` batch, `files_only`, `context`), `load_skill` (call without `name` to list enabled skills), `supervisor_inbox`
+- `write_file`, `edit_file` (`edits` multi-file/multi-edit batch, `if_rev`), `delete_file`
+- `git_status` (`include: ["diff_stat", "branches", "log"]`), `git_diff` (`paths` batch, `stat`, `context`, `max_lines`), `git_log`, `git_branches`, `git_create_branch`, `git_switch_branch`, `git_commit`, `git_push`, `git_merge`
+- `list_tasks`, `run_task` (`verbose`), `task_status` (`offset`, `limit`, `tail`, `query` for retained output slices)
+- `run_command` (`verbose`; see Commands below)
+
+### Efficient tool usage, guarantees, and limits
+
+Tether extends the existing tools instead of adding extra tools, keeping the schema compact and compatible with Gemini's custom MCP action limits:
+
+- **Batched & revision-aware reads (`read_file`)**: Every read returns a 12-hex content fingerprint (`rev=<hash>`). Pass `files` (1–20 items, mutually exclusive with top-level `path`) to read multiple files or line ranges in one call; each item independently enforces jail containment and deny globs. Pass `if_rev` to skip unchanged files (`Unchanged: <path>`) or return a compact changed-section diff explicitly labeled `Changed (incremental diff, not full file)` when the reference revision is cached (falling back cleanly to full content when unavailable). Pass `outline: true` for top-level symbols/headings with line numbers.
+- **Pre-validated batch edits (`edit_file`)**: Pass `edits` (1–30 operations, optionally across multiple files) with optional `if_rev` stale guards. All paths, jail/deny/protected-root rules, stale revisions, and exact replacements are validated in memory before any approval prompt or write; a single approval lists every affected file and replacement count. Immediately before each per-file atomic write, Tether re-verifies canonical path containment and on-disk revision. If a later write fails, previously written files are rolled back only if their on-disk content was not concurrently modified, and any skipped or failed rollback is reported explicitly. This provides best-effort pre-validated rollback rather than OS-level cross-file snapshot atomicity.
+- **Batched search, listing, and Git inspection**: `search` accepts `queries`, `paths`, `files_only: true`, and `context` (0–3). `list_dir` accepts `paths`. `git_status` accepts `include: ["diff_stat", "branches", "log"]`. `git_diff` accepts `paths`, `stat: true`, `context`, and `max_lines` (storing full diff for sliced retrieval). `list_projects` accepts `active_only: true`.
+- **Compact task/command output & authority-scoped retrieval**: Successful large outputs and test runs (`node:test`, Cargo, pytest, Jest/Vitest, Maven) return deterministic summaries preserving exit codes, test counts, warnings, failure diagnostics, and explicit truncation markers (`verbose: true` returns full output). Full output is retained in an in-memory, per-session/project-scoped LRU store capped at 24 entries and 8 MB aggregate UTF-8 bytes with lazy 15-minute TTL expiration (zero background timers) and 48-bit random IDs (`out_<12-hex>`). Retrieving slices via `task_status(job_id, offset, limit, tail, query)` requires matching session/project authority and revalidates live `readOnly` and `policy` restrictions.
+- **Provider confirmation limits**: Gemini Web currently enforces manual user confirmation for write actions (`readOnlyHint: false`), and client-side "Always allow" persistence is controlled by Gemini Web. Tether keeps `readOnlyHint` and `destructiveHint` accurate and never falsifies annotations; legitimate batching (`edit_file(edits)`) reduces the number of separate write tool invocations per task. Fewer MCP requests do not guarantee equivalent reductions in provider-accounted tokens.
 
 Commits use your own git identity and never include blocked files. Pushes are never forced. A merge that hits
 conflicts is undone and the conflicting files are listed. Switching branches never throws away uncommitted work.
@@ -57,6 +68,15 @@ Git hooks don't run.
 
 Tasks are found automatically from package.json scripts (npm/pnpm/yarn/bun), deno.json, Maven, Gradle, Cargo, Go,
 .NET, pytest (uv, poetry or plain), Composer, Makefile targets and CMake. You can also define your own (below).
+
+### Local usage observability (`tether usage`)
+
+Run `tether usage` in an external terminal or inside Settings **Commands** (`--session`, `--tools`, `--json`, `--reset`) to inspect local MCP traffic stored in `~/.tether/metrics.json`:
+
+- **Measured (exact local MCP traffic)**: MCP request counts, tool invocations, underlying batched operations, batch calls saved, exact UTF-8 request/response/schema/instructions bytes, average/max latency, duplicate reads, unchanged skips, incremental diff reads, output summarization bytes saved, slice retrievals, and server approvals. In Hub + Worker mode, only the executing worker records traffic (no double-counting).
+- **Estimated (heuristic only)**: Payload token estimates (`ceil(UTF-8 bytes / 3.8)`) apply strictly to MCP wire payloads and explicitly exclude hidden provider system prompts, conversation context, and reasoning tokens.
+- **Optional external telemetry**: When `~/.codex/sessions` exists locally, `tether usage` can display read-only aggregated numeric token counters separately from Tether MCP estimates without reading prompts or source code.
+- **Privacy & safe persistence**: `metrics.json` never stores file contents, prompts, arguments, or OAuth/supervisor tokens. Persistence is throttled and uses an exclusive lockfile plus a monotonic `resetEpoch` so concurrent sessions cannot clobber one another and `tether usage --reset` (security-gated with confirmation inside Settings Commands) cannot be undone by a stale in-memory flush. Resetting clears only `metrics.json` and leaves configuration and projects untouched.
 
 ## Running a command in a project
 
@@ -252,35 +272,45 @@ Success notices last about three seconds, warnings seven and update offers eight
 
 Press **/** for Settings. Use Up and Down to navigate, Enter to select, Left or Right to adjust,
 and **/** to open **Commands**. Esc closes Commands before closing Settings. Details shows current and default
-values. Settings are global. **Icon Style** saves `iconStyle` as `standard`, `nerd` or `ascii`.
-Choose Nerd Font only with a compatible font such as Cascadia Code NF or JetBrainsMono Nerd Font Mono.
-`TETHER_ASCII=1` selects ASCII glyphs. H opens Shortcuts and Diagnostics.
+values. Settings are global. Settings and Commands notifications are scoped to those overlays and are cleared
+on exit so they never leak onto Home (while persistent app-wide notices remain on Home).
+
+**Icon Style** saves `iconStyle` as `auto` (`Automatic`, default), `nerd` (`Nerd Font`), `standard` (`Standard`),
+or `ascii` (`ASCII`). `Automatic` uses Nerd Font icons only when active terminal glyph support is detected,
+falling back cleanly to Standard icons otherwise. Selecting `Nerd Font` when symbols are not detected opens the
+explicit-consent **Terminal Icons** prompt to download and install official SHA-256-verified Nerd Fonts Symbols
+Only (`SymbolsNerdFontMono-Regular.ttf`) for the current user without changing your primary terminal typeface
+(and offers an optional VS Code icon-fallback append). `TETHER_ASCII=1` selects ASCII glyphs. H opens Shortcuts and Diagnostics.
 
 ### Commands in Settings
 
 Press **/** inside Settings to open the **Commands** panel with `tether ` prefilled. Enter any supported
 Tether CLI command and arguments without closing the session (for example,
-`add "D:\code\my app" --read-only`, `use demo`, `status`, or `commands allow "npm test"`).
+`add "D:\code\my app" --read-only`, `use demo`, `status`, `usage --tools`, or `commands allow "npm test"`).
 Settings entries stay intact and unfiltered while **Details** updates live with the recognized command,
 parsed arguments, validation errors, or review notices. Press **Tab** when completion is available,
 **Enter** to execute or review, and **Esc** to return to Settings. Pasting either a full `tether ...`
 command or argument-only input never duplicates the prefix and never executes automatically.
 
-- Read-only commands (`--version`, `help`, `list`, `sessions`, `status`, `doctor`, `approvals`, `commands`, `skills list`, `sandbox check`, `supervise status|reports|report`) run immediately; substantial multi-line output opens a bounded scrollable view.
+- Read-only commands (`--version`, `help`, `list`, `sessions`, `status`, `usage`, `doctor`, `approvals`, `commands`, `skills list`, `sandbox check`, `supervise status|reports|report`) run immediately; substantial multi-line output opens a bounded scrollable view.
 - Configuration changes (`add`, `add-workspace`, `remove`, `use`, `mode ask`, `approvals <action> ask|deny`, `commands deny|remove`, `skills enable|disable`) take effect immediately in the running session; `tunnel`, `name`, and `revoke` note when a restart is required.
-- Security-sensitive or destructive operations (`mode auto`, `approvals <action> auto`, `commands allow`, `skills enable --all`, `sandbox remove`, `revoke`) open a **Review Command** confirmation dialog and revalidate configuration inside the atomic config lock before committing.
+- Security-sensitive or destructive operations (`mode auto`, `approvals <action> auto`, `commands allow`, `skills enable --all`, `sandbox remove`, `revoke`, `usage --reset`) open a **Review Command** confirmation dialog and revalidate configuration inside the atomic config lock before committing.
 - Interactive commands (`tether add`, `tether add-workspace`, `tether skills select`, `tether setup`) open their existing in-app TUI flows.
 - Commands that stream continuously or launch a second server process (`tether supervise watch`, start flags such as `--port` or `--hub-daemon`) are refused in-session and must be run in a separate terminal.
 - Commands is local-user only and is never exposed over MCP, Hub, or Supervisor endpoints. Typing, pasting, or Tab completion never executes a command.
 
 ### File Browser
 
-First-run setup and **Settings → Add Folders** share one browser. Enter selects an eligible
-folder, Right opens it, Left goes up and **/** filters the list. Tab moves through Browser,
-Selection, Continue and Drives. Press Enter in Selection to remove a pending folder.
-Continue is two Tabs away after selection. Drives remembers your position on each drive.
-Use Left and Right there to choose a drive, sorting or hidden files. Click to focus, double-click
-to open, or click a selection mark to toggle. The wheel scrolls. Pasted input cannot confirm sharing.
+First-run setup and **Settings → Add Folders** share one universal **File Browser (n)** with **Path** and **Size**
+columns, the actual currently browsed directory path as the selectable root row, folder/file-specific icons, and
+connected rounded hierarchy branches (`├─` / `╰─`). Enter selects an eligible folder (including the root directory),
+Right opens a folder, Left goes up, and **/** filters the list. Tab moves in prioritized order through
+**File Browser → Apply / Continue → → Selection → Drives & Options** (skipping disabled confirmation actions), so
+**Tab → Enter** confirms immediately regardless of selection size. Settings displays **Apply** and Setup displays
+**Continue →**. Pressing Esc with unsaved provisional selections opens **Unsaved Selection** (**Keep Editing** /
+**Discard Changes**). Drives remembers your position on each drive; use Left and Right there to choose a drive,
+sorting, or hidden files. Geometry-aware mouse hit testing ignores clicks in borders, gaps, and empty selection
+space, and right-click never confirms. Pasted input cannot confirm sharing.
 
 ### Setup and Connect
 
@@ -376,12 +406,12 @@ win.
 
 ## Installation, updates, and development
 
-Use the verified versioned archive. Compare `Get-FileHash .\tether-0.20.0.tgz -Algorithm SHA256`
+Use the verified versioned archive. Compare `Get-FileHash .\tether-0.21.0.tgz -Algorithm SHA256`
 with the expected release checksum before installing. From the download directory in PowerShell,
-use the same commands for a fresh installation or migration from 0.17 through 0.19.1.
+use the same commands for a fresh installation or migration from 0.17 through 0.20.1.
 
 ```powershell
-$a = (Resolve-Path .\tether-0.20.0.tgz).Path
+$a = (Resolve-Path .\tether-0.21.0.tgz).Path
 npm.cmd install -g --allow-file=root "--allow-scripts=$a" "$a"
 tether.cmd --version
 ```

@@ -3,14 +3,33 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated 2026-12-13. Version 0.20.1.
+Last updated 2026-12-13. Version 0.21.0.
 
 ## Release checkpoint
 
-Follow-up release `v0.20.1` builds on `v0.20.0` (`e7beedb`, preserved intact) with application-wide
-responsive fullscreen geometry and in-session Settings **Commands** backed by a shared zero-dependency
-CLI command engine (`lib/cli.js`). See [v0.20.1 release notes](releases/v0.20.1.md), [reference](reference.md),
-[verification](verification.md), and [measurements](benchmark-0.20.md).
+Release candidate `v0.21.0` builds on `v0.20.1` (`d6f2f12`, preserved intact) with the universal
+File Browser, scoped notification isolation, geometry-aware mouse hit testing, typography-preserving
+Nerd Fonts integration (`lib/fonts.js`), zero-inflation MCP efficiency extensions (`lib/output.js`,
+`lib/tools.js`, `lib/mcp.js`, `lib/workspace.js`), and local usage observability (`lib/usage.js`,
+`tether usage`). See [v0.21.0 release notes](releases/v0.21.0.md), [reference](reference.md),
+[verification](verification.md), and [design](design/tui.md).
+
+### v0.21.0 Summary & Verification Status
+
+- **Universal File Browser, Notifications, Mouse & Nerd Fonts:**
+  - `File Browser (n)` (`lib/picker.js`) with `Path`/`Size` columns, actual current directory path as selectable root, folder/file-specific icons (`▣`, `├─`/`╰─`), context-aware `Apply` (Settings) vs `Continue →` (Setup), prioritized Tab cycle (`File Browser → Apply/Continue → Selection → Drives & Options`, skipping disabled actions) for immediate `Tab → Enter` confirmation, and `Unsaved Selection` (`Keep Editing` / `Discard Changes`) on `Esc`.
+  - `NotificationCenter` (`lib/notify.js`) isolates Settings and Commands scopes/timers from Home while keeping app-wide notices intact.
+  - Geometry-aware mouse hit testing (`rectContains` in `lib/frame.js`) across Settings, Projects, and File Browser.
+  - `lib/fonts.js` distinguishes installed Nerd Fonts from active terminal glyph support, supports `Automatic`/`Nerd Font`/`Standard`/`ASCII`, installs SHA-256-verified official Nerd Fonts Symbols Only (`SymbolsNerdFontMono-Regular.ttf`) with explicit local consent without changing primary terminal fonts, and offers optional VS Code icon-fallback append.
+- **MCP Efficiency & Local Usage Observability:**
+  - Extended existing tools (zero added tool count): `read_file(files, if_rev, outline)` (`path`/`files` mutually exclusive, `rev=<12-hex>`, unchanged skips, explicitly labeled `Changed (incremental diff, not full file)`), pre-validated multi-file/multi-edit `edit_file(edits, if_rev)` with single-scope approval, pre-write canonical path & revision re-checks, and concurrency-safe rollback on partial write failure (best-effort rollback, not OS-level cross-file snapshot atomicity), batched `search(queries, paths, files_only, context)`, `list_dir(paths)`, `git_status(include)`, `git_diff(paths, stat, context, max_lines)`, and `list_projects(active_only)`.
+  - `lib/output.js`: deterministic test/command summarizer (`node:test`, Cargo, pytest, Jest/Vitest, Maven) preserving warnings and failure diagnostics (`verbose: true` override) + bounded authority-scoped LRU store (`out_<12-hex>`, 8 MB aggregate byte budget, lazy 15-minute TTL, zero background timers, live `readOnly`/`policy` revalidation on `task_status` retrieval).
+  - `lib/usage.js` + `tether usage [--session|--tools|--json|--reset]`: lockfile-protected `metrics.json` persistence with monotonic `resetEpoch` anti-resurrection, no Hub/Worker double-counting, exact local MCP counters separated from heuristic payload token estimates (`UTF-8 bytes / 3.8`) and optional read-only `~/.codex/sessions` counters, security-gated `--reset` in Settings Commands, zero code/prompt/secret retention.
+- **Measured verification so far:**
+  - `[M]` Broad non-spawning suite (33 test files: UI, golden, glyphs, picker, fonts, notify/mouse, CLI, server, skills, efficiency/usage, etc.): **270 passed, 0 failed, 2 expected Windows file-symlink skips** (`13.76s`), plus `8/8` non-spawning `test/workspace.test.js` tests passing.
+  - `[M]` Production preview matrix (`scripts/preview-tui.js --all --matrix --verify`): **639/639 plain** and **639/639 ANSI color** renders passed (`71` states × `9` sizes, zero overflows).
+  - `[M]` Single-worker runtime benchmark: `renderPerFrameMs: 0.0700 ms`, `warmUs: 4.70 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`.
+  - `[U]` **Pending standalone host execution (outside Restricted Token sandbox):** full `npm.cmd test`, `node tether.js sandbox check`, 5-run alternating `node scripts/bench-mcp.js --base d6f2f12 --runs 5 --json-out ...`, 5-run `node scripts/bench-tui.js --compare d6f2f12`, `scripts/pack-release.js`, `scripts/verify-release.js`, tagging `v0.21.0`, and GitHub release publication.
 
 ### v0.20.1 Geometry & Settings Commands
 
@@ -58,7 +77,11 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/banner.js` | Ready-line rules: the url and code block is shown in the header only when no sign-in or the newest is past 14 days; `c` shows it inside help |
 | `lib/ui.js` | TUI primitives: NO_COLOR/TTY-aware theme, single-cell glyphs (ASCII when `TERM=dumb`), `kv()` aligned rows, keybar, `HH:MM:SS` stamp |
 | `lib/frame.js` | Shared panel geometry, cell widths, controls and dashboard composition |
-| `lib/notify.js` | One coalesced notification and its expiry timer |
+| `lib/notify.js` | Scoped `NotificationCenter` isolating Home, app-wide, Settings, and Commands notices and expiry timers |
+| `lib/fonts.js` | Local Nerd Font detection (installed vs active terminal), SHA-256-verified Symbols Only install, optional VS Code icon-fallback append |
+| `lib/output.js` | Deterministic test/command summarizer, authority-scoped bounded output store (8 MB cap, 15m lazy TTL), outlines, and incremental diffs |
+| `lib/usage.js` | Privacy-safe local MCP usage tracker (`metrics.json` lockfile + `resetEpoch` anti-resurrection), heuristic payload token estimates, `tether usage` formatter |
+| `scripts/bench-mcp.js` | Alternating multi-run comparative MCP efficiency benchmark (`--base d6f2f12 --runs 5 --json-out ...`) |
 | `lib/session-state.js` | Per-session activity, relative clock and exclusive update gate |
 | `lib/screen.js` | Pure renderers and dispatch for the running screen: header, help overlay, approval prompt, event lines, `hotkeyAction`, `approvalAnswer` |
 | `lib/keys.js` | Raw key parser: arrows (CSI, SS3, modified), split sequences, bracketed paste (`\x1b[200~...\x1b[201~`), SGR/X10 mouse sequences, Esc after 40 ms |
@@ -83,11 +106,20 @@ the plan is to make it public later (nothing in the update or install path assum
 | `test/*.test.js` | `node:test`; every file starts with `require('./_env')` (throwaway `TETHER_HOME`) |
 
 State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOME` still works): `config.json`,
-`oauth.json`, `audit.log`, `requests.log`, `usage.json`, `supervisor.json` (and `supervisor-<session>.json`),
+`oauth.json`, `audit.log`, `requests.log`, `usage.json`, `metrics.json`, `supervisor.json` (and `supervisor-<session>.json`),
 `hub.json`, `cloudflare/` (tunnel credentials), `bin/` (sandbox launcher), `sandbox.json`, `sandbox-tmp/`,
 `no-git-hooks/`.
 
 ## History (by version)
+
+### 0.21.0 (2026-12-13)
+
+Unified Settings and Setup on the Universal `File Browser (n)` (`Path`/`Size`, selectable directory root,
+connected rounded tree hierarchy, `Apply` vs `Continue →`, prioritized `Tab → Enter` confirmation,
+`Unsaved Selection` confirmation), added scoped notification isolation (`lib/notify.js`), geometry-aware
+mouse hit testing, typography-preserving Nerd Fonts integration (`lib/fonts.js`), zero-inflation MCP
+batching/revision-aware retrieval/compact output summarization (`lib/output.js`, `lib/tools.js`), and
+lock-safe local usage observability (`lib/usage.js`, `tether usage`).
 
 ### 0.20.1 (2026-12-13)
 

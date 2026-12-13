@@ -76,7 +76,7 @@ test('folder picker with many folders: one live block, bounded height, no wrappe
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: true });
   await tick();
   await press(t, 'j', 20);
-  assert.strictEqual(count(t.vs, 'Add folder'), 1);
+  assert.strictEqual(count(t.vs, 'File Browser'), 1);
   assert.ok(t.vs.visible().length <= 9, `block fits above the cursor row: ${t.vs.visible().length}`);
   assert.deepStrictEqual(t.vs.tooWide, []);
   assert.ok(t.vs.visible().every((l) => l.length <= 39));
