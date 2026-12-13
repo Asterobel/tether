@@ -33,6 +33,8 @@ Read [HANDOFF.md](HANDOFF.md) first: it has the current state, the owner's decis
 
 - Never send prompt injection or adversarial prompts to live Gemini, even to test tether's defences. Test those
   offline (`test/supervisor.test.js`). Experiments against Gemini stay benign and low-volume.
+- Never use Gemini's output (chat transcripts, logged tool results, reports) to train or tune a model, or as a
+  dataset for comparing models. Using it to fix and improve tether's own code is fine.
 
 ## Privacy
 
