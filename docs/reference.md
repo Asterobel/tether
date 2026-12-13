@@ -388,6 +388,10 @@ All of them connect outward from your PC, so there's no port forwarding and your
 - Every sign-in, write, commit and task is logged to `~/.tether/audit.log`. `requests.log` has one metadata line
   per request (never file contents or tokens).
 - The tunnel provider decrypts traffic at its edge, like any site behind it. Tailscale is the exception.
+- Everything Gemini reads through tether becomes part of your Gemini chat. Google says a subset of chats is reviewed by
+  people (reviewed chats are kept up to three years) and chats can be used to improve its models; see the
+  [Gemini Apps Privacy Hub](https://support.google.com/gemini/answer/13594961). Deny globs block secret files, not
+  secrets inside ordinary files, so don't share folders with confidential content.
 
 ## Terms
 
