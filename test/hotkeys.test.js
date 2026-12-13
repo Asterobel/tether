@@ -42,8 +42,27 @@ async function checkHotkeys(hub) {
   try {
     await until(/mode\s+\S/);
     await sleep(200);
-    assert.match(strip(raw), /h for help.*a to add folder.*ctrl\+c to quit/);
+    assert.match(strip(raw), /h for help.*: for commands.*ctrl\+c to quit/);
     const home = lines();
+
+    // Right-click (SGR mouse button 2), bracketed paste containing 'a', burst paste, and bare 'a' never add a project
+    const noAddMark = raw.length;
+    child.stdin.write('\x1b[<2;10;5M');
+    child.stdin.write('\x1b[200~add a folder\x1b[201~');
+    child.stdin.write('some pasted text with a');
+    child.stdin.write('a');
+    await sleep(250);
+    assert.doesNotMatch(strip(raw.slice(noAddMark)), /Add folder/);
+    assert.deepStrictEqual(lines(), home, `${mode}: right-click, paste, and bare a do nothing on home`);
+
+    // Command palette opens with `:` and closes cleanly with Esc (T3 Code hidden by default; Settings shown)
+    const palMark = raw.length;
+    child.stdin.write(':');
+    await until(/Commands[\s\S]*Add folder[\s\S]*Settings/, 20_000, palMark);
+    assert.doesNotMatch(strip(raw.slice(palMark)), /T3 Code setup/, `${mode}: T3 Code setup hidden in palette when disabled`);
+    child.stdin.write('\x1b');
+    await sleep(200);
+    assert.deepStrictEqual(lines(), home, `${mode}: Esc restores home after command palette`);
 
     const before = raw.length;
     child.stdin.write('h'); // one keystroke, no Enter

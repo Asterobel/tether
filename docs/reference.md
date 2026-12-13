@@ -14,6 +14,11 @@ tether sessions                show open tether terminals and their same-domain 
 tether use <name>              make a project the active one; every other project is read-only
 tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                watch closed events, send notes, answer questions, pause/resume, or read Gemini's reports over loopback
+tether t3code [status|enable|disable|doctor]
+                               optional T3 Code compatibility (disabled by default; zero Gemini CLI requirement)
+tether mcp-stdio [--session <id>] [--cwd <dir>]
+                               local stdio MCP bridge for T3 Code Gateway (requires T3 Code compatibility enabled)
+tether acp [--session <id>]    local ACP v1 stdio session control for T3 Code (requires T3 Code compatibility enabled; no Gemini web relay)
 tether skills [list|enable <name>|disable <name>]   which skills Gemini may load
 tether mode ask|auto           approval mode
 tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
@@ -214,6 +219,7 @@ Other keys:
 - `activity`: print a line per action in the tether window (default on)
 - `supervisor`: enable the loopback-only supervisor listener on its own `127.0.0.1` port (default on; `false` disables the listener while keeping `supervisor_inbox` registered so Gemini's schema does not shift)
 - `hub`: let more than one tether terminal share one port and link (default `true`). `false`: no hub listener, no `hub.json`, and a second terminal on the same port fails with "port is busy", as before 0.12. See Supervision and multi-session routing
+- `t3code`: optional T3 Code compatibility layer (default `false`). When `false`, T3 Code modules are not loaded at startup, no T3 Code endpoints or UI shortcuts are active, and no local tool probing runs. Toggle via Command Palette → **Settings** or `tether t3code enable|disable`
 - `autoTasks`: detect tasks from project files (default on)
 - `port`: local port, default 8787
 - `allowedOrigins`: browser origins allowed on `/mcp`, default Gemini's
@@ -235,6 +241,43 @@ Other keys:
   - **Single-app routing (`SEP-2567`):** on shared `/mcp`, `tools/list` advertises `list_sessions` (read-only) and requires `session` on every other tool (even when one terminal is open). Each call (single or batch) routes by exact `args.session` match to that terminal; missing, unknown, or wrong-case session ids fail closed, and `--isolated` terminals are refused on `/mcp`.
   - **Dedicated session URLs (optional):** every worker also gets `https://<host>/s/<session>/mcp` with its own nonce-bound OAuth token (authorizing a closed session is refused, restarting invalidates old tokens, and cross-session `args.session` is refused). Use `--isolated` to make a terminal reachable only through its dedicated URL.
   - **Zero-downtime close & auto-exit:** closing Terminal 1 does not bounce the tunnel or strand other terminals; `tether supervise` automatically falls back to the sole remaining session. After the last worker closes (or all worker PIDs die), the daemon stops the tunnel, removes `hub.json`, and exits automatically after its grace window (`10 s` for tunnels; `250 ms` for `--tunnel none`, overridable via `TETHER_HUB_GRACE_MS`). If the daemon itself dies unexpectedly, open workers spawn a replacement and re-attach. `tether sessions` lists open terminals (`id`, `project`, `folder`, `pid`, flags, URL), and `tether list` sorts inactive projects by recent use with active sessions at the bottom.
+
+## Terminal UI, Command Palette, and File Browser
+
+- **Home hotkeys (one keypress, no Enter):** `h` Help, `:` / `Ctrl+P` / `Ctrl+K` Command Palette, `p` pause, `r` resume, `u` switch active project, `Ctrl+C` quit. Right-clicks, bracketed paste, multi-character burst pastes, and bare `a` / `c` on Home are ignored so accidental clicks or clipboard pastes never open folder pickers or connect screens.
+- **Command Palette (`:`, `Ctrl+P`, `Ctrl+K`):** top-anchored searchable overlay filtering across labels, categories, shortcuts, descriptions, and keywords. Supports arrow/`Tab`/`PgUp`/`PgDn`/mouse-wheel/left-click navigation (right-click ignored) and `Esc` to clear the query before closing. Exposes Add folder, Switch project, Connect an app, Refresh approval code (when eligible), Pause/Resume, **Settings**, Help & session info, and Quit (plus **T3 Code setup & diagnostics** only when T3 Code Compatibility is enabled).
+- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add` with no path):** tabular explorer showing directories (first) and files with MIME-style types, human-readable sizes, and platform-accurate access metadata (`attr`: `writable` or `read-only` from the DOS bit on Windows; `perms`: 9-character POSIX mode bits on Linux/macOS). Controls: `↑`/`↓`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`/mouse wheel to move, `Enter`/`→`/`l`/double-click to open, `←`/`h`/`Backspace` for parent directory, `d` for Windows drives, `Space`/`s` to select a folder (validated by `folderProblem`), `/` live search, `.` toggle hidden entries, `o`/`O` cycle/reverse sort (`name`, `size`, `type`, `mtime`), `Esc`/`q` to cancel. Wide terminals (`cols >= 100`, `rows >= 14`) add a right-hand `Selection` and `Keys` panel.
+
+## Optional T3 Code Compatibility (MCP Gateway, ACP Control & Compliance)
+
+T3 Code compatibility is an **optional, provider-agnostic extension** that is **disabled by default** (`"t3code": false`). Tether does not require, detect, or install Gemini CLI, never wraps Google OAuth credentials, never automates `gemini.google.com`, and never relays IDE chat prompts into Gemini web.
+
+### Lifecycle & Zero-Overhead Disabled State
+
+- **When disabled (default):** `tether.js` does not load `lib/t3code.js`, `lib/acp.js`, or `lib/mcp-stdio.js` at startup; no dependency probing runs; no extra timers, listeners, subprocesses, or files are created; Help hides `t` and Command Palette hides T3 Code setup; Hub returns `404` on `POST /sessions/<id>/mcp` via an in-memory flag (zero disk I/O on normal Hub requests); `tether mcp-stdio`, `tether acp`, and `tether t3code doctor` fail closed before activating.
+- **Enabling:** Open Command Palette (`:` / `Ctrl+P` / `Ctrl+K`) → **Settings** → toggle **T3 Code Compatibility** on (or run `tether t3code enable`). Persists `"t3code": true` atomically in `config.json` and syncs the running Hub immediately.
+- **Disabling (authoritative revocation):** Toggle **T3 Code Compatibility** off in Settings (or run `tether t3code disable`). Persists `"t3code": false`, syncs the running Hub to `false` (authoritatively verified against `config.json`), immediately aborts all in-flight T3 Code loopback MCP requests (propagating `AbortSignal` through the worker to kill any active `run_command` subprocess tree and withhold output), rejects further ACP/MCP-stdio requests with JSON-RPC error `-32001`, releases tracked handles, and leaves unrelated Tether / Gemini web sessions undisturbed.
+
+### Registering Tether in T3 Code
+
+1. **T3 Code MCP Gateway (`Settings → Tools`):** Add a stdio MCP server with command `tether` and arguments `mcp-stdio` (optionally `--session <id>` to pin a specific terminal or `--cwd <path>`). Works identically with **any** T3 Code provider (Antigravity, OpenCode, Codex, Claude Code).
+   - **Live Tether running:** Forwards MCP requests over authenticated `127.0.0.1` Hub loopback (`POST /sessions/<id>/mcp`, never exposed on the public/tunneled port) into the matching Tether worker terminal so calls appear in Tether's live TUI feed and obey active-vs-reference read-only rules, approvals, pause, and the Windows sandbox. Multiple open terminals match by `cwd` or require `--session`; isolated terminals (`--isolated`) and mismatched cross-project `cwd`s fail closed.
+   - **Offline fallback (no Hub running and no `--session` pinned):** Fails closed to local **read-only** Tether tools over registered projects only (all write tools omitted; `.env`/credential `BASE_DENY` and path jail enforced).
+2. **Optional Local ACP Session Control (`Settings → Providers → Add provider → Show more → Local ACP command`):** `Executable: tether`, `Arguments: acp` (or `acp, --session, <id>`). Exposes local loopback `/status`, `/reports [id]`, `/pause [reason]`, `/resume`, and `/session [id]`. Sending a regular chat prompt explains the compliance boundary and never queues anything to Gemini web.
+
+### Officially Supported Gemini & Multi-Agent Workflows (No Gemini CLI Required)
+
+- **Native T3 Code Antigravity provider (`Settings → Providers → Antigravity`):** Officially recognizes `t3-code` and supports personal Google accounts (Google AI Pro / Ultra), Enterprise, or API keys without installing Gemini CLI. Loads project skills from `.gemini/skills`, `.agents/skills`, or `.agent/skills` and global skills from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` ([T3 Code Antigravity docs](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-antigravity.md), Dec 9, 2026; [Google Antigravity Terms](https://antigravity.google/terms/)).
+- **Native T3 Code OpenCode provider (`Settings → Providers → OpenCode`):** Supports paid Gemini API keys (including claimed monthly API credits on Google AI Pro [$10/mo] and AI Ultra [$40–$100/mo] under Paid Services terms; requires $5 initial Prepay deposit with positive balance — [Google AI Plans](https://aistudio.google.com/docs/google-ai-plans), [Credits Guide](https://aistudio.google.com/learn/use-google-ai-plan-credits-in-ai-studio)), or the temporary 30-day **Google AI Ultra Eligible Coding Agents Pilot** through Jan 9, 2027 for personal `@gmail.com` AI Ultra primary subscribers (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`; Unpaid Services data terms — not for confidential/enterprise code; [Google Blog](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/), [AI Studio Guide](https://aistudio.google.com/learn/use-google-ai-ultra-in-coding-tools), Dec 9, 2026).
+- **Neon-style orchestration & skills:** Place methodology rules (such as `deterministic-agent-engineering`) in project `AGENTS.md` / `.gemini/skills` and enable Tether skills (`tether skills enable <name>`) so any T3 Code agent can inspect them via Tether's `load_skill`. Inside T3 Code threads, native agents delegate parallel or sequential subtasks to Codex, Claude Code, or other configured providers using T3 Code's built-in orchestration tools (`create_threads`, `delegate_task`, `task_status`, `task_cancel`, `t3_worktree_status`, `t3_worktree_handoff`).
+- **Gemini Web + T3 Code OAuth MCP (Dual Connected Apps):** In T3 Code, run `Ctrl+K → Use T3 Code in another app (MCP)` (Supervised or Full access) and connect that OAuth MCP server alongside Tether in Gemini web Connected Apps for human-driven Gemini web turns ([T3 Code Outside Agents docs](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md), Dec 11, 2026).
+- **Why Gemini CLI is not used:** Google deprecated standalone `gemini-cli` personal/Pro/Ultra OAuth (`oauth-personal`) on June 18, 2026 in favor of Antigravity / Enterprise / API keys ([Gemini Code Assist Individuals Deprecation](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)).
+
+### Security & Permission Boundaries
+
+- **What Tether enforces:** Every tool call routed through Tether MCP (`tether mcp-stdio` or `/mcp`) enforces Tether's path jail, `BASE_DENY`/project deny globs, active-vs-reference read-only isolation, `y`/`a`/`p`/`n` approval prompts, pause kill-switch, audit logging, and Windows capability-SID command sandbox.
+- **What Tether does NOT control:** Native filesystem, terminal, and web tools built directly into T3 Code agents (Antigravity, OpenCode, Codex, Claude Code) execute outside Tether and are governed solely by T3 Code's own permission mode (`Supervised` / `Auto` / `Full access`). T3 Code defaults to `Full access`; switch T3 Code to `Supervised` or `Auto` if you want confirmations on native agent tools.
+- **Troubleshooting:** If T3 Code reports `-32001`, enable compatibility in Tether Settings. If it reports a cross-project or multi-session refusal (`-32002`), start `tether` inside that project folder or pass `--session <id>` in T3 Code's MCP Gateway args. Run `tether t3code doctor` (or Settings → **T3 Code setup & diagnostics**) for on-demand local tool checks.
 
 ## Tunnels
 

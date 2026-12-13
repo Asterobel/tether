@@ -1,11 +1,15 @@
 Add folder
-<dir>
+<dir> (6)
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-    .      current
-❯   alpha
-  ✓ beta   shared
-    delta
-    gamma
+sort: dirs↑ · name↑
+  idx         path                      attr            size  type
+  -1  0   ├ ▸ .                         writable     current  inode/directory
+❯  0  1   ├ ▸ alpha/                    writable              inode/directory
+   1  2 ✓ ├ ▸ beta/                     writable      shared  inode/directory
+   2  3   ├ ▸ delta/                    writable              inode/directory
+   3  4   ├ ▸ gamma/                    writable              inode/directory
+   4  5   ├ ⊙ config.toml               writable        13 B  text/x-toml
+   5  6   └ ≡ README.md                 writable        12 B  text/markdown
 
-↑/↓ to navigate · → to open · space to select · / to filter · esc to go back
+↑/↓ to navigate · → to open · space to select · / to search · esc to go back

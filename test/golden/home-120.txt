@@ -12,4 +12,4 @@ mode     ask · sandbox on
 14:49:02  ✗ run_command  failed: exit 1
 14:49:30  ✗ blocked  curl x  not allowed
 
-h for help · p to pause · a to add folder · u to switch project · ctrl+c to quit
+h for help · p to pause · : for commands · u to switch project · ctrl+c to quit

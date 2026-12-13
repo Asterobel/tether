@@ -7,4 +7,4 @@ mode     ask · sandbox on
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 ○ paused
 
-h for help · r to resume · a to add folder · ctrl+c to quit
+h for help · r to resume · : for commands · ctrl+c to quit

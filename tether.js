@@ -11,7 +11,7 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const {
   loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug,
-  readProjectUsage, recordProjectUsage, orderProjectsForList,
+  readProjectUsage, recordProjectUsage, orderProjectsForList, normalizeT3CodeEnabled, readT3CodeEnabled,
   STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
 } = require('./lib/config');
 const { createServer, VERSION, defaultAppName } = require('./lib/server');
@@ -37,6 +37,7 @@ const listview = require('./lib/listview');
 const screen = require('./lib/screen');
 const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
+const { openPalette } = require('./lib/palette');
 
 const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
 
@@ -51,6 +52,10 @@ const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
   tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                        Supervise a running tether session over loopback (never tunneled)
+  tether t3code [status|enable|disable|doctor]
+                                       Optional T3 Code compatibility (disabled by default; zero Gemini CLI requirement)
+  tether acp [--session <id>]          Run local ACP v1 stdio control for T3 Code (requires T3 Code compatibility enabled)
+  tether mcp-stdio [--session <id>]    Run local stdio MCP bridge for T3 Code Gateway (requires T3 Code compatibility enabled)
   tether skills [list|enable <name>|disable <name>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
@@ -407,6 +412,71 @@ function commands(cmd, args, file) {
       console.log('Every connected app is signed out. Restart tether if it is running; apps must approve again with a new code.');
       return;
     }
+    case 't3code': {
+      const [sub = 'status'] = args;
+      const t3 = require('./lib/t3code');
+      const ctrl = t3.createT3CodeController({ configFile: file, hubFile: path.join(STATE_DIR, 'hub.json') });
+      if (sub === 'status') {
+        const enabled = ctrl.isEnabled();
+        console.log(`T3 Code compatibility: ${enabled ? c.green('enabled') : c.dim('disabled (default)')}`);
+        return;
+      }
+      if (sub === 'enable') {
+        return ctrl.enable().then(() => {
+          console.log('T3 Code compatibility enabled.');
+        });
+      }
+      if (sub === 'disable') {
+        return ctrl.disable().then((res) => {
+          console.log(`T3 Code compatibility disabled.${res.hubRevoked ? ` Revoked ${res.hubRevoked} active Hub request(s).` : ''}`);
+        });
+      }
+      if (sub === 'doctor') {
+        if (!ctrl.isEnabled()) fail('T3 Code compatibility is disabled. Enable it first with `tether t3code enable` (or Command Palette -> Settings).');
+        const diag = t3.detectEnvironment();
+        console.log(t3.renderT3CodeSetup({ enabled: true, diag, cols: process.stdout.columns || 80 }, c).join('\n'));
+        return;
+      }
+      fail('Usage: tether t3code [status | enable | disable | doctor]');
+      return;
+    }
+    case 'acp': {
+      if (!readT3CodeEnabled(file)) {
+        fail('T3 Code compatibility is disabled. Enable it in Tether Settings (Command Palette -> Settings) or run `tether t3code enable`.');
+      }
+      const f = takeFlags(args, { '--session': 'value' });
+      const acpLib = require('./lib/acp');
+      return new Promise((resolve) => {
+        const srv = acpLib.createAcpServer({
+          defaultSession: f.session || null,
+          isEnabled: () => readT3CodeEnabled(file),
+        });
+        srv.start();
+        process.stdin.once('end', resolve);
+        process.on('SIGINT', () => { srv.close(); resolve(); });
+        process.on('SIGTERM', () => { srv.close(); resolve(); });
+      });
+    }
+    case 'mcp-stdio': {
+      if (!readT3CodeEnabled(file)) {
+        fail('T3 Code compatibility is disabled. Enable it in Tether Settings (Command Palette -> Settings) or run `tether t3code enable`.');
+      }
+      const f = takeFlags(args, { '--session': 'value', '--cwd': 'value' });
+      const mcpStdio = require('./lib/mcp-stdio');
+      return new Promise((resolve) => {
+        const srv = mcpStdio.createMcpStdioBridge({
+          configFile: file,
+          stateDir: STATE_DIR,
+          sessionRef: f.session || null,
+          cwd: f.cwd ? cleanPath(f.cwd) : process.cwd(),
+          isEnabled: () => readT3CodeEnabled(file),
+        });
+        srv.start();
+        process.stdin.once('end', resolve);
+        process.on('SIGINT', () => { srv.close(); resolve(); });
+        process.on('SIGTERM', () => { srv.close(); resolve(); });
+      });
+    }
     default:
       fail(`Unknown command "${cmd}" (see tether help)`);
   }
@@ -587,7 +657,10 @@ async function runHubDaemon(settings) {
   const usageFile = path.join(STATE_DIR, 'usage.json');
   const hubFile = path.join(STATE_DIR, 'hub.json');
 
-  const registry = createRegistry(settings);
+  let hub = null;
+  const registry = createRegistry(settings, {
+    onConfig: (cfg) => { if (hub) hub.setT3CodeEnabled(normalizeT3CodeEnabled(cfg && cfg.t3code)); },
+  });
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
   let tunnelReady = false;
@@ -611,7 +684,7 @@ async function runHubDaemon(settings) {
     setTimeout(() => process.exit(code), 250).unref();
   }
 
-  const hub = hubLib.createHub({
+  hub = hubLib.createHub({
     hubFile,
     mainPort: settings.port,
     daemon: true,
@@ -625,6 +698,8 @@ async function runHubDaemon(settings) {
     getApprovalCode: () => approvalCode,
     getConnections: () => (oauth ? oauth.connections() : []),
     onRotateCode: () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); return approvalCode; },
+    t3codeEnabled: settings.t3code === true,
+    readT3CodeEnabled: () => readT3CodeEnabled(settings.configFile),
   });
 
   const created = createServer({
@@ -989,6 +1064,7 @@ async function start(argv) {
   };
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
+    t3codeEnabled: readT3CodeEnabled(settings.configFile),
   });
   const connectModel = () => {
     const current = conn();
@@ -1047,19 +1123,86 @@ async function start(argv) {
     }));
     return back;
   };
+  let t3codeCtrl = null;
+  const getT3Code = () => {
+    const t3 = require('./lib/t3code');
+    if (!t3codeCtrl) t3codeCtrl = t3.createT3CodeController({ configFile: settings.configFile, hubFile, audit });
+    return { t3, ctrl: t3codeCtrl };
+  };
+  const showT3Code = async () => {
+    if (!readT3CodeEnabled(settings.configFile)) return false;
+    const { t3 } = getT3Code();
+    const diag = t3.detectEnvironment();
+    const draw = () => flow(t3.renderT3CodeSetup({ enabled: true, sessionId, diag, cols: cols() }, c));
+    if (!io) { say(draw()); return false; }
+    let back = false;
+    await withOverlay('t3code', () => io.showOverlay(draw, {
+      closeKeys: ['escape', 'enter'],
+      onKey: (str, key = {}) => { if (key.name === 'escape') back = true; },
+    }));
+    return back;
+  };
+  const showSettings = async () => {
+    if (!io) return;
+    const { t3, ctrl } = getT3Code();
+    const res = await withOverlay('settings', () => t3.openSettings({ controller: ctrl, io }));
+    if (res && res.action === 'setup' && ctrl.isEnabled()) {
+      await showT3Code();
+    }
+  };
+  const showPalette = async () => {
+    if (!io) return;
+    const m = currentModel();
+    const cm = connectModel();
+    const t3Enabled = readT3CodeEnabled(settings.configFile);
+    const cmds = [
+      { id: 'add', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder', keywords: ['project', 'folder', 'browse', 'file', 'share'] },
+      { id: 'switch', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable', keywords: ['use', 'active', 'project'] },
+      { id: 'connect', label: 'Connect an app', category: 'Apps', shortcut: 'h > c', description: 'Show the MCP connection URL and approval code', keywords: ['gemini', 'mcp', 'oauth', 'url', 'code'] },
+      ...(cm.canRotate ? [{ id: 'rotate', label: 'Refresh approval code', category: 'Apps', shortcut: 'r', description: 'Generate a new one-time OAuth approval code', keywords: ['rotate', 'new code'] }] : []),
+      ...(supervisorEnabled
+        ? [m.paused
+          ? { id: 'resume', label: 'Resume session', category: 'Supervisor', shortcut: 'r', description: 'Resume owner pause so Neon can run tools again', keywords: ['unpause', 'supervisor'] }
+          : { id: 'pause', label: 'Pause session', category: 'Supervisor', shortcut: 'p', description: 'Pause tool execution immediately', keywords: ['stop', 'supervisor'] }]
+        : []),
+      { id: 'settings', label: 'Settings', category: 'Preferences', shortcut: '', description: `Configure optional integrations (T3 Code Compatibility: ${t3Enabled ? 'on' : 'off'})`, keywords: ['settings', 'preferences', 't3', 't3code', 'compatibility', 'toggle', 'options'] },
+      ...(t3Enabled ? [{ id: 't3code', label: 'T3 Code setup & diagnostics', category: 'Integrations', shortcut: 'h > t', description: 'View T3 Code MCP Gateway / ACP setup and detected local tools', keywords: ['t3', 't3code', 'acp', 'mcp', 'doctor', 'diagnostics'] }] : []),
+      { id: 'help', label: 'Help & session info', category: 'Help', shortcut: 'h', description: 'View keyboard shortcuts, hub/supervisor ports and paths', keywords: ['keys', 'paths', 'config', 'audit'] },
+      { id: 'quit', label: 'Quit tether', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly', keywords: ['exit', 'stop'] },
+    ];
+    const picked = await withOverlay('palette', () => openPalette({ commands: cmds, title: 'Commands', io }));
+    if (!picked) return;
+    if (picked.id === 'add') return addFolder();
+    if (picked.id === 'switch') return switchProject();
+    if (picked.id === 'connect') return showConnect();
+    if (picked.id === 'rotate') { try { await rotateCode(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); } return; }
+    if (picked.id === 'pause') return onAction({ action: 'pause', reason: '' });
+    if (picked.id === 'resume') return onAction({ action: 'resume' });
+    if (picked.id === 'settings') return showSettings();
+    if (picked.id === 't3code') return showT3Code();
+    if (picked.id === 'help') return showHelp();
+    if (picked.id === 'quit') return onAction({ action: 'quit' });
+  };
   const showHelp = async () => {
     const lines = () => flow(screen.renderHelp({ ...helpModel(), cols: cols() }, c));
     if (!io) { say(lines()); return; }
     for (;;) {
-      let openConnect = false;
+      let next = null;
+      const t3Enabled = readT3CodeEnabled(settings.configFile);
       await withOverlay('help', () => io.showOverlay(lines, {
-        closeKeys: ['escape', 'enter', 'q', 'h', 'c'],
+        closeKeys: ['escape', 'enter', 'q', 'h', 'c', 'a', ...(t3Enabled ? ['t'] : []), ':', 'ctrl+p', 'ctrl+k'],
         onKey: (str, key = {}) => {
-          const k = (key.name || str || '').toLowerCase();
-          if (k === 'c') openConnect = true;
+          const k = (key.ctrl && key.name ? `ctrl+${key.name}` : (key.name || str || '')).toLowerCase();
+          if (k === 'c') next = 'connect';
+          else if (k === 'a') next = 'add';
+          else if (k === 't' && t3Enabled) next = 't3code';
+          else if (k === ':' || k === 'ctrl+p' || k === 'ctrl+k') next = 'palette';
         },
       }));
-      if (!openConnect) break;
+      if (!next) break;
+      if (next === 'add') { await addFolder(); break; }
+      if (next === 'palette') { await showPalette(); break; }
+      if (next === 't3code') { const goBack = await showT3Code(); if (!goBack) break; continue; }
       const goBack = await showConnect();
       if (!goBack) break;
     }
@@ -1067,6 +1210,7 @@ async function start(argv) {
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
     if (action === 'help') return showHelp();
+    if (action === 'palette') return showPalette();
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
     if (action === 'pause') {
@@ -1082,10 +1226,10 @@ async function start(argv) {
   };
   const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive });
   if (io) {
-    // Screens (help, chooser, picker) own the keys while open (io handler stack); this root handler sees keys only when
+    // Screens (help, palette, chooser, picker) own the keys while open (io handler stack); this root handler sees keys only when
     // none is open, and routes them through the pure state machine in lib/modal.js.
     io.setHandler((str, key = {}) => {
-      const r = modal.route(stack, { str, name: key.name, ctrl: key.ctrl, meta: key.meta }, hotkeyState());
+      const r = modal.route(stack, { str, name: key.name, ctrl: key.ctrl, meta: key.meta, pasted: key.pasted }, hotkeyState());
       if (r.to === 'screen') {
         if (r.screen === 'approval' && asking) { const ans = screen.approvalAnswer({ str, name: key.name }, asking.cmd); if (ans !== null) done(ans); }
         return;
@@ -1362,6 +1506,7 @@ async function start(argv) {
       if (stopping) return;
       stopping = true;
       console.log(c.dim(`\n  Stopping session "${sessionId}"${GLYPHS.ellipsis}`));
+      if (t3codeCtrl) t3codeCtrl.dispose();
       if (eventSub) eventSub.close();
       await hubLib.unregisterFromHub(curHub.desc, sessionId);
       await supervisor.close();
@@ -1421,6 +1566,7 @@ async function start(argv) {
     if (stopping) return;
     stopping = true;
     console.log(c.dim(`\n  Stopping${GLYPHS.ellipsis}`));
+    if (t3codeCtrl) t3codeCtrl.dispose();
     if (tunnel) tunnel.stop();
     registry.stop();
     if (hub) await hub.close();

@@ -59,7 +59,7 @@ That's it. Mention the app in a conversation and start working on your projects.
 
 Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
 
-Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r` resume, `a` add a folder, `u` switch project, `c` show the URL and code from inside Help, `Ctrl+C` quit. On a normal terminal tether takes over the whole screen, like Claude Code does, and gives your shell back untouched when you quit; the code only shows on the Connect screen (`h`, then `c`), where `r` makes a new one. Set `TETHER_ALTSCREEN=0` to keep the old inline screen.
+Hotkeys in the tether terminal (one keypress, no Enter): `:` or `Ctrl+P` command palette, `h` help, `p` pause, `r` resume, `u` switch project, `Ctrl+C` quit. Adding a folder (`a`), showing the URL and code (`c`), and optional Settings live inside Help and the Command Palette so stray keypresses, pastes, or right-clicks on Home never open them. On a normal terminal tether takes over the whole screen, like Claude Code does, and gives your shell back untouched when you quit; the code only shows on the Connect screen (`h`, then `c`), where `r` makes a new one. Set `TETHER_ALTSCREEN=0` to keep the old inline screen.
 
 > Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
 
@@ -76,6 +76,7 @@ Hotkeys in the tether terminal (one keypress, no Enter): `h` help, `p` pause, `r
 | `tether sessions` | Show open tether terminals and their same-domain session URLs |
 | `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
 | `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`, `reports`, `report <id>`) |
+| `tether t3code` | Optional T3 Code compatibility (`status`, `enable`, `disable`, `doctor`); off by default, zero Gemini CLI requirement |
 | `tether skills` | Choose which skills (SKILL.md folders) Gemini may load; none by default |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |

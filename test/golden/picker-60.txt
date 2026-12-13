@@ -1,11 +1,15 @@
 Add folder
-<dir>
+<dir> (6)
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-    .      current
-❯   alpha
-  ✓ beta   shared
-    delta
-    gamma
+sort: dirs↑ · name↑
+      path                                             size
+    ▸ .                                             current
+❯   ▸ alpha/
+  ✓ ▸ beta/                                          shared
+    ▸ delta/
+    ▸ gamma/
+    ⊙ config.toml                                      13 B
+    ≡ README.md                                        12 B
 
 ↑/↓ to navigate · → to open · esc to go back

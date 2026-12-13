@@ -22,8 +22,8 @@ test('running header: title, aligned rows, full-width rule, status; the hint lin
   assert.strictEqual(top[3], '', 'one blank line above the rule');
   assert.strictEqual(top[4], RULE80, 'a dim top-aligned rule across the width');
   assert.strictEqual(top[5], '\u25cf ready', 'no blank line under the rule: its cell is the gap');
-  assert.strictEqual(hint, 'h for help \u00b7 p to pause \u00b7 a to add folder \u00b7 u to switch project \u00b7 ctrl+c to quit');
-  assert.strictEqual(hint.length, 80, 'the whole hint line fits an 80-column window exactly');
+  assert.strictEqual(hint, 'h for help \u00b7 p to pause \u00b7 : for commands \u00b7 u to switch project \u00b7 ctrl+c to quit');
+  assert.ok(hint.length <= 80, 'the whole hint line fits an 80-column window');
   assert.doesNotMatch(top.join('\n'), /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
   assert.doesNotMatch(hint, /resume/);
 });
@@ -50,7 +50,7 @@ test('not-connected header shows url, code, project, mode and the short hint lin
   const text = top.join('\n');
   assert.match(text, /^url {6}https:\/\/tether\.example\.com\/mcp$/m);
   assert.match(text, /^code {5}ABCDE-FGHIJ$/m);
-  assert.strictEqual(hint, 'h for help \u00b7 a to add folder \u00b7 ctrl+c to quit');
+  assert.strictEqual(hint, 'h for help \u00b7 : for commands \u00b7 ctrl+c to quit');
   assert.doesNotMatch(text, /ready/);
 });
 
@@ -80,8 +80,17 @@ test('help lists keys and session details under a rule, ending with the hint', (
   assert.strictEqual(lines[2], RULE80);
   assert.strictEqual(lines[3], 'Keys', 'no blank line under the rule');
   for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect an app$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
-  assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 c to connect');
+  assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 a to add folder \u00b7 c to connect \u00b7 : for commands');
   assert.strictEqual(lines[lines.length - 2], '');
+  assert.doesNotMatch(text, /T3 Code/, 'T3 Code key hidden in Help when compatibility is disabled');
+});
+
+test('help reveals T3 Code shortcut only when t3codeEnabled is true', () => {
+  const lines = screen.renderHelp({
+    sessionId: 'tether', hub: '127.0.0.1:8787', supervisor: '', configFile: '~/.tether/config.json', auditFile: '~/.tether/audit.log',
+    t3codeEnabled: true, cols: 80,
+  }, t);
+  assert.match(lines.join('\n'), /t\s+T3 Code setup & diagnostics/);
 });
 
 test('connect: the address and code in a quote gutter, esc first, r hidden when it cannot work', () => {
@@ -177,21 +186,28 @@ test('approval answers: only y/a/p/n answer; Enter and Esc deny; stray keys neve
   assert.strictEqual(line('x', null), false);
 });
 
-test('hotkeys dispatch as a pure function: h opens help, bare c does nothing, ctrl+c quits', () => {
+test('hotkeys dispatch as a pure function: h opens help, bare a/c do nothing, palette opens via ctrl+p/ctrl+k/:, paste/mouse ignored, ctrl+c quits', () => {
   const st = { asking: false, hasSupervisor: true, interactive: true };
   const k = (str, extra = {}, s = st) => screen.hotkeyAction({ str, ...extra }, s);
   assert.deepStrictEqual(k('h'), { action: 'help' });
   assert.deepStrictEqual(k('H'), { action: 'help' });
   assert.strictEqual(k('c'), null);
+  assert.strictEqual(k('a'), null, 'bare a on home does nothing');
+  assert.deepStrictEqual(k(':'), { action: 'palette' });
+  assert.deepStrictEqual(k('', { ctrl: true, name: 'p' }), { action: 'palette' });
+  assert.deepStrictEqual(k('', { ctrl: true, name: 'k' }), { action: 'palette' });
+  assert.strictEqual(k(':', {}, { ...st, interactive: false }), null);
+  assert.strictEqual(k('h', { pasted: true }), null, 'pasted keys never fire hotkeys');
+  assert.strictEqual(k('add', { name: 'paste', pasted: true }), null);
+  assert.strictEqual(k('', { name: 'mouse', action: 'down', button: 2 }), null);
   assert.deepStrictEqual(k('p'), { action: 'pause', reason: '' });
   assert.deepStrictEqual(k('r'), { action: 'resume' });
-  assert.deepStrictEqual(k('a'), { action: 'add' });
   assert.deepStrictEqual(k('u'), { action: 'switch' });
   assert.deepStrictEqual(k('c', { ctrl: true, name: 'c' }), { action: 'quit' });
   assert.strictEqual(k('x'), null);
   assert.strictEqual(k('h', { meta: true }), null);
   assert.strictEqual(k('p', {}, { ...st, hasSupervisor: false }), null);
-  assert.strictEqual(k('a', {}, { ...st, interactive: false }), null);
+  assert.strictEqual(k('u', {}, { ...st, interactive: false }), null);
   assert.strictEqual(k('h', {}, { ...st, asking: true }), null, 'no hotkeys while an approval is pending');
   assert.deepStrictEqual(k('', { ctrl: true, name: 'c' }, { ...st, asking: true }), { action: 'quit' }, 'ctrl+c always quits');
 });

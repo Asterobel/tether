@@ -68,13 +68,83 @@ test('picker: j/k move, filter narrows, s selects the highlighted folder, shared
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, sharedPaths: [path.join(root, 'beta')] });
   await tick();
   assert.match(t.text(), /alpha/);
-  assert.match(t.text(), /\u2713 beta\s+shared/);
+  assert.match(t.text(), /\u2713 \u25b8 beta\/\s+shared/);
   t.input.write('/'); t.input.write('g'); t.input.write('a'); t.input.write('m'); await tick();
   t.input.write('\r'); await tick(); // Enter locks the filter
   assert.match(t.text(), /⌕ gam/);
   t.input.write('j'); await tick();
   t.input.write('s');
   assert.strictEqual(await p, path.join(root, 'gamma'));
+});
+
+test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), drive shortcut (d), and mouse wheel/click (right-click ignored)', async () => {
+  const root = tree();
+  fs.writeFileSync(path.join(root, 'README.md'), '# hello world\n');
+  fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]\nname = "demo"\n');
+  const t = fake();
+  t.output.columns = 120;
+  t.output.rows = 24;
+  t.output.tetherFullscreen = true;
+  const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, listDrives: () => ['C:\\', 'D:\\'] });
+  await tick();
+  const initial = t.text();
+  assert.match(initial, /README\.md/);
+  assert.match(initial, /text\/markdown/);
+  assert.match(initial, /Cargo\.toml/);
+  assert.match(initial, /text\/x-toml/);
+  assert.match(initial, /Selection/);
+  assert.match(initial, /sort: dirs\u2191 \u00b7 name\u2191/);
+  assert.doesNotMatch(initial, /\.hidden/);
+
+  // Toggle hidden files on with `.`
+  t.input.write('.'); await tick();
+  assert.match(t.text(), /\.hidden\//);
+  assert.match(t.text(), /hidden/);
+
+  // Cycle sort (`o`) and reverse (`O`)
+  t.input.write('o'); await tick();
+  assert.match(t.text(), /sort: dirs\u2191 \u00b7 size\u2191/);
+  t.input.write('O'); await tick();
+  assert.match(t.text(), /sort: dirs\u2191 \u00b7 size\u2193/);
+
+  // Right-click must NEVER select or close the picker
+  t.input.write('\x1b[<2;10;8M'); await tick();
+  let settled = false;
+  p.then(() => { settled = true; });
+  await tick();
+  assert.strictEqual(settled, false, 'right-click never selects a folder');
+
+  // Switch to drives view with `d`, then back with `d`
+  t.input.write('d'); await tick();
+  assert.match(t.text(), /Drives \(2\)/);
+  assert.match(t.text(), /C:\\/);
+  assert.match(t.text(), /D:\\/);
+  t.input.write('d'); await tick();
+  assert.match(t.text(), /README\.md/);
+
+  // Wheel down moves cursor; `G` jumps to bottom; `g` jumps to top
+  t.input.write('\x1b[<65;10;8M'); await tick();
+  t.input.write('G'); await tick();
+  t.input.write('g'); await tick();
+  t.input.write('q');
+  assert.strictEqual(await p, null);
+});
+
+test('picker helpers: formatSize, platform-accurate formatAccess, classifyEntry, sortEntries', () => {
+  assert.strictEqual(picker.formatSize(0), '0 B');
+  assert.strictEqual(picker.formatSize(127), '127 B');
+  assert.strictEqual(picker.formatSize(1618), '1.58 KB');
+  // POSIX shows real 9-char permission bits; Windows shows DOS writable/read-only (never synthetic POSIX triads)
+  assert.strictEqual(picker.formatAccess(0o755, 'linux'), 'rwxr-xr-x');
+  assert.strictEqual(picker.formatAccess(0o644, 'linux'), 'rw-r--r--');
+  assert.strictEqual(picker.accessColumnLabel('linux'), 'perms');
+  assert.strictEqual(picker.formatAccess(0o666, 'win32'), 'writable');
+  assert.strictEqual(picker.formatAccess(0o444, 'win32'), 'read-only');
+  assert.strictEqual(picker.accessColumnLabel('win32'), 'attr');
+  assert.strictEqual(picker.classifyEntry({ name: 'src', isDir: true }).mime, 'inode/directory');
+  assert.strictEqual(picker.classifyEntry({ name: 'README.md', isDir: false }).mime, 'text/markdown');
+  assert.strictEqual(picker.classifyEntry({ name: 'Cargo.toml', isDir: false }).mime, 'text/x-toml');
+  assert.strictEqual(picker.classifyEntry({ name: 'index.js', isDir: false }).mime, 'text/javascript');
 });
 
 test('picker: the right arrow opens, left goes to the parent and re-highlights it', async () => {

@@ -481,9 +481,10 @@ test('resize: home and every overlay re-lay out at each size, shrinking and grow
     const screens = [
       ['home', [], /ctrl\+c to quit/, false],
       ['chooser', ['u'], /Switch project/, true],
+      ['palette', [':'], /Commands/, true],
       ['help', ['h'], /Session|Keys/, false],
       ['connect', ['h', 'c'], /Connect/, false],
-      ['picker', ['a'], /Add folder/, true],
+      ['picker', ['h', 'a'], /Add folder/, true],
     ];
     for (const [name, keys, appears, list] of screens) {
       for (const k of keys) await s.key(k, 250);

@@ -2,9 +2,10 @@ Help
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
 Keys
+  ctrl+p / :  command palette
   h           help
   p / r       pause / resume
-  a           add a folder
+  a           add a folder (from help or palette)
   u           switch project
   c           connect an app
   ctrl+c      quit
@@ -16,4 +17,4 @@ Session
   config      ~/.tether/config.json
   audit       ~/.tether/audit.log
 
-esc to close · c to connect
+esc to close · a to add folder · c to connect · : for commands

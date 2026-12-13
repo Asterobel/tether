@@ -7,9 +7,15 @@ const { route, open, close } = require('../lib/modal');
 const ctx = { hasSupervisor: true, interactive: true };
 const k = (str, extra = {}) => ({ str, name: str.toLowerCase(), ...extra });
 
-test('empty stack: home hotkeys fire and h/a/u open their screen', () => {
+test('empty stack: home hotkeys fire; h/u/palette open their screen; bare a/c, paste and right-click do not', () => {
   assert.deepStrictEqual(route([], k('h'), ctx), { to: 'home', action: { action: 'help' }, stack: ['help'] });
-  assert.deepStrictEqual(route([], k('a'), ctx).stack, ['picker']);
+  assert.deepStrictEqual(route([], k('a'), ctx), { to: 'home', action: null, stack: [] }, 'bare a does not add a project on home');
+  assert.deepStrictEqual(route([], k(':'), ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
+  assert.deepStrictEqual(route([], { str: '', name: 'p', ctrl: true }, ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
+  assert.deepStrictEqual(route([], { str: '', name: 'k', ctrl: true }, ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
+  assert.deepStrictEqual(route([], { str: 'a', name: 'a', pasted: true }, ctx), { to: 'home', action: null, stack: [] });
+  assert.deepStrictEqual(route([], { str: 'add', name: 'paste', pasted: true }, ctx), { to: 'home', action: null, stack: [] });
+  assert.deepStrictEqual(route([], { str: '', name: 'mouse', action: 'down', button: 2 }, ctx), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], k('u'), ctx).stack, ['switch']);
   assert.deepStrictEqual(route([], k('p'), ctx), { to: 'home', action: { action: 'pause', reason: '' }, stack: [] });
   assert.deepStrictEqual(route([], k('c'), ctx), { to: 'home', action: null, stack: [] }, 'bare c does not open connect');
@@ -17,8 +23,8 @@ test('empty stack: home hotkeys fire and h/a/u open their screen', () => {
 });
 
 test('with any screen open, home hotkeys never fire: the top screen gets the key', () => {
-  for (const screen of ['help', 'switch', 'picker', 'approval']) {
-    for (const key of ['h', 'p', 'r', 'a', 'u', 'c']) {
+  for (const screen of ['help', 'palette', 'switch', 'picker', 'approval']) {
+    for (const key of ['h', 'p', 'r', 'a', 'u', 'c', ':']) {
       const r = route([screen], k(key), ctx);
       assert.strictEqual(r.to, 'screen', `${key} in ${screen}`);
       assert.strictEqual(r.screen, screen);

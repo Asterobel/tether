@@ -88,12 +88,18 @@ for (const cols of [60, 80, 120]) {
   test(`golden ${cols}: folder picker`, async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-gold-'));
     for (const n of ['alpha', 'beta', 'gamma', 'delta']) fs.mkdirSync(path.join(root, n));
+    fs.writeFileSync(path.join(root, 'README.md'), 'hello world\n');
+    fs.writeFileSync(path.join(root, 'config.toml'), 'mode = "ask"\n');
     const tt = term(24, cols);
     tt.output.tetherFullscreen = true;
-    const p = picker.chooseFolder({ startDir: root, input: tt.input, output: tt.output, color: false, sharedPaths: [path.join(root, 'beta')] });
+    const p = picker.chooseFolder({ startDir: root, input: tt.input, output: tt.output, color: false, sharedPaths: [path.join(root, 'beta')], platform: 'win32' });
     await tick();
     tt.input.write('j'); await tick();
-    const lines = trimmed(tt.vs).map((l) => l.split(root).join('<dir>'));
+    const base = path.basename(root);
+    const lines = trimmed(tt.vs).map((l, i) => {
+      if (i === 1) return l.replace(root, '<dir>').replace(new RegExp(`^.*${base}`), '<dir>');
+      return l.split(root).join('<dir>');
+    });
     check('picker', cols, lines);
     tt.input.write('q'); await p;
     fs.rmSync(root, { recursive: true, force: true });

@@ -83,13 +83,15 @@ test('help (h): any key closes it without leaking, Esc restores home', async () 
   } finally { await s.stop(); }
 });
 
-test('picker (a): home hotkeys are silent inside it, Esc restores home', async () => {
+test('picker (h -> a): home hotkeys are silent inside it, Esc restores home', async () => {
   const s = await session();
   try {
     const home = s.lines();
+    await s.key('h');
+    await s.until(() => blocks(s, 'Keys') === 1, 'help before picker');
     await s.key('a');
     await s.until(() => blocks(s, 'Add folder') === 1, 'picker');
-    for (const k of ['h', 'u', 'p', 'c']) await s.key(k);
+    for (const k of ['u', 'p', 'c']) await s.key(k);
     assert.strictEqual(blocks(s, 'Add folder'), 1);
     assert.ok(!/Switch project|paused|Session/.test(s.vs.visible().join('\n')));
     await s.key('\x1b', 200);
@@ -139,9 +141,9 @@ test('an open screen replaces the home block; the home block returns only when i
   try {
     const home = s.lines();
     assert.match(home.join('\n'), HOME_HEADER);
-    const open = [['h', 'Session', 'any key'], ['u', 'Switch project', 'esc cancel'], ['a', 'Add folder', 'esc cancel']];
-    for (const [key, title] of open) {
-      await s.key(key);
+    const open = [[['h'], 'Session'], [['u'], 'Switch project'], [[':'], 'Commands'], [['h', 'a'], 'Add folder']];
+    for (const [keys, title] of open) {
+      for (const k of keys) await s.key(k, 120);
       await s.until(() => s.vs.visible().join('\n').includes(title), title);
       const screen = s.vs.visible().join('\n');
       assert.ok(!HOME_HEADER.test(screen), `home header is gone while ${title} is open:\n${screen}`);
