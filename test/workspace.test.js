@@ -146,6 +146,16 @@ test('tasks share one job queue across projects', async () => {
   registry.refresh();
   assert.match((await ws.call('run_task', { project: 'b', name: 'hi' })).text, /Unknown task/);
   assert.match((await ws.call('task_status', { job_id: 'job1' })).text, /A-ran/);
+  assert.strictEqual((await ws.call('task_status', { project: 'b', job_id: 'job1' })).isError, true, 'cross-project job lookup refused');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { a: folder(), b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'replacement root cannot inherit job output');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { a: { ...cfg.projects.a, readOnly: true }, b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'explicit read-only blocks task output');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'removed project blocks task output');
 });
 
 test('no projects yet: the model is told how to ask for one', async () => {
