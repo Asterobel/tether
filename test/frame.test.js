@@ -242,3 +242,13 @@ test('ASCII fallback tokens are all single-cell printable ASCII', () => {
     }
   }
 });
+
+test('renderHeaderPanel styles Tether bold and version meta dim in normal, compact, and borderless modes', () => {
+  const m = { ...MODEL, version: '0.19.1' };
+  for (const opts of [{ width: 80, theme: colorTheme }, { width: 80, theme: colorTheme, compact: true }, { width: 80, theme: colorTheme, borderless: true }]) {
+    const topLine = frame.renderHeaderPanel(m, opts)[0];
+    assert.ok(topLine.includes(colorTheme.bold('Tether')), 'Tether label is bold');
+    assert.ok(topLine.includes(colorTheme.dim('(0.19.1)')), 'version meta is dim gray');
+    assert.ok(!topLine.includes(colorTheme.bold('Tether (0.19.1)')), 'version is not bolded inside title');
+  }
+});
