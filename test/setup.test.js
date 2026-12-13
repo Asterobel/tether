@@ -195,7 +195,7 @@ test('step 1 (terminal): adding a folder moves on to step 2; a rerun leads with 
   assert.strictEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).workspaces.length, 1);
 });
 
-test('step 1 on a terminal uses the folder picker (it opens in the current folder) and the shared folder check', async () => {
+test('terminal setup starts at the current folder and waits for Finish Setup to share', { timeout: 8000 }, async t => {
   const { PassThrough } = require('stream');
   const { createTerminalIO } = require('../lib/prompt');
   const cfgFile = path.join(tmp(), 'config.json');
@@ -203,13 +203,23 @@ test('step 1 on a terminal uses the folder picker (it opens in the current folde
   const output = new PassThrough();
   output.columns = 80; output.rows = 30;
   const term = createTerminalIO({ input, output, color: false });
-  const stop = new Error('stop');
-  const io = { ...term, choose: (title, items, o) => { if (/^2\/3/.test(title)) throw stop; return term.choose(title, items, o); } };
-  const tick = () => new Promise((r) => setTimeout(r, 40));
-  const done = assert.rejects(runSetup({ configFile: cfgFile, run: fakeCloudflared(tmp()).run, io }), (e) => e === stop);
-  await tick();
-  input.write('\r'); await tick(); // "Add project" opens the picker
-  input.write('s');                 // select the folder it opened in
+  t.after(() => term.close());
+  let frame = '';
+  output.on('data', chunk => { frame = String(chunk); });
+  const done = runSetup({ configFile: cfgFile, run: fakeCloudflared(tmp()).run, io: term });
+  const wait = async pattern => {
+    for (let i = 0; i < 100 && !pattern.test(frame); i++) await new Promise(r => setTimeout(r, 10));
+    assert.match(frame, pattern);
+  };
+  await wait(/Drives/);
+  input.write('\r\t\t\r');
+  await wait(/Share Folders/);
+  input.write('\t\r');
+  await wait(/Tunnel/);
+  input.write('\r');
+  await wait(/Review Setup/);
+  assert.equal(fs.existsSync(cfgFile), false);
+  input.write('\x1b[A\r');
   await done;
   term.close();
   const projects = JSON.parse(fs.readFileSync(cfgFile, 'utf8')).projects;

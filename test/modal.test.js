@@ -13,9 +13,9 @@ test('empty stack: home hotkeys fire; h/u/palette open their screen; bare a/c, p
   assert.deepStrictEqual(route([], { str: '', name: 'escape' }, { ...ctx, hasNotification: true }), { to: 'home', action: { action: 'dismiss' }, stack: [] });
   assert.deepStrictEqual(route([], { str: '', name: 'escape' }, { ...ctx, hasNotification: false }), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], k('a'), ctx), { to: 'home', action: null, stack: [] }, 'bare a does not add a project on home');
-  assert.deepStrictEqual(route([], k(':'), ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
-  assert.deepStrictEqual(route([], { str: '', name: 'p', ctrl: true }, ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
-  assert.deepStrictEqual(route([], { str: '', name: 'k', ctrl: true }, ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
+  assert.deepStrictEqual(route([], k(':'), ctx), { to: 'home', action: null, stack: [] });
+  assert.deepStrictEqual(route([], { str: '', name: 'p', ctrl: true }, ctx), { to: 'home', action: null, stack: [] });
+  assert.deepStrictEqual(route([], { str: '', name: 'k', ctrl: true }, ctx), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], { str: 'a', name: 'a', pasted: true }, ctx), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], { str: 'add', name: 'paste', pasted: true }, ctx), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], { str: '', name: 'mouse', action: 'down', button: 2 }, ctx), { to: 'home', action: null, stack: [] });

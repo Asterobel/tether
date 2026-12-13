@@ -1,11 +1,33 @@
 # tether: state and handoff
 
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
-agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md), [reference.md](reference.md), and [t3code.md](t3code.md).
+agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated 2026-12-13. Version 0.19.1 (installation packaging & staged self-update reliability hotfix).
+Last updated 2026-12-13. Version 0.20.0 candidate based on main at 37c4575, unpublished.
 
-[M] In-process unit & regression tests for `test/update.test.js` (9/9) and `test/install-shim.test.js` (7/8 in sandbox; 1 spawn-blocked) plus TUI/security suites passed. Host-terminal full `npm test` and Node 24/npm 11 + Node 26/npm 12 git-install verification are required before publishing `v0.19.1`. Release notes: [v0.19.1.md](releases/v0.19.1.md).
+## Integrated candidate checkpoint
+
+R3, multi-session. Preserve this working tree. No tag or publication before visual approval.
+See [verification](verification.md), [measurements](benchmark-0.20.md),
+[rendered review](design/preview-0.20.md) and [reference](reference.md).
+
+Integrated shared frame, screen, fullscreen and palette changes with picker, discovery,
+projects, setup draft, prompt, Hub, config and CLI. Skills now supports Select All and
+Clear All, preserves focus after toggles and saves reviewed choices at Finish Setup.
+Fixed compact Last Active clipping and emoji/keycap widths. 61 review frames refreshed. Package and updater checks cover new modules.
+
+[M] Owner's Windows host passed sandbox check and npm test (456 passed, 0 failed,
+3 skipped of 459 in 66.44 seconds). Earlier restricted agent runs follow.
+[M] Node 26.8.1 with isolated profile. 117 focused passes. Full npm test 431 passed,
+25 failed and 3 skipped of 459. The same 25 names failed across two baseline runs on
+37c4575. Sandbox check failed at CreateRestrictedToken (87). No waiver.
+npm 11 and 12 local and redirect installs passed. npm 12 replacement and rollback passed.
+Next verify live terminal behavior and remaining setup paths before publication.
+Do not treat earlier history as candidate verification.
+[M] Final artifact and logs are under %TEMP%/tether-review-87db, with archives in final/.
+Policy blocked temp cleanup, including the separate tether-base-a00392b7-7718-4145-87db-0af3775a069e baseline.
+An earlier nonisolated test session (92593) still reported running at last poll.
+Check ownership before terminating processes.
 
 ## What tether is
 
@@ -42,9 +64,6 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/listview.js` | Shared list layout: sliding window sized from terminal rows (resize aware), width-cut lines, exact-count erase, `↑ N more` / `↓ N more` |
 | `lib/palette.js` | Searchable Command Palette (`/` / `Ctrl+P` / `Ctrl+K`): ranked multi-token filtering, live search row, keyboard & mouse wheel/click navigation, Esc clear-then-close |
 | `lib/picker.js` | Tabular file & folder browser (`tether add` with no path, Help `a`, Command Palette, setup step 1): files + dirs, platform-accurate `attr`/`perms`, sort (`o`/`O`), hidden (`.`), drives (`d`), `/` search, side panel on wide terminals, mouse wheel/click. Choice still goes through `folderProblem` |
-| `lib/t3code.js` | Optional, lazy-loaded T3 Code compatibility subsystem (`t3code: false` by default): on-demand local tool diagnostics (never probes Gemini CLI), serialized enable/disable lifecycle controller with Hub revocation |
-| `lib/mcp-stdio.js` | Feature-gated local stdio MCP bridge (`tether mcp-stdio`) for T3 Code Gateway: forwards to live Hub worker over `127.0.0.1` loopback with strict cross-project/session isolation, or fails closed to offline read-only tools |
-| `lib/acp.js` | Feature-gated ACP v1 JSON-RPC stdio server (`tether acp [--session <id>]`): local-only Tether session control plane (`/status`, `/reports`, `/pause`, `/resume`, `/session`) over `127.0.0.1` loopback plus pluggable `backend` adapter. Never relays IDE prompts into Gemini web |
 | `lib/skills.js` | Skill discovery (SKILL.md folders), enabled list, instructions block, `load_skill` text behind a per-skill jail |
 | `lib/oauth.js` | OAuth 2.1 + PKCE, dynamic registration and CIMD, RFC 8707 resource binding (for `/mcp` and `/s/<session>/mcp`), hashed refresh and access tokens, revoke, supersede |
 | `lib/config.js` | Settings file, defaults, project resolution (projects + workspaces), live reload, `usage.json` LRU ordering for `tether list` |
@@ -58,7 +77,7 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/remove-ps1-shim.js` | Windows `postinstall`: remove npm's verified `tether.ps1` shim after linking so PowerShell uses `tether.cmd` |
 | `lib/migrate.js` | One-time move of `~/.neon-bridge` to `~/.tether` (CLI only) |
 | `lib/cimd.js` | Client ID metadata document fetching |
-| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.19.1.md`) |
+| `docs/releases/` | Historical release notes and the current candidate |
 | `test/*.test.js` | `node:test`; every file starts with `require('./_env')` (throwaway `TETHER_HOME`) |
 
 State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOME` still works): `config.json`,
@@ -261,7 +280,7 @@ global `tether` is `npm link`ed to the checkout.
   path) or the PowerShell shim must be removed manually. A blocked install cannot repair its own first run; keep the
   README, reference and troubleshooting current.
 - Verify physical resize, mouse, cursor restoration and live external clients. A PTY picker smoke test and simulated
-  MCP clients cover only part of those paths. Keep T3 Code disabled by default.
+  MCP clients cover only part of those paths.
 - Profile full-frame costs on a slow terminal before further optimization. Keep independent panel boundaries.
 - Review the older nested-reference limitation below. Prior Gemini experiments are historical evidence only.
 

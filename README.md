@@ -22,82 +22,49 @@ winget install OpenJS.NodeJS.LTS Git.Git
 brew install node git
 ```
 
-Open a new terminal and install tether.
-
-On Windows PowerShell, use `npm.cmd`; `npm` can resolve to an unsigned `npm.ps1` and fail under a restricted execution policy:
+The 0.20.0 candidate is unpublished. For a local Windows install, open PowerShell in the
+directory containing the verified release archive and run the command below. Close other
+Tether sessions before upgrading.
 
 ```powershell
-npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether
+$a = (Resolve-Path .\tether-0.20.0.tgz).Path
+npm.cmd install -g --allow-file=root "--allow-scripts=$a" "$a"
+tether.cmd --version
 ```
 
-macOS/Linux:
-
-```sh
-npm install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether
-```
-
-`--allow-scripts` is for npm 12 and later, which block install scripts by default (npm 11 and earlier accept it with a warning). Tether's only install script removes npm's PowerShell launcher shim on Windows, so `tether` works in Windows PowerShell under a restricted execution policy; it has no other effect.
-
-To install a specific release, append its tag (`github:Asterobel/tether#v0.19.1`) or allow the downloaded tarball's absolute path (`npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.1.tgz" ./tether-0.19.1.tgz`). If install scripts were disabled, remove the shim once in Windows PowerShell: `node "$(npm.cmd root -g)/tether/lib/remove-ps1-shim.js"`. Until then, `tether.cmd` works.
-
-By default, an installed copy checks for newer release tags at startup and offers to update (set `TETHER_NO_UPDATE_CHECK=1` or `"updateCheck": false` to skip).
+Use `npm.cmd` to avoid PowerShell blocking npm's own script. The install hook removes
+Tether's generated PowerShell shim when it can confirm ownership. If scripts are disabled,
+launch with `tether.cmd`. Keep your execution policy unchanged. See the
+[installation and recovery guide](docs/reference.md#installation-updates-and-development).
 
 ## Getting started
 
-Run:
+Run `tether` to open the File Browser. Select folders with Enter, then press Tab twice
+and Enter to review what you will share. Esc lets you correct an earlier choice.
+When skills are available, open **Skills** in Review Setup. Choose **Select All** or **Clear All**,
+then toggle individual skills with Space or Enter. Focus stays on that row. Tab jumps to **Done**.
+Esc cancels the edit. **Finish Setup** saves the accepted choices.
 
-```sh
-tether
-```
+Pick a tunnel and review the active project and approval mode before **Finish Setup**.
+Only the active project can be writable. Explicit read-only restrictions still apply.
 
-On your first launch, an interactive setup will walk you through three things:
-
-1. **Projects:** Choose an individual project or a directory containing multiple projects.
-2. **Connection:** Choose how Gemini connects to your machine. If you have a domain on Cloudflare, tether can automatically configure a permanent address such as `tether.yourdomain.com`. Tailscale is another option. You can also use a quick tunnel without an account, though its URL changes each time you start tether.
-3. **Permissions:** Decide whether Gemini needs your approval before running builds, committing changes, or pushing to Git.
-
-You can revisit these settings at any time with `tether setup`.
+Q requests cancellation outside text input. Unconfirmed choices stay in memory.
+Restarting after an interruption starts a fresh draft. Saved configuration and any
+external resources already created remain. Run `tether setup` to reconfigure.
 
 ## Connecting to Gemini
 
-Once tether is running, it'll display a connection URL and an approval code.
-
-1. Open Gemini.
-2. Navigate to **Settings → Personal Intelligence → Connected Apps → Add a custom app**.
-3. Paste your connection URL.
-4. Enter the approval code when prompted.
-
-That's it. Mention the app in a conversation and start working on your projects.
-
-Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
+Use the URL and code on **Connect**. In Gemini Web, open **Settings → Connected Apps**
+(under **Personal Intelligence** on some accounts). Add a custom app, enter the MCP
+URL and follow the prompts. Keep the approval code private.
+[Google's custom app guide](https://support.google.com/gemini/answer/17209137).
 
 ## Terminal interface
 
-On a normal terminal Tether uses the alternate screen and restores the shell on exit. Set `TETHER_ALTSCREEN=0` for inline output.
-
-The [Home screen](docs/design/tui.md#renderer-examples) shows the current session, active project and approval mode. Here is the header at 60 columns.
-
-```text
-╭─ Tether (0.19.0) ───────────────────────────────────────╮
-│ Session  tether          ● ready · last active just now │
-│ Project  tether  D:\code\tether  +22 read-…             │
-│ Mode     auto · sandbox on                              │
-╰─────────────────────────────────────────────────────────╯
-```
-
-- **Home** — `/` opens commands, `u` switches projects, `p` pauses, `r` resumes, `h` opens Help and `Ctrl+C` quits. `Esc` dismisses a notification. The header shows live activity even when the feed is off.
-- **Input safety:** Right-clicks, bracketed paste, multi-character pastes, and bare `a` / `c` on Home are ignored so accidental clicks or clipboard pastes never open folder pickers or connect screens.
-- **Preferences** — Press `/`, search for a setting such as **Activity feed**, then press Enter to change it. Search for **Check for updates** to check manually. If a release is available, choose **Install update** and confirm.
-- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add`):** Tabular directory and file explorer with `/` live search, `.` hidden files, `o`/`O` sort/reverse, `d` Windows drives, mouse wheel/click navigation, platform-accurate access metadata, and a side panel on wide terminals.
-- **Connect screen (`h`, then `c`):** Shows your MCP URL and one-time approval code; press `r` to generate a new code when eligible.
-
-## Optional T3 Code compatibility
-
-Press `/`, search for **T3 Code compatibility** and press Enter, or run `tether t3code enable`. This optional integration loads on demand and works without Gemini CLI. Only requests routed through Tether use its project restrictions and approvals. Native provider tools run independently.
-
-Read the full step-by-step walkthrough, Neon-style orchestration setup, and permission boundaries in the **[T3 Code Integration Guide](docs/t3code.md)**. *(Live external T3 Code desktop testing is currently pending UAT.)*
-
-> Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
+- **/** opens Settings. Press **/** inside the list to search. Details shows the selected option.
+- **U** opens Projects. Search by name across workspaces or open a workspace with Enter.
+- **P** pauses and **R** resumes when supervision is available. **H** opens Shortcuts and Diagnostics.
+- **Ctrl + C** exits. In an approval prompt, Enter and Esc decline.
 
 ## Commands
 
@@ -109,11 +76,12 @@ Read the full step-by-step walkthrough, Neon-style orchestration setup, and perm
 | `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
 | `tether remove my-game` | Stop sharing a project |
 | `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
-| `tether status` | Show the running hub, active sessions, config, and audit paths |
+| `tether status` | Show the running hub, active sessions, install diagnostics, config, and audit paths |
+| `tether doctor` | Run installation, launcher, sandbox, and update-recovery diagnostics |
+| `tether --version`, `-v` | Print the installed version and exit |
 | `tether sessions` | Show open tether terminals and their same-domain session URLs |
 | `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
 | `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`, `reports`, `report <id>`) |
-| `tether t3code` | Optional T3 Code compatibility (`status`, `enable`, `disable`, `doctor`); off by default, zero Gemini CLI requirement |
 | `tether skills` | Choose which skills (SKILL.md folders) Gemini may load; none by default |
 | `tether mode auto` | Automatically approve builds, commits, and pushes |
 | `tether mode ask` | Require approval for builds, commits, and pushes |
@@ -160,11 +128,8 @@ For more detailed logs, check:
 - `~/.tether/requests.log`
 - `~/.tether/audit.log`
 
-For T3 Code errors (`-32001` disabled, `-32002` session/project mismatch, or read-only fallback), run `tether t3code doctor` or see [docs/t3code.md](docs/t3code.md#troubleshooting).
-
 ## Documentation
 
 - [Reference documentation](docs/reference.md) — complete CLI, settings, TUI controls, approvals, sandbox, and security model.
-- [T3 Code Integration Guide](docs/t3code.md) — optional MCP Gateway, ACP control, native providers, orchestration, and troubleshooting.
 
 Each user should run their own instance of tether and connect using their own Google account. Keep your connection URL and approval code private.

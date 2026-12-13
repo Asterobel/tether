@@ -145,16 +145,44 @@ test('createSessionState: live working, concurrent calls, awaiting_approval, pau
   snap = st.snapshot();
   assert.strictEqual(snap.phase, 'ready');
   assert.strictEqual(snap.activeCount, 0);
-  assert.strictEqual(snap.lastActive, 'just now');
+  assert.strictEqual(snap.lastActive, 'Now');
   assert.strictEqual(timers.size, 1);
   assert.strictEqual([...timers.values()][0].unrefd, true);
+  assert.strictEqual([...timers.values()][0].ms, 60_000, 'first relative-time boundary is exactly 60,000 ms after lastActiveAt');
+
+  // Burst of repeated qualifying activity while already displaying "Now" updates internal timestamp
+  // and reschedules the 60s boundary, WITHOUT emitting redundant onChange repaints.
+  const beforeBurstCount = snapshots.length;
+  for (let i = 1; i <= 5; i++) {
+    fakeNow += 5_000;
+    st.touchActivity({ clientName: 'Gemini' });
+  }
+  assert.strictEqual(snapshots.length, beforeBurstCount, 'repeated activity while already "Now" must not trigger redundant onChange repaints');
+  assert.strictEqual(st.snapshot().lastActiveAt, fakeNow, 'internal lastActiveAt remains exact');
+  assert.strictEqual(st.snapshot().lastActive, 'Now');
+  assert.strictEqual(timers.size, 1, 'at most one adaptive timer exists');
 
   const firstTimer = [...timers.values()][0];
+  assert.strictEqual(firstTimer.ms, 60_000);
   fakeNow += firstTimer.ms;
   timers.clear();
   firstTimer.fn();
-  assert.strictEqual(st.snapshot().lastActive, '1m ago');
-  assert.strictEqual(timers.size, 1, 'next boundary timer scheduled');
+  assert.strictEqual(st.snapshot().lastActive, '1m Ago');
+  assert.strictEqual(timers.size, 1, 'next 60s boundary timer scheduled');
+
+  const secondTimer = [...timers.values()][0];
+  assert.strictEqual(secondTimer.ms, 60_000);
+  fakeNow += secondTimer.ms;
+  timers.clear();
+  secondTimer.fn();
+  assert.strictEqual(st.snapshot().lastActive, '2m Ago');
+
+  // New qualifying activity returns 2m Ago -> Now and triggers a single visible update
+  const beforeReturn = snapshots.length;
+  fakeNow += 1_000;
+  st.touchActivity({ clientName: 'Gemini' });
+  assert.strictEqual(st.snapshot().lastActive, 'Now');
+  assert.strictEqual(snapshots.length, beforeReturn + 1, 'transition from 2m Ago back to Now emits one update');
 
   const prevLast = st.snapshot().lastActiveAt;
   fakeNow += 120_000;
@@ -310,7 +338,7 @@ test('end-to-end standalone server + Hub/Worker: non-spoofable attribution, admi
     assert.strictEqual(seenCalls[0].clientName, 'VerifiedApp');
     assert.strictEqual(seenCalls[0].clientSource, 'oauth');
     assert.strictEqual(state.snapshot().phase, 'ready');
-    assert.strictEqual(state.snapshot().lastActive, 'just now');
+    assert.strictEqual(state.snapshot().lastActive, 'Now');
     assert.strictEqual(state.snapshot().connections[0].name, 'VerifiedApp');
 
     const rendered = screen.layoutHome({
@@ -325,8 +353,9 @@ test('end-to-end standalone server + Hub/Worker: non-spoofable attribution, admi
       cols: 120,
       theme: createTheme(false),
     }).join('\n');
-    assert.match(rendered, /● ready · last active just now/);
-    assert.match(rendered, /VerifiedApp\s+connected/);
+    assert.match(rendered, /Session\s+● Ready/);
+    assert.match(rendered, /Last Active\s+Now/);
+    assert.match(rendered, /Google\s+Connected/);
 
     const lock = gate.beginExclusive();
     assert.strictEqual(lock.ok, true);
@@ -351,7 +380,6 @@ test('end-to-end standalone server + Hub/Worker: non-spoofable attribution, admi
     hub = hubLib.createHub({
       hubFile: null,
       mainPort: port,
-      t3codeEnabled: true,
       getPublicUrl: () => issuer,
       getReady: () => true,
     });
@@ -359,25 +387,38 @@ test('end-to-end standalone server + Hub/Worker: non-spoofable attribution, admi
     const desc = { hubPort: hInfo.hubPort, token: hInfo.token };
     const reg = await hubLib.registerWithHub(desc, { requestedId: 'demo', project: 'demo', cwd: repo, pid: process.pid, port: wInfo.port, token: wInfo.token });
 
-    const spoofRes = await httpReq(hInfo.hubPort, 'POST', `/sessions/${reg.id}/mcp`, {
+    // Removed T3 Code loopback routes must return 404.
+    const removedState = await httpReq(hInfo.hubPort, 'POST', '/t3code/state', {
       Authorization: `Bearer ${hInfo.token}`,
       'x-tether-hub': '1',
-      'x-tether-client-name': 'Google',
-      'x-tether-client-source': 'oauth',
+      'Content-Type': 'application/json',
+    }, JSON.stringify({ enabled: true }));
+    assert.strictEqual(removedState.status, 404);
+    const removedMcp = await httpReq(hInfo.hubPort, 'POST', `/sessions/${reg.id}/mcp`, {
+      Authorization: `Bearer ${hInfo.token}`,
+      'x-tether-hub': '1',
       'Content-Type': 'application/json',
     }, body);
-    assert.strictEqual(spoofRes.status, 200);
-    assert.strictEqual(workerEvents[0].clientName, 'Local MCP', 'Hub local MCP endpoint must overwrite spoofed client name with trusted transport attribution');
-    assert.strictEqual(workerEvents[0].clientSource, 'local');
+    assert.strictEqual(removedMcp.status, 404);
 
+    // Worker admission gate still enforces exclusive update lock on direct /worker/mcp calls.
     const wLock = workerGate.beginExclusive();
-    const blockedRes = await httpReq(hInfo.hubPort, 'POST', `/sessions/${reg.id}/mcp`, {
-      Authorization: `Bearer ${hInfo.token}`,
-      'x-tether-hub': '1',
+    const blockedRes = await httpReq(wInfo.port, 'POST', '/worker/mcp', {
+      'x-tether-worker-token': wInfo.token,
       'Content-Type': 'application/json',
     }, body);
     assert.strictEqual(blockedRes.status, 503);
     wLock.restore();
+
+    const okWorkerRes = await httpReq(wInfo.port, 'POST', '/worker/mcp', {
+      'x-tether-worker-token': wInfo.token,
+      'x-tether-client-name': 'VerifiedApp',
+      'x-tether-client-source': 'oauth',
+      'Content-Type': 'application/json',
+    }, body);
+    assert.strictEqual(okWorkerRes.status, 200);
+    assert.strictEqual(workerEvents[0].clientName, 'VerifiedApp');
+    assert.strictEqual(workerEvents[0].clientSource, 'oauth');
 
     const beforeLen = workerEvents.length;
     const healthRes = await httpReq(wInfo.port, 'GET', '/worker/health', { 'x-tether-worker-token': wInfo.token });
@@ -427,13 +468,18 @@ test('admission matches a bounded reader/exclusive model including stale release
   }
 });
 
-test('compactAgo and nextRelativeTickMs boundaries are monotonic and positive', () => {
+test('compactAgo and nextRelativeTickMs boundaries are exact, monotonic, and positive', () => {
   const t0 = 1_000_000;
-  assert.strictEqual(compactAgo(t0, t0 + 10_000), 'just now');
-  assert.strictEqual(compactAgo(t0, t0 + 35_000), '1m ago');
-  assert.strictEqual(compactAgo(t0, t0 + 3_700_000), '1h ago');
-  assert.strictEqual(compactAgo(t0, t0 + 3 * 86_400_000), '3d ago');
-  assert.ok(nextRelativeTickMs(t0, t0) >= 1000 && nextRelativeTickMs(t0, t0) <= 31_000);
-  assert.ok(nextRelativeTickMs(t0, t0 + 35_000) >= 1000);
+  assert.strictEqual(compactAgo(t0, t0), 'Now');
+  assert.strictEqual(compactAgo(t0, t0 + 59_999), 'Now');
+  assert.strictEqual(compactAgo(t0, t0 + 60_000), '1m Ago');
+  assert.strictEqual(compactAgo(t0, t0 + 119_999), '1m Ago');
+  assert.strictEqual(compactAgo(t0, t0 + 120_000), '2m Ago');
+  assert.strictEqual(compactAgo(t0, t0 + 3_700_000), '1h Ago');
+  assert.strictEqual(compactAgo(t0, t0 + 3 * 86_400_000), '3d Ago');
+  assert.strictEqual(nextRelativeTickMs(t0, t0), 60_000);
+  assert.strictEqual(nextRelativeTickMs(t0, t0 + 25_000), 35_000);
+  assert.strictEqual(nextRelativeTickMs(t0, t0 + 60_000), 60_000);
+  assert.strictEqual(nextRelativeTickMs(t0, t0 + 95_000), 25_000);
   assert.strictEqual(nextRelativeTickMs(0, t0), 0);
 });

@@ -136,7 +136,7 @@ test('resize clears and redraws at the new size; paint writes only changed rows'
   await sleep(80);
   assert.strictEqual(redraws, 1, 'one redraw for the whole burst, at the last size');
   fsx.leave();
-  assert.match(f.out(), /\x1b\[2J\x1b\[H\x1b\[1;1Ha/, 'cleared, then every row drawn again');
+  assert.match(f.out(), /\x1b\[2J\x1b\[H(?:\x1b\[\?2026h)?\x1b\[1;1Ha/, 'cleared, then every row drawn again');
 });
 
 // ---- unit: layout, no wrapped event lines ---------------------------------------------------------------------
@@ -279,11 +279,11 @@ test('real process: every screen is top-anchored, enclosed Controls at the botto
         assert.match(rowsNow[bar + 1], /^╰─+╯$/);
         assert.equal(bar, rows - 2);
       };
-      flowing('home', /ctrl\+c quit/);
-      await s.key('h'); await s.until(() => /╭─ Keys /.test(s.screen()), 'help');
-      flowing('help', /esc close/);
+      flowing('home', /Ctrl \+ C Quit/);
+      await s.key('h'); await s.until(() => /╭─ Shortcuts /.test(s.screen()), 'help');
+      flowing('help', /Esc Close/);
       await s.key('c'); await s.until(() => /╭─ Connect /.test(s.screen()), 'connect');
-      flowing('connect', /esc go back +r new code +enter done/);
+      flowing('connect', /R New Code.*Esc Back|Esc Back.*R New Code/);
       await s.key('\x1b', 200); await s.key('\x1b', 200);
       await s.key('\x03', 100);
       const r = await Promise.race([s.exited, sleep(8000).then(() => null)]);
@@ -349,11 +349,12 @@ async function connectAndRotate(hub) {
   const s = await launch({ hub });
   try {
     await s.until(() => /\bMode\s+\S/.test(s.screen()), 'header');
-    const oldCode = s.code();
-    assert.ok(oldCode, 'the first code is on the header');
-    await s.key('h'); await s.until(() => /╭─ Session /.test(s.screen()), 'help');
+    assert.strictEqual(s.code(), null, 'Home never exposes the approval code');
+    await s.key('h'); await s.until(() => /╭─ Diagnostics /.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /╭─ Connect /.test(s.screen()), 'connect');
-    assert.match(s.screen(), /r new code/);
+    const oldCode = s.code();
+    assert.ok(oldCode, 'the first code is on Connect');
+    assert.match(s.screen(), /R New Code/);
     const shown = () => (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     assert.strictEqual(shown(), oldCode);
     const heightBefore = s.vs.visible().length;
@@ -365,29 +366,34 @@ async function connectAndRotate(hub) {
     // the old code is dead at once; the new one works
     assert.strictEqual(await oauthApprove(s.base, oldCode), 200, 'old code refused (the approval page again)');
     await s.key('\x1b', 200); await s.key('\x1b', 200);
-    await s.until(() => /code refreshed/.test(s.screen()), 'activity line');
-    const body = () => s.vs.visible().filter((l) => !/^│ Code {5}/.test(l)).join('\n');
+    await s.until(() => /Activity/.test(s.screen()), 'home after leaving Connect');
+    const body = () => s.screen();
     assert.ok(!body().includes(newCode) && !body().includes(oldCode), 'no code in the activity feed');
-    assert.strictEqual(s.code(), newCode, 'the header shows the new code, not the old one');
-    assert.strictEqual(await oauthApprove(s.base, newCode), 302, 'new code approves');
-    await s.until(() => /approved/.test(s.screen()), 'approved line');
+    assert.strictEqual(s.code(), null);
+    assert.strictEqual(await oauthApprove(s.base, newCode), 200, 'abandoned code refused');
+    await s.key('h'); await s.until(() => /╭─ Diagnostics /.test(s.screen()), 'help');
+    await s.key('c'); await s.until(() => !!s.code(), 'new attempt');
+    const nextCode = s.code();
+    assert.notStrictEqual(nextCode, newCode);
+    assert.strictEqual(await oauthApprove(s.base, nextCode), 302, 'current code approves');
+    await s.until(() => /Activity/.test(s.screen()), 'approved and back on Home');
     assert.ok(!/[A-Z0-9]{5}-[A-Z0-9]{5}/.test(s.screen()), `no approval code anywhere on screen after approving:\n${s.screen()}`);
     assert.ok(!/next code/.test(s.raw().replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')));
     const audit = fs.existsSync(path.join(s.home, 'audit.log')) ? fs.readFileSync(path.join(s.home, 'audit.log'), 'utf8') : '';
-    assert.ok(!audit.includes(oldCode) && !audit.includes(newCode), 'no code in the audit file');
+    assert.ok(!audit.includes(oldCode) && !audit.includes(newCode) && !audit.includes(nextCode), 'no code in the audit file');
     // Connected now: the Connect screen drops "r new code" and ignores r
-    await s.key('h'); await s.until(() => /╭─ Session /.test(s.screen()), 'help again');
+    await s.key('h'); await s.until(() => /╭─ Diagnostics /.test(s.screen()), 'help again');
     await s.key('c'); await s.until(() => /╭─ Connect /.test(s.screen()), 'connect again');
-    assert.ok(!/new code/.test(s.screen()), 'no "r new code" once an app is connected');
-    assert.match(s.screen(), /esc go back +enter done/);
+    assert.ok(!/new code/i.test(s.screen()), 'no "R New Code" once an app is connected');
+    assert.match(s.screen(), /Esc Back/);
     const before = (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     await s.key('r', 400);
     assert.strictEqual((/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1], before, 'r is ignored');
     await s.key('\x1b', 200); await s.key('\x1b', 200);
-    assert.strictEqual(count(s.screen().split('╭─ Notification')[0], 'code refreshed'), 1, 'r did not refresh again');
+    assert.strictEqual(count(s.screen().split('╭─ Notification')[0], 'code refreshed'), 0, 'no operational code messages in Activity');
     if (hub) {
       const h = await probeHub(path.join(s.home, 'hub.json'));
-      if (h) assert.notStrictEqual(h.health.approvalCode, newCode, 'approving rotated it again in the hub');
+      if (h) assert.notStrictEqual(h.health.approvalCode, nextCode, 'approving rotated it again in the hub');
     }
   } finally { await s.stop(); }
 }
@@ -399,9 +405,9 @@ test('an older hub: the user is told once, "r new code" is hidden, r does nothin
   try {
     await s.until(() => /\bMode\s+\S/.test(s.screen()), 'header');
     assert.strictEqual(count(s.screen(), 'older tether'), 1, 'told once');
-    await s.key('h'); await s.until(() => /╭─ Session /.test(s.screen()), 'help');
+    await s.key('h'); await s.until(() => /╭─ Diagnostics /.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /╭─ Connect /.test(s.screen()), 'connect');
-    assert.ok(!/new code/.test(s.screen()));
+    assert.ok(!/new code/i.test(s.screen()));
     const code = (/\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.screen()) || [])[1];
     for (let i = 0; i < 5; i++) await s.key('r', 30);
     await sleep(300);
@@ -432,9 +438,9 @@ test('key repeat on r makes one request while one is in flight', async () => {
   const s = await launch({ hub: true, oldHub: true, env: { HUB_COUNT_FILE: countFile } });
   try {
     await s.until(() => /\bMode\s+\S/.test(s.screen()), 'header');
-    await s.key('h'); await s.until(() => /╭─ Session /.test(s.screen()), 'help');
+    await s.key('h'); await s.until(() => /╭─ Diagnostics /.test(s.screen()), 'help');
     await s.key('c'); await s.until(() => /╭─ Connect /.test(s.screen()), 'connect');
-    assert.match(s.screen(), /r new code/);
+    assert.match(s.screen(), /R New Code/);
     await s.key('rrrrrrrr', 600); // eight keys in one chunk, like a held key
     const n = fs.existsSync(countFile) ? fs.readFileSync(countFile, 'utf8').split('\n').filter(Boolean).length : 0;
     assert.strictEqual(n, 1, `one rotation request, not eight (${n})`);
@@ -445,6 +451,7 @@ test('key repeat on r makes one request while one is in flight', async () => {
 
 async function resizeTo(s, c, r) {
   s.vs.resize(r, c);
+  s.frameOffset = s.raw().length;
   s.child.stdin.write(`\x1b]resize;${c};${r}\x07`);
   await sleep(180);
 }
@@ -467,10 +474,13 @@ function checkLayout(s, name, { list = false } = {}) {
   const last = filled[filled.length - 1][1];
   const enclosed = /^╰─+╯$/.test(rows[last]);
   const bar = last - Number(enclosed);
-  assert.match(rows[bar], /esc|ctrl\+c/, where);
+  assert.match(rows[bar], /Esc|Ctrl \+ C/, where);
   if (enclosed) assert.match(rows[bar - 1], /^╭─ Controls/, where);
   assert.ok(rows.slice(0, bar).every(Boolean), where);
-  if (list) assert.ok(rows.some((l) => /❯ /.test(l)), `${where}: the selection is visible\n${rows.join('\n')}`);
+  if (list) {
+    assert.ok(!rows.some(l => /❯ /.test(l)), `${where}: no permanent arrow`);
+    assert.match(s.raw().slice(s.frameOffset), /\x1b\[(?:48;5;23|7)m/, `${where}: the selection is highlighted`);
+  }
 }
 
 test('resize: home and every overlay re-lay out at each size, shrinking and growing (40x10 up to 160x50, and too small)', async () => {
@@ -478,12 +488,12 @@ test('resize: home and every overlay re-lay out at each size, shrinking and grow
   try {
     await s.until(() => /\bMode\s+\S/.test(s.screen()), 'header');
     const screens = [
-      ['home', [], /ctrl\+c quit/, false],
-      ['chooser', ['u'], /Switch project/, true],
-      ['palette', ['/'], /Commands/, true],
-      ['help', ['h'], /╭─ Keys /, false],
+      ['home', [], /Ctrl \+ C Quit/, false],
+      ['chooser', ['u'], /╭─ Projects /, true],
+      ['palette', ['/'], /╭─ Settings /, true],
+      ['help', ['h'], /╭─ Shortcuts /, false],
       ['connect', ['h', 'c'], /╭─ Connect /, false],
-      ['picker', ['h', 'a'], /│ Sort: dirs/, true],
+      ['picker', ['h', 'a'], /╭─ Drives /, true],
     ];
     for (const [name, keys, appears, list] of screens) {
       for (const k of keys) await s.key(k, 250);
@@ -498,7 +508,7 @@ test('resize: home and every overlay re-lay out at each size, shrinking and grow
         await s.key('\x1b', 200);
         if (name === 'connect') await s.key('\x1b', 200);
       }
-      await s.until(() => /ctrl\+c/.test(s.screen()), `${name} closed, home back`);
+      await s.until(() => /Ctrl \+ C Quit/.test(s.screen()), `${name} closed, home back`);
       checkLayout(s, `after ${name}`);
     }
   } finally { await s.stop(); }

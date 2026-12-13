@@ -12,15 +12,13 @@
  *   node scripts/preview-tui.js --screen home --size 120x18 --color
  *   node scripts/preview-tui.js --matrix --verify
  */
-const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { PassThrough } = require('stream');
 const screen = require('../lib/screen');
 const frame = require('../lib/frame');
 const palette = require('../lib/palette');
 const picker = require('../lib/picker');
-const t3code = require('../lib/t3code');
+const { renderProjects } = require('../lib/projects');
 const { createTerminalIO } = require('../lib/prompt');
 const { createTheme, plain } = require('../lib/ui');
 const { VScreen } = require('../test/helpers/vscreen');
@@ -34,6 +32,7 @@ const TARGET_SIZES = [
   [120, 18],
   [135, 18],
   [160, 40],
+  [200, 48],
 ];
 
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -44,45 +43,48 @@ function buildFixtures() {
   const urlDed = ['https', '://', host, '/s/tether/mcp'].join('');
 
   const baseModel = {
-    version: '0.19.0',
+    version: require('../package.json').version,
     sessionId: 'tether',
     project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false },
-    others: 22,
-    modeText: 'auto \u00b7 sandbox on',
+    others: 23,
+    modeText: 'Auto \u00b7 Sandbox On',
     paused: false,
     connected: true,
     phase: 'ready',
     activeCount: 0,
     currentTool: '',
-    lastActive: 'just now',
+    lastActive: 'Now',
     connections: [{ name: 'Google', since: 1000, used: 2000 }],
     tunnel: 'cloudflare',
     hasSupervisor: true,
-    t3codeEnabled: false,
-    skillsCount: 2,
+    skillsCount: 1,
     interactive: true,
     url: urlMain,
     dedicatedUrl: urlDed,
     code: 'ABCDE-FGHIJ',
   };
 
-  const events = [
-    '22:01:12  \u2713 read_file  lib/frame.js  4ms',
-    '22:01:14  \u2713 edit_file  lib/screen.js  11ms',
-    '22:01:15  \u2713 read_file \u00d73',
-    '22:01:18  \u2713 run_command  node --test  420ms',
-  ];
+  const events = ['Read README.md', 'Listed projects', 'Read package.json'].map((text, i) =>
+    screen.formatEvent({ type: 'summary', lastAt: +new Date(2026, 0, 1, 1, 34, 18 + i), text }, { theme: createTheme(false) }));
 
-  const notification = { kind: 'ok', title: 'Notification', text: 'Approval mode set to auto', count: 1 };
-
+  const notification = { kind: 'ok', title: 'Notification', text: 'Tunnel established.', count: 1 };
+  const setting = (id, label, description, value = 'on', defaultValue = 'on') =>
+    ({ id, kind: 'setting', label, description, value, defaultValue, scope: 'global' });
+  const action = (id, label, category, shortcut, description) => ({ id, kind: 'action', label, category, shortcut, description });
   const paletteCommands = [
-    { id: 'add', kind: 'action', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder.' },
-    { id: 'switch', kind: 'action', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.' },
-    { id: 'connect', kind: 'action', label: 'Connect an app', category: 'Session', shortcut: 'h > c', description: 'Show the server URL, approval code, and sign-in steps.' },
-    { id: 'setting-mode', kind: 'setting', label: 'Approval mode', category: 'Settings', value: 'auto', defaultValue: 'ask', scope: 'global', description: 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.', actionHint: 'Enter or Left/Right to switch ask / auto' },
-    { id: 'setting-sandbox', kind: 'setting', label: 'Windows sandbox', category: 'Settings', value: 'on', defaultValue: 'auto (on)', scope: 'global', description: 'Run commands inside the Windows capability-SID sandbox.', actionHint: 'Enter to toggle on / off' },
-    { id: 'setting-t3code', kind: 'setting', label: 'T3 Code compatibility', category: 'Integrations', value: 'off', defaultValue: 'off', scope: 'global', description: 'Enable optional local T3 Code integration and setup panel.', actionHint: 'Enter to toggle on / off' },
-    { id: 'setting-activity', kind: 'setting', label: 'Activity feed', category: 'Settings', value: 'on', defaultValue: 'on', scope: 'global', description: 'Stream real-time tool calls and summaries in the Activity panel.', actionHint: 'Enter to toggle on / off' },
+    action('add', 'Add Folders', 'Projects', 'H > A', 'Open the file browser to share a project folder.'),
+    action('switch', 'Projects', 'Projects', 'u', 'Choose which shared project is active and writable.'),
+    action('connect', 'Connect an App', 'Apps', 'H > C', 'Show the MCP connection URL and approval code.'),
+    action('pause', 'Pause Session', 'Supervisor', 'p', 'Pause tool execution immediately.'),
+    setting('setting-mode', 'Approval Mode', 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.', 'auto', 'ask'),
+    setting('setting-sandbox', 'Windows Sandbox', 'Run commands inside the Windows capability-SID sandbox (writes restricted to active project).', 'on', 'auto (on)'),
+    setting('setting-activity', 'Activity Feed', 'Stream real-time tool calls and summaries in the Activity panel.'),
+    setting('setting-autotasks', 'Auto-Detect Tasks', 'Detect tasks in the active project.'),
+    setting('setting-updatecheck', 'Automatic Update Checks', 'Check published releases on startup.'),
+    setting('setting-icons', 'Icon Style', 'Nerd Font requires a compatible terminal font.', 'Standard', 'Standard'),
+    action('check-updates', 'Check for Updates', 'Updates', '', 'Check published GitHub releases for a newer Tether release.'),
+    action('help', 'Help', 'Help', 'h', 'View keyboard shortcuts, hub/supervisor ports, and file paths.'),
+    action('quit', 'Quit', 'Session', 'ctrl+c', 'Stop sharing and exit cleanly.'),
   ];
 
   return { baseModel, events, notification, paletteCommands };
@@ -118,42 +120,12 @@ async function captureInteractive(cols, rows, color, fn, { timeoutMs = 3000, dis
   output.tetherFullscreen = true;
 
   const vs = new VScreen({ rows, columns: cols });
-  const sgrAt = color ? Array.from({ length: rows }, () => new Map()) : null;
-  let activeSgr = '';
-  const tokenRe = /\x1b\[[0-9;]*m|\x1b\[(?:\?[0-9;]*[a-zA-Z]|[0-9;]*[ -/]*[@-~])|\r|\n|\x08/g;
   let markFrame;
   const frameReady = new Promise((resolve) => { markFrame = resolve; });
-
-  const onOutputData = (d) => {
+  const onOutputData = d => {
+    vs.write(d.toString());
     markFrame();
-    const chunk = d.toString();
-    if (!color) {
-      vs.write(chunk);
-      return;
-    }
-    let last = 0;
-    let match;
-    const pushPlain = (txt) => {
-      if (!txt) return;
-      const startCol = vs.c;
-      for (let k = 0; k < txt.length; k++) {
-        if (activeSgr && sgrAt[vs.r]) sgrAt[vs.r].set(startCol + k, activeSgr);
-      }
-      vs.write(txt);
-    };
-    while ((match = tokenRe.exec(chunk)) !== null) {
-      pushPlain(chunk.slice(last, match.index));
-      const tok = match[0];
-      if (/^\x1b\[[0-9;]*m$/.test(tok)) {
-        activeSgr = (tok === '\x1b[0m' || tok === '\x1b[m') ? '' : tok;
-      } else if (tok === '\r' || tok === '\n' || tok === '\b' || tok.startsWith('\x1b[')) {
-        vs.write(tok);
-      }
-      last = match.index + tok.length;
-    }
-    pushPlain(chunk.slice(last));
   };
-
   output.on('data', onOutputData);
   let rawOp;
   let done;
@@ -165,25 +137,11 @@ async function captureInteractive(cols, rows, color, fn, { timeoutMs = 3000, dis
       await rawOp.afterRender(input);
     }
     await new Promise((r) => setImmediate(r));
-    const plainLines = vs.visible();
-    const rendered = !color
-      ? plainLines.map((l) => l.replace(/\s+$/, ''))
-      : plainLines.map((rowText, rIdx) => {
-        const colMap = sgrAt[rIdx] || new Map();
-        let outRow = '';
-        let curStyle = '';
-        for (let c = 0; c < rowText.length; c++) {
-          const st = colMap.get(c) || '';
-          if (st !== curStyle) {
-            if (curStyle) outRow += '\x1b[0m';
-            if (st) outRow += st;
-            curStyle = st;
-          }
-          outRow += rowText[c];
-        }
-        if (curStyle) outRow += '\x1b[0m';
-        return outRow.replace(/\s+$/, '');
-      });
+    // Preserve the exact SGR sequences, including layered backgrounds, from the
+    // production frame. Plain captures still exercise the emitted cursor diffs.
+    const rendered = color && output.tetherFrame
+      ? output.tetherFrame.slice()
+      : vs.visible().map(l => l.trimEnd());
     for (const dk of dismissKeys) {
       if (dk) input.write(dk);
       await new Promise((r) => setImmediate(r));
@@ -202,10 +160,82 @@ async function captureInteractive(cols, rows, color, fn, { timeoutMs = 3000, dis
   }
 }
 
+// A virtual filesystem keeps preview paths deterministic and independent of the host.
+function browserPreview(tabs = 0, iconStyle = 'standard', setup = false, selected = true, keys = []) {
+  const startDir = 'D:\\code';
+  const dirs = ['assets', 'germanium', 'minecraft-server', 'tether', 'tools'];
+  const files = [['backup.zip', 13002342], ['config.json', 2176], ['index.js', 3686], ['README.md', 4915]];
+  const entries = [
+    ...dirs.map(name => ({ isDir: true, name, fullPath: path.win32.join(startDir, name) })),
+    ...files.map(([name, size]) => ({ isDir: false, name, size, fullPath: path.win32.join(startDir, name) })),
+  ];
+  return (cols, rows, _theme, color) => captureInteractive(cols, rows, color, (input, output) => ({
+    done: picker.chooseFolders({
+      input, output, color, iconStyle, setup, startDir, pathApi: path.win32,
+      listDrives: () => ['C:\\', 'D:\\', 'E:\\'],
+      readDirectory: dir => ({ entries: dir === startDir ? entries.slice() : [], error: '' }),
+      validate: target => entries.some(e => e.isDir && e.fullPath === target) ? '' : 'Unavailable in this fixture.',
+      draft: { selected: selected ? ['C:\\Projects\\Roblox-Game', entries[1].fullPath, entries[3].fullPath] : [] },
+    }),
+    afterRender: async inp => {
+      inp.write('\x1b[B');
+      for (let i = 0; i < tabs; i++) inp.write('\t');
+      for (const key of keys) inp.write(key);
+    },
+  }), { dismissKeys: ['q'] });
+}
+
 function createRenderers(fx) {
   const { baseModel, events, notification, paletteCommands } = fx;
+  const settings = (cursor = 0, query = '') => (cols, rows, _theme, color) =>
+    captureInteractive(cols, rows, color, (input, output) => ({
+      done: palette.openPalette({ commands: paletteCommands, title: 'Settings', state: { cursor }, input, output, color }),
+      afterRender: async inp => { if (query) { inp.write('/'); inp.write(query); } },
+    }), { dismissKeys: query ? ['\x1b', '\x1b'] : ['\x1b'] });
+  const skills = (index, enabled) => (cols, rows, theme) => {
+    const found = ['format', 'review', 'test-plan', 'write-docs'].map(name => ({ name, description: 'Example project skill.' }));
+    const items = require('../lib/setup').skillItems(found, new Set(enabled));
+    return require('../lib/prompt').choiceFrame({ title: 'Skills', items, index, cols, rows, theme, setup: true, multi: true });
+  };
+  const code = 'D:/code', web = 'D:/web';
+  const project = (name, workspace, inactive = true) => ({
+    name, path: (workspace || 'C:/Projects') + '/' + name, workspace, inactive, readOnly: inactive,
+  });
+  const projects = [
+    project('germanium', code), project('minecraft-server', code), project('tether', code, false),
+    project('germanium-api', web), project('dashboard', web), project('Roblox-Game'), project('personal-website'),
+  ];
+  const review = [{ name: 'code', path: code, type: 'workspace', scope: 'marked', children: projects.slice(0, 3) }, ...projects.slice(-2)];
+  const selected = [projects[5], projects[0], projects[2]].map(p => ({ ...p, workspace: undefined }));
+  const selector = (overrides = {}) => (cols, rows, theme) => renderProjects({ cols, rows, theme, projects, ...overrides });
+  const empty = (overrides = {}, notice = null) => (cols, rows, theme) => screen.layoutHome({
+    model: { ...baseModel, lastActive: '', ...overrides }, events: [], notification: notice, rows, cols, theme,
+  });
+  const connection = (overrides = {}) => (cols, rows, theme) => screen.renderConnect({
+    url: baseModel.url, dedicatedUrl: baseModel.dedicatedUrl, code: baseModel.code,
+    tunnel: 'cloudflare', connected: false, canRotate: true, cols, rows, fullscreen: true, ...overrides,
+  }, theme);
+  let lastSetup;
+  const setupFrame = name => async (cols, rows, theme) => {
+    if (lastSetup?.cols !== cols || lastSetup.rows !== rows || lastSetup.theme !== theme) {
+      const frames = await require('./setup-preview').setupPreviews({ cols, rows, theme });
+      lastSetup = { cols, rows, theme, frames };
+    }
+    if (!lastSetup.frames[name]) throw new Error('Missing setup frame ' + name);
+    return lastSetup.frames[name];
+  };
   return {
+    skills: skills(1, []),
+    'skills-all': skills(1, ['format', 'review', 'test-plan', 'write-docs']),
+    'skills-exception': skills(3, ['format', 'test-plan', 'write-docs']),
     home: async (cols, rows, theme) => screen.layoutHome({ model: baseModel, events, notification: null, rows, cols, theme }),
+    'home-empty': empty(),
+    'home-first': (cols, rows, theme) => screen.layoutHome({ model: baseModel, events: events.slice(0, 1), rows, cols, theme }),
+    'home-disabled': empty({ activityEnabled: false }),
+    'home-paused-empty': empty({ paused: true, phase: 'paused' }),
+    'home-starting': empty({ phase: 'starting', connected: false, connections: [] },
+      { kind: 'info', title: 'Notification', text: 'Starting Cloudflare tunnel.', count: 1 }),
+    'home-minute': (cols, rows, theme) => screen.layoutHome({ model: { ...baseModel, lastActive: '1m Ago' }, events, rows, cols, theme }),
     'home-notification': async (cols, rows, theme) => screen.layoutHome({ model: baseModel, events, notification, rows, cols, theme }),
     'home-working': async (cols, rows, theme) => screen.layoutHome({
       model: { ...baseModel, phase: 'working', currentTool: 'read_file', activeCount: 1 },
@@ -227,65 +257,45 @@ function createRenderers(fx) {
       model: { ...baseModel, connected: false, connections: [], phase: 'disconnected', lastActive: '' },
       events: [], notification: null, rows, cols, theme,
     }),
-    palette: async (cols, rows, _theme, color) =>
-      captureInteractive(cols, rows, color, (input, output) =>
-        palette.openPalette({ commands: paletteCommands, headerModel: baseModel, title: 'Commands & Settings', input, output, color })),
-    'palette-setting': async (cols, rows, _theme, color) =>
-      captureInteractive(cols, rows, color, (input, output) =>
-        palette.openPalette({ commands: paletteCommands.slice(3), headerModel: baseModel, title: 'Commands & Settings', input, output, color })),
-    'palette-filtered': async (cols, rows, _theme, color) =>
-      captureInteractive(cols, rows, color, (input, output) => ({
-        done: palette.openPalette({ commands: paletteCommands, headerModel: baseModel, title: 'Commands & Settings', input, output, color }),
-        afterRender: async (inp) => {
-          inp.write('sand');
-          await new Promise((r) => setImmediate(r));
-        },
-      }), { dismissKeys: ['\x1b', '\x1b'] }),
-    picker: async (cols, rows, _theme, color) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-prev-'));
-      try {
-        for (const d of ['alpha', 'beta', 'gamma']) fs.mkdirSync(path.join(root, d));
-        fs.writeFileSync(path.join(root, 'README.md'), '# hello\n');
-        fs.writeFileSync(path.join(root, 'config.toml'), 'mode = "ask"\n');
-        return await captureInteractive(cols, rows, color, (input, output) =>
-          picker.chooseFolder({ startDir: root, headerModel: baseModel, sharedPaths: [path.join(root, 'beta')], input, output, color, platform: 'win32' }), { dismissKeys: ['q'] });
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-    chooser: async (cols, rows, _theme, color) =>
-      captureInteractive(cols, rows, color, (input, output) => {
-        const io = createTerminalIO({ input, output, color, fullscreen: () => true });
-        return io.choose('Switch project', [
-          { label: 'tether', status: 'dot', meta: 'active \u00b7 D:\\code\\tether' },
-          { label: 'germanium', status: '', meta: 'D:\\code\\minecraft-server-core' },
-          { label: 'limbus-sim', status: '', meta: 'D:\\code\\limbus-sim' },
-        ], { cancellable: true, sub: '3 projects', headerModel: baseModel }).finally(() => io.close());
-      }),
+    palette: settings(),
+    'palette-setting': settings(4),
+    'palette-filtered': settings(0, 'sand'),
+    'palette-scroll': settings(12),
+    picker: browserPreview(),
+    'picker-selection': browserPreview(1),
+    'picker-continue': browserPreview(2),
+    'picker-drives': browserPreview(3),
+    'picker-drive-switch': browserPreview(3, 'standard', false, true, ['\r']),
+    'picker-nerd': browserPreview(0, 'nerd'),
+    'picker-ascii': browserPreview(0, 'ascii'),
+    'setup-folders': browserPreview(0, 'standard', true, false),
+    'setup-restored': browserPreview(0, 'standard', true),
+    'setup-replaced': browserPreview(0, 'standard', true, true, ['\x1b[B', '\r', '\x1b[B', '\r']),
+    ...Object.fromEntries(['setup-tunnel', 'setup-review', 'setup-edit', 'setup-return', 'setup-cancel',
+      'setup-resume', 'setup-error', 'setup-discard'].map(name => [name, setupFrame(name)])),
+    chooser: selector(),
+    projects: selector(),
+    'projects-workspace': selector({ workspace: code, cursor: 2 }),
+    'projects-standalone': selector({ cursor: 2 }),
+    'projects-search': selector({ query: 'germanium' }),
+    sharing: selector({ review, action: true }),
+    'setup-sharing': selector({ review: selected, setup: true }),
+    'setup-revised': selector({ review: [selected[0], selected[2], { ...projects[1], workspace: undefined }], setup: true }),
     help: async (cols, rows, theme) => screen.renderHelp({
       sessionId: 'tether',
       hub: '127.0.0.1:8787  pid 42',
       supervisor: '127.0.0.1:9001',
       configFile: '~/.tether/config.json',
       auditFile: '~/.tether/audit.log',
-      t3codeEnabled: true,
       cols,
       rows,
       fullscreen: true,
       headerModel: baseModel,
     }, theme),
-    connect: async (cols, rows, theme) => screen.renderConnect({
-      url: baseModel.url,
-      dedicatedUrl: baseModel.dedicatedUrl,
-      code: baseModel.code,
-      tunnel: 'cloudflare',
-      connected: false,
-      canRotate: true,
-      cols,
-      rows,
-      fullscreen: true,
-      headerModel: baseModel,
-    }, theme),
+    connect: connection(),
+    'setup-connect': connection({ setup: true }),
+    'connect-replaced': connection({ setup: true, url: 'https://replacement.example.test/mcp', dedicatedUrl: '', code: 'KLMNO-PQRST' }),
+    'connect-ready': connection({ connected: true, code: '' }),
     approval: async (cols, rows, theme) => screen.renderApproval({
       project: 'tether',
       command: 'npm test',
@@ -299,22 +309,13 @@ function createRenderers(fx) {
       fullscreen: true,
       headerModel: { ...baseModel, phase: 'awaiting_approval', currentTool: 'run_command' },
     }),
-    t3code: async (cols, rows, theme) => t3code.renderT3CodeSetup({
-      enabled: true,
-      sessionId: 'tether',
-      diag: { t3code: true, codex: true, claude: false, opencode: true },
-      cols,
-      rows,
-      fullscreen: true,
-      headerModel: { ...baseModel, t3codeEnabled: true },
-    }, theme),
     update: async (cols, rows, _theme, color) =>
       captureInteractive(cols, rows, color, (input, output) => {
         const io = createTerminalIO({ input, output, color, fullscreen: () => true });
-        return io.choose('Install Tether (0.19.0)', [
-          { label: 'Install v0.19.0 now', status: 'ok', meta: 'runs npm install -g and restarts tether' },
+        return io.choose('Install Tether (' + baseModel.version + ')', [
+          { label: 'Install v' + baseModel.version + ' now', status: 'ok', meta: 'runs npm install -g and restarts tether' },
           { label: 'Cancel', status: '', meta: 'stay on current version' },
-        ], { initial: 1, cancellable: true, sub: 'current v0.18.0', headerModel: baseModel }).finally(() => io.close());
+        ], { initial: 1, cancellable: true, sub: 'current v0.19.1', headerModel: { ...baseModel, version: '0.19.1' } }).finally(() => io.close());
       }),
   };
 }
@@ -367,8 +368,8 @@ async function main() {
       const results = [];
       for (const name of names) {
         const fn = renderers[name];
-        if (!fn) continue;
-        const lines = await fn(cols, rows, theme, false);
+        if (!fn) throw new Error('Unknown screen ' + name);
+        const lines = await fn(cols, rows, theme, opts.color);
         const issues = checkGeometry(lines, cols, rows);
         if (issues.length) {
           failures++;

@@ -9,18 +9,15 @@ tether                         start sharing (runs setup the first time)
 tether setup                   rerun setup
 tether add [folder]            share a folder (no folder: pick one)   [--name x] [--read-only] [--description "..."]
 tether add-workspace [folder]  share every folder inside it (no folder: pick one)
-tether status                  hub address and pid, sessions, config and audit paths
+tether status                  hub address and pid, sessions, install diagnostics, config and audit paths
+tether doctor                  installation, launcher, sandbox and update-recovery diagnostics
+tether --version, -v           print the installed version and exit
 tether remove <name>           stop sharing
 tether list                    show what's shared (sorted by recent use; active sessions at the bottom)
 tether sessions                show open tether terminals and their same-domain session URLs
 tether use <name>              make a project the active one; every other project is read-only
 tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                watch closed events, send notes, answer questions, pause/resume, or read Gemini's reports over loopback
-tether t3code [status|enable|disable|doctor]
-                               optional T3 Code compatibility (disabled by default; zero Gemini CLI requirement)
-tether mcp-stdio [--session <id>] [--cwd <dir>]
-                               local stdio MCP bridge for T3 Code Gateway (requires T3 Code compatibility enabled)
-tether acp [--session <id>]    local ACP v1 stdio session control for T3 Code (requires T3 Code compatibility enabled; no Gemini web relay)
 tether skills [list|enable <name>|disable <name>]   which skills Gemini may load
 tether mode ask|auto           approval mode
 tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
@@ -202,7 +199,8 @@ only skips that project.
 Other keys:
 
 - `projects.<name>`: `path`, `description`, `deny`, `tasks`, `readOnly`, `autoTasks`, `approvals`
-- `workspaces`: folders whose subfolders each become a project (dot-folders skipped)
+- `workspaces` keeps existing subfolder registrations. New entries can specify `scope` and `members` as described under [Sharing scope and Projects](#sharing-scope-and-projects).
+- `activeIdentity` records the name and path chosen with Projects or `tether use`. If another folder takes that name, choose the active project again.
 - `deny`: glob patterns blocked everywhere (`**` any depth, `*` within a name)
 - `tunnel`, `publicUrl`: how Gemini reaches you; setup fills these in
 - `mode`, `approvals`: see above
@@ -221,7 +219,6 @@ Other keys:
 - `activity`: print a line per action in the tether window (default on)
 - `supervisor`: enable the loopback-only supervisor listener on its own `127.0.0.1` port (default on; `false` disables the listener while keeping `supervisor_inbox` registered so Gemini's schema does not shift)
 - `hub`: let more than one tether terminal share one port and link (default `true`). `false`: no hub listener, no `hub.json`, and a second terminal on the same port fails with "port is busy", as before 0.12. See Supervision and multi-session routing
-- `t3code`: optional T3 Code compatibility layer (default `false`). When `false`, T3 Code modules are not loaded at startup, the local integration is unavailable and its setup action is hidden, and no local tool probing runs. Toggle via `/` → **T3 Code compatibility** or `tether t3code enable|disable`
 - `autoTasks`: detect tasks from project files (default on)
 - `port`: local port, default 8787
 - `allowedOrigins`: browser origins allowed on `/mcp`, default Gemini's
@@ -244,82 +241,77 @@ Other keys:
   - **Dedicated session URLs (optional):** every worker also gets `https://<host>/s/<session>/mcp` with its own nonce-bound OAuth token (authorizing a closed session is refused, restarting invalidates old tokens, and cross-session `args.session` is refused). Use `--isolated` to make a terminal reachable only through its dedicated URL.
   - **Zero-downtime close & auto-exit:** closing Terminal 1 does not bounce the tunnel or strand other terminals; `tether supervise` automatically falls back to the sole remaining session. After the last worker closes (or all worker PIDs die), the daemon stops the tunnel, removes `hub.json`, and exits automatically after its grace window (`10 s` for tunnels; `250 ms` for `--tunnel none`, overridable via `TETHER_HUB_GRACE_MS`). If the daemon itself dies unexpectedly, open workers spawn a replacement and re-attach. `tether sessions` lists open terminals (`id`, `project`, `folder`, `pid`, flags, URL), and `tether list` sorts inactive projects by recent use with active sessions at the bottom.
 
-## Terminal UI, Command Palette, File Browser, and preferences
+## Terminal interface
 
-- **Home** — `/` opens commands, `u` switches projects, `p` pauses, `r` resumes, `h` opens Help and `Ctrl+C` quits. `Esc` dismisses a notification. The header shows live activity even when the feed is off.
-- **Command Palette (`/`, `Ctrl+P`, `Ctrl+K`):** top-anchored searchable overlay filtering across labels, categories, shortcuts, descriptions, and keywords. Supports arrow/`Tab`/`PgUp`/`PgDn`/`Home`/`End`/mouse-wheel/left-click (double-click runs; right-click ignored), `Ctrl+U` clear query, and `Esc` clear-then-close. Safely fits short windows (`90×8`).
+Home shows Session, Project and Mode above Activity and Status. An empty connected feed
+says “No activity yet. Send a message to get started.” Narrow screens use “No activity yet.”
+Disabled, paused and disconnected sessions have their own messages. Last Active uses
+elapsed minutes from qualifying activity. Background inbox waits do not reset it.
+A Notification appears beneath Status when space permits. Esc dismisses it.
+Success notices last about three seconds, warnings seven and update offers eight.
 
-| Palette Action | Category | Shortcut | Shown when |
-|---|---|---|---|
-| **Add folder** | Projects | `h > a` | Always |
-| **Switch project** | Projects | `u` | Always |
-| **Connect an app** | Apps | `h > c` | Always |
-| **Refresh approval code** | Apps | `r` | Hub supports rotation and session is not yet connected |
-| **Pause session** / **Resume session** | Supervisor | `p` / `r` | Supervisor is enabled |
-| **Check for updates** / **Install update** | Updates | — | Install appears when a newer release is available |
-| **T3 Code compatibility** | Integrations | — | Always, off by default |
-| **T3 Code setup & diagnostics** | Integrations | `h > t` | Only when T3 Code Compatibility is enabled |
-| **Help & session info** | Help | `h` | Always |
-| **Quit tether** | Session | `ctrl+c` | Always |
-
-### Preferences and session status
-
-Type a preference name in the palette. Enter toggles it in place. Space also toggles when the search is empty.
-The Details panel shows the current value, default and scope when space permits. Changes apply globally and persist in the settings file.
-
-| Preference | Config key | Default |
-|---|---|---|
-| Approval mode | `mode` | ask |
-| Windows sandbox | `sandbox` | auto (on) |
-| Activity feed | `activity` | on |
-| Auto-detect tasks | `autoTasks` | on |
-| Automatic update checks | `updateCheck` | on |
-| T3 Code compatibility | `t3code` | off |
-
-Home shows working (including concurrent calls), awaiting approval, paused, ready or waiting for an app.
-The last-active clock advances independently of the Activity feed. A passive supervisor wait does not count as work.
-Routine notifications last about 3 seconds, warnings and errors 7 seconds, and update offers 8 seconds.
-Repeated messages share a count. Esc dismisses the current notification on Home. Connections regains its space immediately.
+Press **/** for Settings. Use Up and Down to navigate, Enter to select, Left or Right to adjust,
+and **/** to search. Esc clears search before closing the list. Details shows current and default
+values. Settings are global. **Icon Style** saves `iconStyle` as `standard`, `nerd` or `ascii`.
+Choose Nerd Font only with a compatible font such as Cascadia Code NF or JetBrainsMono Nerd Font Mono.
+`TETHER_ASCII=1` selects ASCII glyphs. H opens Shortcuts and Diagnostics.
 
 ### File Browser
 
-- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add` with no path):** tabular explorer showing directories (first) and files with MIME-style types, human-readable sizes, and platform-accurate access metadata (`Attr`: `writable` or `read-only` from the DOS bit on Windows; `Perms`: 9-character POSIX mode bits on Linux/macOS — never synthetic POSIX triads on Windows).
-  - **Controls:** `↑`/`↓`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`/mouse wheel to move; `Enter`/`→`/`l`/double-click to open directory; `←`/`h`/`Backspace` for parent directory; `d` for Windows drives; `Space`/`s` to select highlighted folder (or current folder when a file is highlighted, validated by `folderProblem`); `/` live search (`Enter` apply, `Esc` clear); `.` toggle hidden entries; `o`/`O` cycle/reverse sort (`name`, `size`, `type`, `mtime`); `Esc`/`q` to cancel.
-  - **Adaptive columns:** `cols < 52` shows path + badges; `>= 52` adds `Size`; `>= 68` adds tree connectors + MIME `Type`; `>= 74` adds relative/absolute `Idx`; `>= 76` adds `Attr`/`Perms`; `>= 100` (with `rows >= 14`) adds a right-hand `Selection` and `Keys` panel.
+First-run setup and **Settings → Add Folders** share one browser. Enter selects an eligible
+folder, Right opens it, Left goes up and **/** filters the list. Tab moves through Browser,
+Selection, Continue and Drives. Press Enter in Selection to remove a pending folder.
+Continue is two Tabs away after selection. Drives remembers your position on each drive.
+Use Left and Right there to choose a drive, sorting or hidden files. Click to focus, double-click
+to open, or click a selection mark to toggle. The wheel scrolls. Pasted input cannot confirm sharing.
 
-## Optional T3 Code Compatibility (MCP Gateway, ACP Control & Compliance)
+### Setup and Connect
 
-See the dedicated **[T3 Code Integration Guide](t3code.md)** for the full architecture diagram, beginner walkthrough, native provider options, Neon-style orchestration prompts, and troubleshooting. Live external T3 Code desktop testing is currently pending UAT.
+Esc backs up. Q outside text entry requests cancellation. Resume Setup keeps the current
+in-memory draft. An interrupted draft starts over on the next run. Existing configuration
+remains in place until Finish Setup rechecks the reviewed paths and saves under the config lock.
+The review lets you edit folders, active project, tunnel and approval mode.
+When skills are available, open **Skills** in Review Setup. Choose **Select All** or **Clear All**,
+then toggle individual skills with Space or Enter. Focus stays on that row. Tab jumps to **Done**.
+Esc cancels the edit. **Finish Setup** saves the accepted choices.
 
-T3 Code compatibility is an **optional, provider-agnostic extension** that is **disabled by default** (`"t3code": false`). Tether does not require, detect, or install Gemini CLI, never wraps Google OAuth credentials, never automates `gemini.google.com`, and never relays IDE chat prompts into Gemini web.
+Tunnel-specific configuration can follow Finish Setup. Installing tools, saving provider
+credentials, creating tunnels and routing DNS are separate decisions. They can survive a
+cancelled setup. Check the provider dashboard after a failure before retrying the same hostname.
 
-### Lifecycle & Measured Disabled-State Overhead
+Connect displays the app URL and approval code. R requests a new code where supported.
+Leaving a pending connection attempts to retire its code. Local configuration is already saved.
+Use `tether setup` to change a committed tunnel. Existing connected sessions can open Connect
+through Settings. Never share codes or paste them into a chat.
 
-- **When disabled (default):** `tether.js` does not load `lib/t3code.js`, `lib/acp.js`, or `lib/mcp-stdio.js` at startup; no dependency probing runs; no extra timers, listeners, subprocesses, or files are created; Help hides `t` and Command Palette hides T3 Code setup; Hub returns `404` on `POST /sessions/<id>/mcp` via an in-memory flag (zero disk I/O on normal Hub requests); `tether mcp-stdio`, `tether acp`, and `tether t3code doctor` fail closed before activating.
-- **Measured 5-run disabled-state benchmark:** `0` T3 Code modules in `require.cache`, `0` extra active handles/timers, `0` Hub hot-path `fs.readFileSync` calls across `2,000` requests, `0 ms` idle CPU over `200 ms`, and Hub throughput indistinguishable from baseline (`8,578 req/s` vs `8,330 req/s`).
-- **Enabling:** Open Command Palette (`/` / `Ctrl+P` / `Ctrl+K`) → **T3 Code compatibility** → switch on (or run `tether t3code enable`). Persists `"t3code": true` atomically in `config.json` and syncs the running Hub immediately.
-- **Disabling (authoritative revocation):** Toggle **T3 Code Compatibility** off in the Command Palette (or run `tether t3code disable`). Persists `"t3code": false`, syncs the running Hub to `false` (authoritatively verified against `config.json`), rejects mid-body races (`404`), immediately aborts all in-flight T3 Code loopback MCP requests (propagating `AbortSignal` through `lib/workspace.js` to kill any active `run_command` subprocess tree and withhold output), rejects further ACP/MCP-stdio requests with JSON-RPC error `-32001`, releases tracked handles, and leaves unrelated Tether / Gemini web sessions undisturbed.
+### Sharing scope and Projects
 
-### Registering Tether in T3 Code
+Choose **Settings → Add Folders**, select folders, then review **Share Folders**. Use the arrows to inspect
+each folder and its scope. On a narrow screen, Right opens Details. Tab focuses **Confirm Sharing**.
+Enter confirms. In setup, **Continue** keeps these choices provisional until **Finish Setup**.
+Esc returns to the browser with your selection intact. Tether checks the folders again before saving.
 
-1. **T3 Code MCP Gateway (`Settings → Tools`):** Add a stdio MCP server with command `tether` and arguments `mcp-stdio` (optionally `--session <id>` to pin a specific terminal or `--cwd <path>`). Works identically with **any** T3 Code provider (Antigravity, OpenCode, Codex, Claude Code).
-   - **Live Tether running:** Forwards MCP requests over authenticated `127.0.0.1` Hub loopback (`POST /sessions/<id>/mcp`, never exposed on the public/tunneled port) into the matching Tether worker terminal so calls appear in Tether's live TUI feed and obey active-vs-reference read-only rules, approvals, pause, and the Windows sandbox. Multiple open terminals match by `cwd` or require `--session`; isolated terminals (`--isolated`) and mismatched cross-project `cwd`s fail closed.
-   - **Offline fallback (no Hub running and no `--session` pinned):** Fails closed to local **read-only** Tether tools over registered projects only (all write tools omitted; `.env`/credential `BASE_DENY` and path jail enforced).
-2. **Optional Local ACP Session Control (`Settings → Providers → Add provider → Show more → Local ACP command`):** `Executable: tether`, `Arguments: acp` (or `acp, --session, <id>`). Exposes local loopback `/status`, `/reports [id]`, `/pause [reason]`, `/resume`, and `/session [id]`. Sending a regular chat prompt explains the compliance boundary and never queues anything to Gemini web.
+- **Project** shares the selected folder, subject to the usual access restrictions. A Git repository or a folder
+  with a project marker such as `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod` or a Roblox place file
+  normally stays one project. A folder with no clear project boundaries also stays one project.
+- **Workspace with listed members** (`scope: "members"`) shares only the reviewed member folders. Static
+  declarations take precedence over repository markers. Tether recognizes common npm, Yarn, pnpm and Cargo
+  member lists, simple Gradle includes, Maven modules and .NET solution entries. It reads local files without
+  running builds. Literal paths and a trailing `/*` are supported. Complex patterns or dynamic configuration
+  can produce an incomplete list. Check the displayed scope before confirming, or select individual projects.
+- **Workspace with automatic discovery** (`scope: "marked"`) shares current and future eligible immediate
+  children. Tether proposes this when the parent has no project markers and at least two independent child
+  projects. Hidden folders, common build outputs, dependencies and linked directories are excluded.
 
-### Officially Supported Gemini & Multi-Agent Workflows (No Gemini CLI Required)
+Both workspace scopes leave files at the workspace root outside the grant. Existing workspaces and
+`tether add-workspace` retain their original policy of sharing immediate subfolders, including unmarked ones.
+Explicitly registered projects keep their own settings.
 
-- **Native T3 Code Antigravity provider (`Settings → Providers → Antigravity`):** Officially recognizes `t3-code` and supports personal Google accounts (Google AI Pro / Ultra), Enterprise, or API keys without installing Gemini CLI. Loads project skills from `.gemini/skills`, `.agents/skills`, or `.agent/skills` and global skills from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` ([T3 Code Antigravity docs](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-antigravity.md), Dec 9, 2026; [Google Antigravity Terms](https://antigravity.google/terms/)).
-- **Native T3 Code OpenCode provider (`Settings → Providers → OpenCode`):** Supports paid Gemini API keys (including claimed monthly API credits on Google AI Pro [$10/mo] and AI Ultra [$40–$100/mo] under Paid Services terms; requires $5 initial Prepay deposit with positive balance — [Google AI Plans](https://aistudio.google.com/docs/google-ai-plans), [Credits Guide](https://aistudio.google.com/learn/use-google-ai-plan-credits-in-ai-studio)), or the temporary 30-day **Google AI Ultra Eligible Coding Agents Pilot** through Jan 9, 2027 for personal `@gmail.com` AI Ultra primary subscribers (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`; Unpaid Services data terms — not for confidential/enterprise code; [Google Blog](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/), [AI Studio Guide](https://aistudio.google.com/learn/use-google-ai-ultra-in-coding-tools), Dec 9, 2026).
-- **Neon-style orchestration & skills:** Place methodology rules (such as `deterministic-agent-engineering`) in project `AGENTS.md` / `.gemini/skills` and enable Tether skills (`tether skills enable <name>`) so any T3 Code agent can inspect them via Tether's `load_skill`. Inside T3 Code threads, native agents delegate parallel or sequential subtasks to Codex, Claude Code, or other configured providers using T3 Code's built-in orchestration tools (`create_threads`, `delegate_task`, `task_status`, `task_cancel`, `t3_worktree_status`, `t3_worktree_handoff`).
-- **Gemini Web + T3 Code OAuth MCP (Dual Connected Apps):** In T3 Code, run `Ctrl+K → Use T3 Code in another app (MCP)` (Supervised or Full access) and connect that OAuth MCP server alongside Tether in Gemini web Connected Apps for human-driven Gemini web turns ([T3 Code Outside Agents docs](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md), Dec 11, 2026).
-- **Why Gemini CLI is not used:** Google deprecated standalone `gemini-cli` personal/Pro/Ultra OAuth (`oauth-personal`) on June 18, 2026 in favor of Antigravity / Enterprise / API keys ([Gemini Code Assist Individuals Deprecation](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)).
-
-### Security & Permission Boundaries
-
-- **What Tether enforces:** Every tool call routed through Tether MCP (`tether mcp-stdio` or `/mcp`) enforces Tether's path jail, `BASE_DENY`/project deny globs, active-vs-reference read-only isolation, `y`/`a`/`p`/`n` approval prompts, pause kill-switch, audit logging, and Windows capability-SID command sandbox.
-- **What Tether does NOT control:** Native filesystem, terminal, and web tools built directly into T3 Code agents (Antigravity, OpenCode, Codex, Claude Code) execute outside Tether and are governed solely by T3 Code's own permission mode (`Supervised` / `Auto` / `Full access`). T3 Code defaults to `Full access`; switch T3 Code to `Supervised` or `Auto` if you want confirmations on native agent tools.
-- **Troubleshooting:** If T3 Code reports `-32001`, enable compatibility using `/` → **T3 Code compatibility**. If it reports a cross-project or multi-session refusal (`-32002`), start `tether` inside that project folder or pass `--session <id>` in T3 Code's MCP Gateway args. Run `tether t3code doctor` (or `/` → **T3 Code setup & diagnostics**) for on-demand local tool checks.
+Press **U** on Home or select **Projects** in Settings. Enter opens a workspace or switches to a project.
+Esc returns to the previously highlighted workspace. Press **/** to search all authorized project and
+workspace names, including children of other workspaces. Enter switches directly to a matching project.
+Esc clears search first. Only the active project can receive write access. A read-only registration stays
+read-only even when active.
 
 ## Tunnels
 
@@ -345,7 +337,7 @@ All of them connect outward from your PC, so there's no port forwarding and your
 - Each project is jailed: paths are resolved through symlinks and junctions and have to stay inside. Drive roots,
   your home folder and the settings folder can't be shared.
 - Settings live outside every shared folder, so Gemini can't give itself more access. Config edits (`editConfig`) serialize behind an atomic `~/.tether/config.json.lock` with stale-PID recovery and retryable rename so concurrent processes do not lose updates.
-- Request cancellation (`AbortSignal`) propagates from HTTP/Hub disconnects and T3 Code revocation through `lib/workspace.js` into `run_command`, terminating the child process tree (`killTree`) and withholding partial output.
+- Request cancellation (`AbortSignal`) propagates from HTTP/Hub disconnects through `lib/workspace.js` into `run_command`, terminating the child process tree (`killTree`) and withholding partial output.
 - Every sign-in, write, commit and task is logged to `~/.tether/audit.log`. `requests.log` has one metadata line
   per request (never file contents or tokens).
 - The tunnel provider decrypts traffic at its edge, like any site behind it. Tailscale is the exception.
@@ -363,12 +355,35 @@ win.
 - `requests.log` shows rejected requests (401 sign-in expired, 413 too big, 429 too many) and requests Gemini gave
   up on.
 - Cloudflare's own counters: `curl http://127.0.0.1:20241/metrics`.
-- T3 Code errors: `-32001` means T3 Code Compatibility is disabled (`/` → **T3 Code compatibility** or `tether t3code enable`); `-32002` means multiple sessions are open or `cwd` belongs to a different project (start `tether` in that project folder or pass `--session <id>`). Run `tether t3code doctor` for on-demand diagnostics, or see [`docs/t3code.md`](t3code.md#troubleshooting).
 - Windows PowerShell says `tether.ps1 cannot be loaded because running scripts is disabled`: npm's launcher shim predates the fix or install scripts were blocked. Run `node "$(npm.cmd root -g)/tether/lib/remove-ps1-shim.js"` (or delete `<npm prefix -g>\tether.ps1`) and retry; `tether.cmd` also works. New installs pass `--allow-scripts=...`.
 
 ## Installation, updates, and development
 
-- **Install:** Windows PowerShell uses `npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether` (or `#vX.Y.Z` for a specific tag); `npm` can resolve to an unsigned `npm.ps1` and fail under a restricted execution policy. macOS/Linux use `npm` instead. npm 12+ blocks install scripts by default; the flag allows Tether's `postinstall` (`lib/remove-ps1-shim.js`), whose only job on Windows is removing npm's PowerShell launcher shim so `tether` works under a restricted execution policy. PowerShell then uses npm's `.cmd` shim; CMD and POSIX shells are unchanged. npm 11 and earlier warn about the unknown flag but still run the postinstall. For a GitHub Release tarball, allow its absolute path instead (`--allow-scripts="C:\path\tether-X.Y.Z.tgz"`); a relative path or the package name does not match. If install scripts were disabled anyway, remove the shim once on Windows with `node "$(npm.cmd root -g)/tether/lib/remove-ps1-shim.js"` (or delete `<npm prefix -g>\tether.ps1`); `tether.cmd` works meanwhile.
-Installed copies check release tags on startup unless `updateCheck` is false or `TETHER_NO_UPDATE_CHECK=1`. Press `/` and choose **Check for updates** for a manual check. Git checkouts use Git for updates. If the check cannot read tags, verify Git and network access. Self-updates stage and validate the candidate release (including version, required runtime files, and lifecycle scripts) in an isolated prefix before modifying the live installation, back up the existing package outside the target directory, and roll back automatically if the live install fails or leaves a partial directory. A busy session refuses installation, even with Supervisor off. If installation fails, follow the printed recovery command.
-- **Tests:** `npm test`. Uses `node:test`, zero dependencies.
-- **Releases:** bump `version` in `package.json`, update `docs/HANDOFF.md` and `docs/releases/vX.Y.Z.md`, commit, push `main`, tag `vX.Y.Z`, push tags, and publish the GitHub Release (`npm pack` + `gh release create`).
+Use the verified versioned archive. Compare `Get-FileHash .\tether-0.20.0.tgz -Algorithm SHA256`
+with the expected release checksum before installing. From the download directory in PowerShell,
+use the same commands for a fresh installation or migration from 0.17 through 0.19.1.
+
+```powershell
+$a = (Resolve-Path .\tether-0.20.0.tgz).Path
+npm.cmd install -g --allow-file=root "--allow-scripts=$a" "$a"
+tether.cmd --version
+```
+
+For a custom prefix add `--prefix "$prefix"` and run the launcher in that directory.
+npm 12 needs local file authorization and uses the absolute archive path to authorize its
+Windows hook. npm 11.6.2 warns about unknown switches. With scripts disabled, use
+`tether.cmd`. Never delete a launcher of unknown ownership. Neither Git nor a remote
+release URL is required for this local procedure.
+
+Installed copies look for published releases with a versioned archive and SHA256SUMS.txt.
+Disable automatic checks with `updateCheck: false` or `TETHER_NO_UPDATE_CHECK=1`.
+The updater checks integrity, stages the downloaded archive, probes the CLI, and backs up
+the package and launchers outside the installation before replacement. It checks the
+result and attempts restoration after failure. Close other sessions before updating.
+
+### Recovery
+
+If interrupted, stop all Tether sessions. Run `tether.cmd doctor` if available. Preserve the
+reported recovery directory and your settings. Reinstall a verified archive into the same prefix,
+then check `tether.cmd --version` and `tether.cmd doctor` before restarting. Abrupt termination
+can require manual recovery. A package rollback does not reverse external service changes.

@@ -1,6 +1,6 @@
 {
   "name": "tether",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Share project folders with Gemini over MCP.",
   "private": true,
   "license": "MIT",
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node tether.js",
     "test": "node --test test/",
-    "postinstall": "node lib/remove-ps1-shim.js"
+    "postinstall": "node -e \"process.platform==='win32'&&require('fs').existsSync('./lib/remove-ps1-shim.js')&&require('./lib/remove-ps1-shim.js').cleanup()\""
   },
   "engines": {
     "node": ">=20"
@@ -20,7 +20,7 @@
   "files": [
     "tether.js",
     "lib/",
-    "docs/",
+    "docs/reference.md",
     "README.md",
     "LICENSE",
     "NOTICE",

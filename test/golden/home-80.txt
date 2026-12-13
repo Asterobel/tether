@@ -1,24 +1,24 @@
-╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────╮
-│ Session  tether                              ● ready · last active just now │
-│ Project  tether  D:\code\tether  +3 read-only                               │
-│ Mode     ask · sandbox on                                                   │
+╭─ Tether (0.20.0) ───────────────────────────────────────────────────────────╮
+│ Session  tether                                                             │
+│ Project  tether  D:\code\tether  +3 Read-Only                               │
+│ Mode     Ask · Sandbox On                                                   │
 ╰─────────────────────────────────────────────────────────────────────────────╯
-╭─ Activity (6) ──────────────────────────────────────────────────────────────╮
-│ 14:44:51  ✓ Google approved                                                 │
-│ 14:44:52  ● Google connected                                                │
-│ 14:48:43  ✓ read_file  .java-version  6ms                                   │
-│ 14:48:44  ✓ read_file ×3                                                    │
-│ 14:49:02  ✗ run_command  failed: exit 1                                     │
-│ 14:49:30  ✗ blocked  curl x  not allowed                                    │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-╰─────────────────────────────────────────────────────────────────────────────╯
+╭─ Activity ──────────────────────────────────╮ ╭─ Status ────────────────────╮
+│ 14:44:51  ✓  Google approved                │ │ Session      ● Ready        │
+│ 14:44:52  ●  Google connected               │ │ Last Active  Now            │
+│ 14:48:43  ✓  read_file  .java-version  6ms  │ │ Google       Connected      │
+│ 14:48:44  ✓  read_file ×3                   │ │ Tunnel       Cloudflare     │
+│ 14:49:02  ✗  run_command  failed: exit 1    │ │ Supervisor   Enabled        │
+│ 14:49:30  ✗  blocked  curl x  not allowed   │ │ Skills       2 Enabled      │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+│                                             │ │                             │
+╰─────────────────────────────────────────────╯ ╰─────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────────────────────────╮
-│ / commands   u switch project   p pause   h help   ctrl+c quit              │
+│ / Settings   U Projects   P Pause   H Help   Ctrl + C Quit                  │
 ╰─────────────────────────────────────────────────────────────────────────────╯

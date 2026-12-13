@@ -19,9 +19,9 @@ const GOLDEN = path.join(__dirname, 'golden');
 const t = createTheme(false);
 const tick = () => new Promise((r) => setTimeout(r, 25));
 const model = {
-  version: '0.16.0', sessionId: 'tether', project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false }, others: 3,
-  modeText: 'ask \u00b7 sandbox on', paused: false, connected: true, url: 'https://tether.example.com/mcp', code: 'ABCDE-FGHIJ',
-  hasSupervisor: true, interactive: true, phase: 'ready', lastActive: 'just now',
+  version: '0.20.0', sessionId: 'tether', project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false }, others: 3,
+  modeText: 'Ask \u00b7 Sandbox On', paused: false, connected: true, url: 'https://tether.example.com/mcp', code: 'ABCDE-FGHIJ',
+  hasSupervisor: true, interactive: true, phase: 'ready', lastActive: 'Now',
   connections: [{ name: 'Google', since: 1000, used: 2000 }], tunnel: 'cloudflare', skillsCount: 2,
 };
 
@@ -82,16 +82,16 @@ const trimmed = (vs) => vs.visible().map((l) => l.replace(/\s+$/, ''));
 for (const cols of [60, 80, 120]) {
   test(`golden ${cols}: home with activity`, () => {
     const ev = [
-      '14:44:51  \u2713 Google approved', '14:44:52  \u25cf Google connected',
-      '14:48:43  \u2713 read_file  .java-version  6ms', '14:48:44  \u2713 read_file \u00d73',
-      '14:49:02  \u2717 run_command  failed: exit 1', '14:49:30  \u2717 blocked  curl x  not allowed',
+      '14:44:51  \u2713  Google approved', '14:44:52  \u25cf  Google connected',
+      '14:48:43  \u2713  read_file  .java-version  6ms', '14:48:44  \u2713  read_file \u00d73',
+      '14:49:02  \u2717  run_command  failed: exit 1', '14:49:30  \u2717  blocked  curl x  not allowed',
     ];
     check('home', cols, screen.layoutHome({ model, events: ev, notification: null, rows: 24, cols, theme: t }));
   });
 
   test(`golden ${cols}: home with notification`, () => {
     const ev = [
-      '14:48:43  \u2713 read_file  .java-version  6ms', '14:48:44  \u2713 read_file \u00d73',
+      '14:48:43  \u2713  read_file  .java-version  6ms', '14:48:44  \u2713  read_file \u00d73',
     ];
     const notif = { kind: 'ok', title: 'Notification', text: 'Approval mode set to auto', count: 1 };
     check('home-notification', cols, screen.layoutHome({ model, events: ev, notification: notif, rows: 24, cols, theme: t }));
@@ -108,12 +108,12 @@ for (const cols of [60, 80, 120]) {
     const tt = term(24, cols);
     tt.output.tetherFullscreen = true;
     const cmds = [
-      { id: 'add', kind: 'action', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder.' },
-      { id: 'switch', kind: 'action', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.' },
-      { id: 'setting-mode', kind: 'setting', label: 'Approval mode', category: 'Settings', value: 'ask', defaultValue: 'ask', scope: 'global', description: 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.', actionHint: 'Enter or Left/Right to switch ask / auto' },
-      { id: 'setting-t3code', kind: 'setting', label: 'T3 Code compatibility', category: 'Integrations', value: 'off', defaultValue: 'off', scope: 'global', description: 'Enable optional local T3 Code integration.' },
+      { id: 'add', kind: 'action', label: 'Add Folders', category: 'Projects', shortcut: 'H > A', description: 'Open the file browser to share a project folder.' },
+      { id: 'switch', kind: 'action', label: 'Projects', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.' },
+      { id: 'setting-mode', kind: 'setting', label: 'Approval Mode', category: 'Settings', value: 'ask', defaultValue: 'ask', scope: 'global', description: 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.', actionHint: 'Enter or Left/Right to switch ask / auto' },
+      { id: 'setting-activity', kind: 'setting', label: 'Activity Feed', category: 'Settings', value: 'on', defaultValue: 'on', scope: 'global', description: 'Show tool call lines in the Activity panel.' },
     ];
-    const p = palette.openPalette({ commands: cmds, headerModel: model, title: 'Commands & Settings', input: tt.input, output: tt.output, color: false });
+    const p = palette.openPalette({ commands: cmds, headerModel: model, title: 'Settings', input: tt.input, output: tt.output, color: false });
     await tick();
     tt.input.write('\x1b[B'); await tick();
     tt.input.write('\x1b[B'); await tick();
@@ -141,7 +141,7 @@ for (const cols of [60, 80, 120]) {
     const tt = term(24, cols);
     const io = createTerminalIO({ input: tt.input, output: tt.output, color: false, fullscreen: () => true });
     const items = Array.from({ length: 14 }, (_, i) => ({ label: `project-${String(i).padStart(2, '0')}`, status: i === 0 ? 'dot' : '', meta: `${i === 0 ? 'active \u00b7 ' : ''}D:\\code\\project-${String(i).padStart(2, '0')}` }));
-    const p = io.choose('Switch project', items, { cancellable: true, sub: '14 projects' });
+    const p = io.choose('Projects', items, { cancellable: true, sub: '14 projects' });
     await tick();
     for (let i = 0; i < 3; i++) { tt.input.write('\x1b[B'); await tick(); }
     check('chooser', cols, trimmed(tt.vs));
@@ -155,7 +155,8 @@ for (const cols of [60, 80, 120]) {
     fs.writeFileSync(path.join(root, 'config.toml'), 'mode = "ask"\n');
     const tt = term(24, cols);
     tt.output.tetherFullscreen = true;
-    const p = picker.chooseFolder({ startDir: root, input: tt.input, output: tt.output, color: false, sharedPaths: [path.join(root, 'beta')], platform: 'win32' });
+    const p = picker.chooseFolders({ startDir: root, input: tt.input, output: tt.output, color: false,
+      sharedPaths: [path.join(root, 'beta')], listDrives: () => ['C:\\', 'D:\\'] });
     await tick();
     tt.input.write('j'); await tick();
     const base = path.basename(root);

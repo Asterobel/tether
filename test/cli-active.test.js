@@ -80,15 +80,38 @@ test('wizard: skills are a multi-select that starts empty and stores only the pi
   for (const n of ['one', 'two']) { fs.mkdirSync(path.join(src, n)); fs.writeFileSync(path.join(src, n, 'SKILL.md'), `---\nname: ${n}\ndescription: d ${n}\n---\nx\n`); }
   const file = path.join(tmp(), 'config.json');
   fs.writeFileSync(file, JSON.stringify({ skillSources: [src] }));
-  const picks = [2, 0]; // toggle "two" on, then Done
+  const picks = [3, 0]; // toggle "two" on, then Done
   const labels = [];
-  const io = { say: () => {}, choose: async (t, items) => { labels.push(items.map((i) => i.label)); return picks.shift(); } };
+  const focus = [];
+  const io = { say: () => {}, choose: async (t, items, opts) => { focus.push(opts.initial); labels.push(items.map((i) => i.label)); return picks.shift(); } };
   await chooseSkills({ configFile: file, io });
-  assert.deepStrictEqual(labels[0], ['Done', '[ ] one', '[ ] two']);
-  assert.deepStrictEqual(labels[1], ['Done', '[ ] one', '[x] two']);
+  assert.deepStrictEqual(labels[0], ['Done', 'Select All', '[ ] one', '[ ] two']);
+  assert.deepStrictEqual(labels[1], ['Done', 'Select All', '[ ] one', '[x] two']);
+  assert.deepStrictEqual(focus, [0, 3]);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skills, ['two']);
   const none = path.join(tmp(), 'config.json');
   fs.writeFileSync(none, JSON.stringify({ skillSources: [tmp()] }));
   await chooseSkills({ configFile: none, io: { say: () => {}, choose: async () => { throw new Error('asked'); } } });
   assert.strictEqual(JSON.parse(fs.readFileSync(none, 'utf8')).skills, undefined);
+});
+test('Skills selects the entire list, preserves focus and permits individual exceptions', async t => {
+  const src = tmp();
+  const file = path.join(src, 'config.json');
+  const names = Array.from({ length: 35 }, (_, i) => 'skill-' + String(i).padStart(2, '0'));
+  for (const n of names) {
+    fs.mkdirSync(path.join(src, n));
+    fs.writeFileSync(path.join(src, n, 'SKILL.md'), '---\nname: ' + n + '\ndescription: fixture\n---\ntext');
+  }
+  fs.writeFileSync(file, JSON.stringify({ skillSources: [src] }));
+  const keys = [1, 1, 1, 36, 0], seen = [], focus = [];
+  const io = { say() {}, choose: async (_, items, opts) => {
+    assert.equal(JSON.parse(fs.readFileSync(file)).skills, undefined);
+    seen.push(items[1].label);
+    focus.push(opts.initial);
+    return keys.shift();
+  } };
+  await chooseSkills({ configFile: file, io });
+  assert.deepEqual(seen, ['Select All', 'Clear All', 'Select All', 'Clear All', 'Select All']);
+  assert.deepEqual(focus, [0, 1, 1, 1, 36]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).skills, names.slice(0, -1));
 });

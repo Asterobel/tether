@@ -1,5 +1,14 @@
 #!/usr/bin/env node
 'use strict';
+// Zero-startup fast path for --version / -v: prints installed version and exits 0 with zero side effects
+// (no state migration, no Hub, no tunnel, no sandbox, no onboarding, no update check, no config writes).
+{
+  const early = process.argv.slice(2);
+  if (early.length === 1 && (early[0] === '--version' || early[0] === '-v')) {
+    console.log(require('./package.json').version);
+    process.exit(0);
+  }
+}
 // Must run before anything loads lib/config.js (which fixes the settings folder at load time).
 const movedSettings = require('./lib/migrate').migrateStateDir();
 // tether: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
@@ -11,7 +20,7 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const {
   loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug,
-  readProjectUsage, recordProjectUsage, orderProjectsForList, normalizeT3CodeEnabled, readT3CodeEnabled,
+  readProjectUsage, recordProjectUsage, orderProjectsForList,
   STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
 } = require('./lib/config');
 const { createServer, VERSION, defaultAppName } = require('./lib/server');
@@ -22,7 +31,7 @@ const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { createFullscreen } = require('./lib/fullscreen');
-const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir } = require('./lib/update');
+const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir, inspectInstallation } = require('./lib/update');
 const cmdRules = require('./lib/commands');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
 const { defaultSandbox } = require('./lib/sandbox');
@@ -48,16 +57,14 @@ const HELP = `Tether (${VERSION}): share your project folders with Gemini (web) 
   tether add [folder] [options]   Share a project folder (no folder: pick one)   --name <name> --read-only --description "<text>"
   tether add-workspace [folder]   Share every subfolder of a folder, including ones you create later   [--read-only]
   tether remove <name|folder>     Stop sharing a project or workspace
-  tether status                   Show the running hub, sessions, config and audit paths
+  tether status                   Show the running hub, sessions, install diagnostics, config and audit paths
+  tether doctor                   Run installation, launcher, sandbox and update-recovery diagnostics
+  tether --version, -v            Print the installed version and exit
   tether list                     Show what is shared (sorted by recent use; active sessions at the bottom)
   tether sessions                 Show open tether terminals and their session URLs (same domain, no extra subdomains)
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
   tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                        Supervise a running tether session over loopback (never tunneled)
-  tether t3code [status|enable|disable|doctor]
-                                       Optional T3 Code compatibility (disabled by default; zero Gemini CLI requirement)
-  tether acp [--session <id>]          Run local ACP v1 stdio control for T3 Code (requires T3 Code compatibility enabled)
-  tether mcp-stdio [--session <id>]    Run local stdio MCP bridge for T3 Code Gateway (requires T3 Code compatibility enabled)
   tether skills [list|enable <name>|disable <name>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
@@ -131,8 +138,10 @@ function commands(cmd, args, file) {
       console.log(HELP); return;
     case 'setup': {
       if (process.stdin.isTTY) {
-        const tio = createTerminalIO();
-        return runSetup({ configFile: file, io: tio }).catch((e) => fail(e.message)).finally(() => tio.close());
+        const display = createFullscreen();
+        display.enter();
+        const tio = createTerminalIO({ fullscreen: display.active });
+        return runSetup({ configFile: file, io: tio }).finally(() => { tio.close(); display.leave(); }).catch((e) => fail(e.message));
       }
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
       const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
@@ -245,17 +254,42 @@ function commands(cmd, args, file) {
         }
       })();
     }
-    case 'status': {
+    case 'status':
+    case 'doctor': {
       return (async () => {
         const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
         const sessions = probed && probed.health && Array.isArray(probed.health.sessions) ? probed.health.sessions : [];
+        const diag = inspectInstallation({ root: __dirname });
+        const sb = defaultSandbox();
+        const cfg = readConfigFile(file);
+        const sbInfo = sb.inspect(cfg);
+        const sandboxText = sbInfo.status === 'unavailable'
+          ? c.red(sbInfo.reason)
+          : (sbInfo.status === 'launcher-ready' ? c.green(sbInfo.reason) : sbInfo.reason);
+        let npmVer = '';
+        try {
+          const cp = require('child_process');
+          const r = process.platform === 'win32'
+            ? cp.spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd', '-v'], { encoding: 'utf8', timeout: 2500, windowsHide: true })
+            : cp.spawnSync('npm', ['-v'], { encoding: 'utf8', timeout: 2500, windowsHide: true });
+          if (r && r.status === 0 && r.stdout) npmVer = r.stdout.trim();
+        } catch {}
         const rows = [
+          ['Version', diag.version],
+          ['Install', `${diag.root}${diag.isGitCheckout ? ' (Git checkout)' : ''}`],
+          ['Runtime', `Node ${diag.nodeVersion}${npmVer ? ` ${GLYPHS.sep} npm ${npmVer}` : ''}`],
+          ['Files', diag.filesOk ? c.green('OK') : c.red(`Missing: ${diag.missingFiles.join(', ')}`)],
+          ...(diag.prefix ? [['Launchers', diag.launchersOk ? (diag.launcherWarnings.length ? c.yellow(`OK (${diag.launcherWarnings.length} warning)`) : c.green('OK')) : c.red(`Missing: ${diag.missingLaunchers.join(', ')}`)]] : []),
+          ['Sandbox', sandboxText],
+          ...(diag.pendingRecoveryCount ? [['Recovery', c.yellow(`${diag.pendingRecoveryCount} incomplete update backup(s): ${diag.pendingRecoveryDirs.join(', ')}`)]] : []),
           ['Hub', probed ? `127.0.0.1:${probed.desc.mainPort}  pid ${probed.desc.pid}` : `${GLYPHS.ring} not running`],
           ['Sessions', probed ? sessions.map((x) => x.id).join(', ') || 'none' : ''],
           ['Config', file],
           ['Audit', path.join(STATE_DIR, 'audit.log')],
         ];
         for (const line of kv(rows, { theme: c })) console.log(line);
+        for (const w of diag.launcherWarnings) console.log(c.yellow(`  ! ${w}`));
+        if (cmd === 'doctor' && (!diag.filesOk || !diag.launchersOk)) process.exitCode = 1;
       })();
     }
     case 'supervise': {
@@ -413,71 +447,6 @@ function commands(cmd, args, file) {
       fs.rmSync(path.join(STATE_DIR, 'oauth.json'), { force: true });
       console.log('Every connected app is signed out. Restart tether if it is running; apps must approve again with a new code.');
       return;
-    }
-    case 't3code': {
-      const [sub = 'status'] = args;
-      const t3 = require('./lib/t3code');
-      const ctrl = t3.createT3CodeController({ configFile: file, hubFile: path.join(STATE_DIR, 'hub.json') });
-      if (sub === 'status') {
-        const enabled = ctrl.isEnabled();
-        console.log(`T3 Code compatibility: ${enabled ? c.green('enabled') : c.dim('disabled (default)')}`);
-        return;
-      }
-      if (sub === 'enable') {
-        return ctrl.enable().then(() => {
-          console.log('T3 Code compatibility enabled.');
-        });
-      }
-      if (sub === 'disable') {
-        return ctrl.disable().then((res) => {
-          console.log(`T3 Code compatibility disabled.${res.hubRevoked ? ` Revoked ${res.hubRevoked} active Hub request(s).` : ''}`);
-        });
-      }
-      if (sub === 'doctor') {
-        if (!ctrl.isEnabled()) fail('T3 Code compatibility is disabled. Enable it first with `tether t3code enable` (or press / -> T3 Code compatibility).');
-        const diag = t3.detectEnvironment();
-        console.log(t3.renderT3CodeSetup({ enabled: true, diag, cols: process.stdout.columns || 80 }, c).join('\n'));
-        return;
-      }
-      fail('Usage: tether t3code [status | enable | disable | doctor]');
-      return;
-    }
-    case 'acp': {
-      if (!readT3CodeEnabled(file)) {
-        fail('T3 Code compatibility is disabled. Enable it in Command Palette (/) -> T3 Code compatibility or run `tether t3code enable`.');
-      }
-      const f = takeFlags(args, { '--session': 'value' });
-      const acpLib = require('./lib/acp');
-      return new Promise((resolve) => {
-        const srv = acpLib.createAcpServer({
-          defaultSession: f.session || null,
-          isEnabled: () => readT3CodeEnabled(file),
-        });
-        srv.start();
-        process.stdin.once('end', resolve);
-        process.on('SIGINT', () => { srv.close(); resolve(); });
-        process.on('SIGTERM', () => { srv.close(); resolve(); });
-      });
-    }
-    case 'mcp-stdio': {
-      if (!readT3CodeEnabled(file)) {
-        fail('T3 Code compatibility is disabled. Enable it in Command Palette (/) -> T3 Code compatibility or run `tether t3code enable`.');
-      }
-      const f = takeFlags(args, { '--session': 'value', '--cwd': 'value' });
-      const mcpStdio = require('./lib/mcp-stdio');
-      return new Promise((resolve) => {
-        const srv = mcpStdio.createMcpStdioBridge({
-          configFile: file,
-          stateDir: STATE_DIR,
-          sessionRef: f.session || null,
-          cwd: f.cwd ? cleanPath(f.cwd) : process.cwd(),
-          isEnabled: () => readT3CodeEnabled(file),
-        });
-        srv.start();
-        process.stdin.once('end', resolve);
-        process.on('SIGINT', () => { srv.close(); resolve(); });
-        process.on('SIGTERM', () => { srv.close(); resolve(); });
-      });
     }
     default:
       fail(`Unknown command "${cmd}" (see tether help)`);
@@ -660,9 +629,7 @@ async function runHubDaemon(settings) {
   const hubFile = path.join(STATE_DIR, 'hub.json');
 
   let hub = null;
-  const registry = createRegistry(settings, {
-    onConfig: (cfg) => { if (hub) hub.setT3CodeEnabled(normalizeT3CodeEnabled(cfg && cfg.t3code)); },
-  });
+  const registry = createRegistry(settings);
   let approvalCode = newApprovalCode();
   let publicUrl = settings.tunnel === 'none' ? `http://127.0.0.1:${settings.port}` : settings.publicUrl;
   let tunnelReady = false;
@@ -701,8 +668,6 @@ async function runHubDaemon(settings) {
     getApprovalCode: () => approvalCode,
     getConnections: () => (oauth ? oauth.connections() : []),
     onRotateCode: () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); return approvalCode; },
-    t3codeEnabled: settings.t3code === true,
-    readT3CodeEnabled: () => readT3CodeEnabled(settings.configFile),
   });
 
   const created = createServer({
@@ -722,7 +687,7 @@ async function runHubDaemon(settings) {
       approvalCode = newApprovalCode();
       hub.emitEvent({ type: 'approved', clientName: name || 'App', nextCode: approvalCode });
     },
-    onSignedOut: (name) => hub.emitEvent({ type: 'signed-out', clientName: name || 'App' }),
+    onSignedOut: (name) => hub.emitEvent({ type: 'signed-out', clientName: name || 'App', connections: oauth.connections() }),
     onActive: (name, sid) => hub.emitEvent({ type: 'active', clientName: name || 'App', sessionId: sid || null }),
   });
   server = created.server;
@@ -783,7 +748,7 @@ async function start(argv) {
       const answer = (await io.ask(`Tether (${update.latest}) is available (you have ${update.current}). Update now? [Y/n] `)).trim().toLowerCase();
       io.close();
       if (answer !== 'n' && answer !== 'no') {
-        const res = safeInstallRelease(update.latest, { currentRoot: __dirname, currentVersion: VERSION });
+        const res = await safeInstallRelease(update, { currentRoot: __dirname, currentVersion: VERSION });
         if (res.ok && validateInstallDir(__dirname, update.latest).ok) {
           console.log(c.green(`Updated to ${update.latest}. Starting it${GLYPHS.ellipsis}\n`));
           const r = require('child_process').spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
@@ -819,20 +784,26 @@ async function start(argv) {
     }
   }
 
-  // First run: nothing shared yet, so run the guided setup instead of failing.
+  const fsx = createFullscreen({ onError: (t) => console.log(c.red(t)) });
+  // Keep one alternate screen across setup, Connect and Home.
   if (!settings.only && !resolveProjects(readConfigFile(settings.configFile), settings).projects.length) {
     if (!process.stdin.isTTY) fail('Nothing is shared yet. Run: tether setup');
-    console.log(`${c.bold('Welcome to tether.')} Nothing is shared yet, so let's set it up.`);
-    const io = createTerminalIO();
-    try { await runSetup({ configFile: settings.configFile, io }); } catch (e) { fail(e.message); } finally { io.close(); }
+    fsx.enter();
+    const io = createTerminalIO({ fullscreen: fsx.active });
+    try {
+      if (!await runSetup({ configFile: settings.configFile, io })) { fsx.leave(); return; }
+    } catch (e) { fsx.leave(); fail(e.message); } finally { io.close(); }
+    const startedAt = settings.startedAt;
     try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
+    // On this launch honor the reviewed choice even when setup was started in
+    // another shared folder. Later launches retain ordinary cwd precedence.
+    settings.startedAt = startedAt;
     if (!resolveProjects(readConfigFile(settings.configFile), settings).projects.length) fail('Nothing is shared yet. Run: tether setup');
-    console.log('');
+    if (!fsx.active()) console.log('');
   }
   // Created after setup: the wizard reads keys in raw mode and must have the terminal to itself.
   // On a terminal every hotkey is one keystroke (raw mode); piped stdin keeps the old line-based behaviour.
   // The running session owns the terminal's alternate screen (lib/fullscreen.js); it stays inline when piped or plain.
-  const fsx = createFullscreen({ onError: (t) => console.log(c.red(t)) });
   const io = process.stdin.isTTY ? createTerminalIO({ onExit: () => process.emit('SIGINT'), fullscreen: () => fsx.active() }) : null;
   const rl = io ? null : readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
   // Leaving the alternate screen is the last thing before the process ends: the shell gets its own screen back untouched.
@@ -881,6 +852,11 @@ async function start(argv) {
   // Identical consecutive event lines (ignoring the clock) become one line with a count.
   const evKey = (l) => String(l).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/^\s*\d\d:\d\d:\d\d\s+/, '');
   const pushEvent = (l) => {
+    if (!l.trim()) return;
+    if (!/^\d\d:\d\d:\d\d  /.test(require('./lib/ui').plain(l))) {
+      if (notifier) notifier.show(stripControl(l), { kind: 'info' });
+      return;
+    }
     const k = evKey(l);
     if (k.trim() && home.events.length && k === home.dupKey) { home.dupN++; home.events[home.events.length - 1] = `${l}${c.dim(` ${GLYPHS.times}${home.dupN}`)}`; return; }
     home.dupKey = k; home.dupN = 1; home.events.push(l);
@@ -950,7 +926,7 @@ async function start(argv) {
   console.log = (...a) => { activity.flush(); if (holding) held.push(`${a.join(' ')}\n`); else { track(`${a.join(' ')}\n`); if (!(fsx.active() && home.live)) rawLog(...a); } };
   const say = (lines) => { for (const l of lines) console.log(l); };
   const note = (glyph, text) => { const l = screen.statusLine(glyph, text); console.log(io && !fsx.active() ? fit(l, cols()) : l); };
-  if (io && fsx.enter()) {
+  if (io && (fsx.active() || fsx.enter())) {
     home.live = true; // the home frame owns the screen from the first line
     // After a resize (screen already cleared): the approval prompt prints again, or home lays out at the new size.
     fsx.setRedraw(() => {
@@ -1007,6 +983,8 @@ async function start(argv) {
   let started = false;
   let onActiveChanged = () => {};
   let linked = false; // an app approved or connected during this run
+  let pendingConnect;
+  let tunnelStarting = false;
   let conn = () => ({ url: '', dedicatedUrl: '', code: '', known: [], first: true }); // set per run mode
   let canRotate = () => true; // a hub from an older tether has no new-code route: the key is hidden there
   let rotateCode = async () => {}; // set per run mode: standalone rotates here, a worker asks the hub
@@ -1027,8 +1005,8 @@ async function start(argv) {
     const warnings = cur.errors.map((e) => `skipped ${e}`);
     if (!active && cur.projects.length) warnings.push('no active project: tether use <name>');
     const knownConns = snap && snap.connections.length ? snap.connections : (cn.known || []);
-    const connected = (snap && snap.connected) || linked || !cn.first || !banner.needsFullSteps(knownConns);
-    const lastActive = (snap && snap.lastActive) || (knownConns.length ? banner.ago(banner.newest(knownConns)) : '');
+    const connected = (snap && snap.connected) || linked || !banner.needsFullSteps(knownConns);
+    const lastActive = (snap && snap.lastActive) || (knownConns.length ? require('./lib/format').formatRelativeAge(banner.newest(knownConns)) : '');
     const enabledSkills = Array.isArray(live.skills) ? live.skills.length : (Array.isArray(settings.skills) ? settings.skills.length : 0);
     return {
       version: VERSION, sessionId,
@@ -1036,16 +1014,15 @@ async function start(argv) {
       others: cur.projects.length - (active ? 1 : 0),
       modeText: screen.modeValue(active, { mode: live.mode || 'ask', sandboxActive: sb.active(liveSandbox), sandboxSupported: sb.supported() }),
       paused: !!ps.paused, pausedNote: ps.ownerReason || ps.supervisorReason || '',
-      phase: snap ? snap.phase : (ps.paused ? 'paused' : (connected ? 'ready' : 'disconnected')),
+      phase: tunnelStarting ? 'starting' : snap ? snap.phase : (ps.paused ? 'paused' : (connected ? 'ready' : 'disconnected')),
       activeCount: snap ? snap.activeCount : 0,
       currentTool: snap ? snap.currentTool : '',
-      connected,
+      connected: !tunnelStarting && connected,
       connections: knownConns,
       tunnel: settings.tunnel,
       skillsCount: enabledSkills,
-      t3codeEnabled: normalizeT3CodeEnabled(live.t3code),
       updateAvailable: availableUpdate ? availableUpdate.latest : '',
-      url: cn.url, code: cn.code, lastActive,
+      url: cn.url, code: cn.code, lastActive, activityEnabled: live.activity !== false,
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive, cols: cols(),
     };
   };
@@ -1068,7 +1045,18 @@ async function start(argv) {
     const p = screen.renderHeaderParts(currentModel(), c);
     return { top: p.top, footer: [p.hint] };
   };
+  const showTunnelProgress = () => {
+    const text = 'Starting ' + require('./lib/format').formatTunnel(settings.tunnel) + ' tunnel' + GLYPHS.ellipsis;
+    if (!fsx.active()) return rawLog(text);
+    tunnelStarting = true;
+    home.ready = true;
+    notify(text, { kind: 'info', ttlMs: Infinity });
+  };
   const printHeader = () => {
+    if (tunnelStarting) {
+      tunnelStarting = false;
+      notify('Tunnel established.', { kind: 'ok' });
+    }
     if (fsx.active()) { home.ready = true; home.parts = headerParts(); paintHome(); return; }
     const lines = headerLines();
     home.live = false;
@@ -1118,7 +1106,6 @@ async function start(argv) {
   };
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
-    t3codeEnabled: readT3CodeEnabled(settings.configFile),
     cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null,
   });
   const connectModel = () => {
@@ -1147,12 +1134,24 @@ async function start(argv) {
   const addFolder = () => withOverlay('picker', async () => {
     const cfg = readConfigFile(settings.configFile);
     const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
-    const picked = await chooseFolder({ title: 'Add folder', sharedPaths, validate: folderProblem, headerModel: fsx.active() ? currentModel : null, io });
-    if (!picked) return;
+    const { chooseFolders } = require('./lib/picker');
+    const { reviewFolders, applyFolders } = require('./lib/projects');
+    const draft = {};
+    const cache = new Map();
     try {
-      const msg = addProject(settings.configFile, picked, {});
-      note(c.green(GLYPHS.ok), msg);
-      notify(msg, { kind: 'ok' });
+      for (;;) {
+        const folders = await chooseFolders({ io, sharedPaths, draft, iconStyle: cfg.iconStyle });
+        if (!folders) return false;
+        const review = await reviewFolders({ io, folders, setup: false, iconStyle: cfg.iconStyle, cache });
+        if (!review) continue;
+        if (review === 'cancel') return false;
+        editConfig(settings.configFile, live => {
+          if (!require('node:util').isDeepStrictEqual(live, cfg)) throw new Error('Configuration changed. Reopen Add Folders.');
+          applyFolders(live, review);
+        });
+        notify('Folders shared', { kind: 'ok' });
+        return true;
+      }
     } catch (e) {
       note(c.yellow(GLYPHS.err), e.message);
       notify(e.message, { kind: 'error' });
@@ -1161,61 +1160,70 @@ async function start(argv) {
   const switchProject = () => withOverlay('switch', async () => {
     const projects = registry.current().projects;
     if (!projects.length) return;
-    const items = projects.map((p) => ({ label: p.name, status: p.inactive ? '' : 'dot', meta: `${p.inactive ? '' : `active ${GLYPHS.sep} `}${p.path}` }));
-    const i = await io.choose('Switch project', items, {
-      initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true, collapse: false,
-      sub: `${projects.length} project${projects.length === 1 ? '' : 's'}`,
-      headerModel: fsx.active() ? currentModel : null,
-    });
-    if (i < 0) return;
     try {
-      const name = setActive(settings.configFile, projects[i].name);
+      const { chooseProject } = require('./lib/projects');
+      const cfg = readConfigFile(settings.configFile);
+      const picked = await chooseProject({ io, projects, iconStyle: cfg.iconStyle });
+      if (!picked || picked === 'cancel') return false;
+      const name = setActive(settings.configFile, picked.name, picked.path);
       notify(`Switched active project to ${name}`, { kind: 'ok' });
+      return true;
     } catch (e) {
       note(c.yellow(GLYPHS.err), e.message);
       notify(e.message, { kind: 'error' });
     }
   });
-  const showConnect = async () => {
-    const draw = () => (fsx.active() ? screen.renderConnect(connectModel(), c) : flow(screen.renderConnect(connectModel(), c)));
-    if (!io) { say(draw()); return false; }
-    let back = false;
-    let rotating = false;
-    await withOverlay('connect', () => io.showOverlay(draw, {
-      closeKeys: ['escape', 'enter'],
-      onKey: async (str, key = {}) => {
-        if (key.name === 'escape') back = true;
-        // One attempt at a time: key repeat while a request is in flight does nothing.
-        if (!key.ctrl && !key.meta && String(str).toLowerCase() === 'r' && connectModel().canRotate && !rotating) {
-          rotating = true;
-          try { await rotateCode(); return draw(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); } finally { rotating = false; }
-        }
-        return null;
-      },
-    }));
-    return back;
-  };
-  let t3codeCtrl = null;
-  const getT3Code = () => {
-    const t3 = require('./lib/t3code');
-    if (!t3codeCtrl) t3codeCtrl = t3.createT3CodeController({ configFile: settings.configFile, hubFile, audit });
-    return { t3, ctrl: t3codeCtrl };
-  };
-  const showT3Code = async () => {
-    if (!readT3CodeEnabled(settings.configFile)) return false;
-    const { t3 } = getT3Code();
-    const diag = t3.detectEnvironment();
+  const showConnect = async (setup = false) => {
+    let displayed;
     const draw = () => {
-      const lines = t3.renderT3CodeSetup({ enabled: true, sessionId, diag, cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null }, c);
+      const model = connectModel();
+      displayed = model.code;
+      const lines = screen.renderConnect({ ...model, setup }, c);
       return fsx.active() ? lines : flow(lines);
     };
     if (!io) { say(draw()); return false; }
-    let back = false;
-    await withOverlay('t3code', () => io.showOverlay(draw, {
-      closeKeys: ['escape', 'enter'],
-      onKey: (str, key = {}) => { if (key.name === 'escape') back = true; },
-    }));
-    return back;
+    const waiting = !connectModel().connected;
+    const attempt = new AbortController();
+    let rotating;
+    let quit = false;
+    if (waiting) pendingConnect = attempt;
+    try {
+      await withOverlay('connect', async () => {
+        await io.showOverlay(draw, {
+          signal: attempt.signal, explicit: true,
+          closeKeys: ['escape', ...(setup ? ['q'] : []), ...(waiting ? [] : ['enter', 'return'])],
+          onKey: async (str, key = {}) => {
+            if (key.ctrl || key.meta) return;
+            if (setup && key.name === 'q') quit = true;
+            if (str.toLowerCase() !== 'r' || rotating || !connectModel().canRotate) return;
+            rotating = rotateCode(displayed);
+            try {
+              await rotating;
+              if (!attempt.signal.aborted) return draw();
+            } catch { notify('Code refresh failed', { kind: 'error' }); }
+            finally { rotating = null; }
+          },
+        });
+        const exitingCode = displayed;
+        if (!attempt.signal.aborted && waiting && canRotate()) {
+          attempt.abort();
+          if (rotating) await rotating.catch(() => {});
+          if (!linked) {
+            try { await rotateCode(exitingCode); }
+            catch { notify('Could not invalidate code. Stop the session.', { kind: 'error' }); }
+          }
+        }
+      });
+    } finally {
+      if (pendingConnect === attempt) pendingConnect = undefined;
+    }
+    if (quit && !linked) process.emit('SIGINT');
+    return waiting && linked;
+  };
+  const showInitialConnect = () => {
+    if ((!io || settings.tunnel !== 'none') && !holding && !asking && !currentModel().connected) {
+      showConnect(true).catch(() => notify('Could not open Connect', { kind: 'error' }));
+    }
   };
   const runManualUpdateCheck = async () => {
     notify('Checking for updates...', { kind: 'info', ttlMs: 3000 });
@@ -1260,7 +1268,7 @@ async function start(argv) {
     try {
       closeInput();
       console.log(c.dim(`\n  Installing Tether (${target})${GLYPHS.ellipsis}`));
-      const res = safeInstallRelease(target, { currentRoot: __dirname, currentVersion: VERSION });
+      const res = await safeInstallRelease(availableUpdate, { currentRoot: __dirname, currentVersion: VERSION });
       if (res.ok) {
         console.log(c.green(`Updated to ${target}. Restart tether to use the new version.`));
         process.exit(0);
@@ -1280,7 +1288,6 @@ async function start(argv) {
   };
   const buildPaletteCommands = () => {
     const m = currentModel();
-    const cm = connectModel();
     const live = readConfigFile(settings.configFile);
     const sb = defaultSandbox();
     const curMode = live.mode || settings.mode || 'ask';
@@ -1288,7 +1295,6 @@ async function start(argv) {
     const curActivity = live.activity !== undefined ? live.activity !== false : settings.activity !== false;
     const curAutoTasks = live.autoTasks !== undefined ? live.autoTasks !== false : settings.autoTasks !== false;
     const curUpdateCheck = live.updateCheck !== undefined ? live.updateCheck !== false : settings.updateCheck !== false;
-    const t3Enabled = normalizeT3CodeEnabled(live.t3code);
 
     const saveSetting = (key, value, labelText) => {
       editConfig(settings.configFile, (cfg) => { cfg[key] = value; });
@@ -1300,39 +1306,49 @@ async function start(argv) {
     };
 
     return [
-      { id: 'add', kind: 'action', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder.', keywords: ['project', 'folder', 'browse', 'file', 'share'] },
-      { id: 'switch', kind: 'action', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.', keywords: ['use', 'active', 'project'] },
-      { id: 'connect', kind: 'action', label: 'Connect an app', category: 'Apps', shortcut: 'h > c', description: 'Show the MCP connection URL and approval code.', keywords: ['gemini', 'mcp', 'oauth', 'url', 'code'] },
-      ...(cm.canRotate ? [{ id: 'rotate', kind: 'action', label: 'Refresh approval code', category: 'Apps', shortcut: 'r', description: 'Generate a new one-time OAuth approval code.', keywords: ['rotate', 'new code'] }] : []),
+      { id: 'add', kind: 'action', label: 'Add Folders', category: 'Projects', shortcut: 'H > A', description: 'Open the file browser to share a project folder.', keywords: ['project', 'folder', 'browse', 'file', 'share'] },
+      { id: 'switch', kind: 'action', label: 'Projects', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.', keywords: ['use', 'active', 'project'] },
+      { id: 'connect', kind: 'action', label: 'Connect an App', category: 'Apps', shortcut: 'H > C', description: 'Show the MCP connection URL and approval code.', keywords: ['gemini', 'mcp', 'oauth', 'url', 'code'] },
       ...(supervisorEnabled
         ? [m.paused
-          ? { id: 'resume', kind: 'action', label: 'Resume session', category: 'Supervisor', shortcut: 'r', description: 'Resume owner pause so tools can run again.', keywords: ['unpause', 'supervisor'] }
-          : { id: 'pause', kind: 'action', label: 'Pause session', category: 'Supervisor', shortcut: 'p', description: 'Pause tool execution immediately.', keywords: ['stop', 'supervisor'] }]
+          ? { id: 'resume', kind: 'action', label: 'Resume Session', category: 'Supervisor', shortcut: 'r', description: 'Resume owner pause so tools can run again.', keywords: ['unpause', 'supervisor'] }
+          : { id: 'pause', kind: 'action', label: 'Pause Session', category: 'Supervisor', shortcut: 'p', description: 'Pause tool execution immediately.', keywords: ['stop', 'supervisor'] }]
         : []),
-      ...(t3Enabled ? [{ id: 't3code-setup', kind: 'action', label: 'T3 Code setup & diagnostics', category: 'Integrations', shortcut: 'h > t', description: 'View T3 Code MCP Gateway / ACP setup and detected local tools.', keywords: ['t3', 't3code', 'acp', 'mcp', 'doctor', 'diagnostics'] }] : []),
       {
-        id: 'setting-mode', kind: 'setting', label: 'Approval mode', category: 'Settings',
+        id: 'setting-mode', kind: 'setting', label: 'Approval Mode', category: 'Settings',
         value: curMode, valueTone: curMode === 'auto' ? 'accent' : 'dim', defaultValue: 'ask', scope: 'global',
         actionHint: 'Enter or Left/Right to switch ask / auto',
         description: 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.',
         keywords: ['settings', 'preferences', 'mode', 'ask', 'auto', 'approvals'],
-        onToggle: () => {
+        onToggle: async () => {
           const next = curMode === 'auto' ? 'ask' : 'auto';
+          if (next === 'auto') {
+            const choice = await io.choose('Allow Commands Without Confirmation?', [
+              { label: 'Cancel' }, { label: 'Enable Auto Approval' },
+            ], { cancellable: true, confirmation: true });
+            if (choice !== 1) return;
+          }
           return saveSetting('mode', next, `Approval mode set to ${next}`);
         },
       },
       ...(sb.supported() || curSandbox === 'off' ? [{
-        id: 'setting-sandbox', kind: 'setting', label: 'Windows sandbox', category: 'Settings',
+        id: 'setting-sandbox', kind: 'setting', label: 'Windows Sandbox', category: 'Settings',
         value: curSandbox === 'off' ? 'off' : 'on', valueTone: curSandbox === 'off' ? 'warning' : 'success', defaultValue: 'auto (on)', scope: 'global',
         description: 'Run commands inside the Windows capability-SID sandbox (writes restricted to active project).',
         keywords: ['settings', 'preferences', 'sandbox', 'windows', 'security'],
-        onToggle: () => {
+        onToggle: async () => {
           const next = curSandbox === 'off' ? 'auto' : 'off';
+          if (next === 'off') {
+            const choice = await io.choose('Disable Windows Sandbox?', [
+              { label: 'Cancel' }, { label: 'Disable Sandbox' },
+            ], { cancellable: true, confirmation: true });
+            if (choice !== 1) return;
+          }
           return saveSetting('sandbox', next, `Windows sandbox set to ${next === 'off' ? 'off' : 'on'}`);
         },
       }] : []),
       {
-        id: 'setting-activity', kind: 'setting', label: 'Activity feed', category: 'Settings',
+        id: 'setting-activity', kind: 'setting', label: 'Activity Feed', category: 'Settings',
         value: curActivity ? 'on' : 'off', valueTone: curActivity ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
         description: 'Show tool call lines in the Activity panel (internal session activity tracking stays on).',
         keywords: ['settings', 'preferences', 'activity', 'feed', 'logs'],
@@ -1342,7 +1358,7 @@ async function start(argv) {
         },
       },
       {
-        id: 'setting-autotasks', kind: 'setting', label: 'Auto-detect tasks', category: 'Settings',
+        id: 'setting-autotasks', kind: 'setting', label: 'Auto-Detect Tasks', category: 'Settings',
         value: curAutoTasks ? 'on' : 'off', valueTone: curAutoTasks ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
         description: 'Detect build and test tasks from package.json, Maven, Gradle, Cargo, Go, .NET, pytest, and Make.',
         keywords: ['settings', 'preferences', 'tasks', 'detect', 'build'],
@@ -1352,29 +1368,7 @@ async function start(argv) {
         },
       },
       {
-        id: 'setting-t3code', kind: 'setting', label: 'T3 Code compatibility', category: 'Integrations',
-        value: t3Enabled ? 'on' : 'off', valueTone: t3Enabled ? 'success' : 'dim', defaultValue: 'off', scope: 'global',
-        description: 'Enable optional T3 Code integration (local MCP Gateway & ACP control). Disabled by default with zero overhead.',
-        keywords: ['settings', 'preferences', 't3', 't3code', 'compatibility', 'toggle', 'mcp', 'acp'],
-        onToggle: async () => {
-          // Strictly lazy-loaded: lib/t3code.js is only imported when the owner actively toggles this setting.
-          const { ctrl } = getT3Code();
-          if (ctrl.isEnabled()) {
-            const res = await ctrl.disable();
-            refreshHome();
-            const msg = `T3 Code compatibility disabled${res.hubRevoked ? ` (${res.hubRevoked} revoked)` : ''}`;
-            notify(msg, { kind: 'ok' });
-            return msg;
-          }
-          await ctrl.enable();
-          refreshHome();
-          const msg = 'T3 Code compatibility enabled';
-          notify(msg, { kind: 'ok' });
-          return msg;
-        },
-      },
-      {
-        id: 'setting-updatecheck', kind: 'setting', label: 'Automatic update checks', category: 'Settings',
+        id: 'setting-updatecheck', kind: 'setting', label: 'Automatic Update Checks', category: 'Settings',
         value: curUpdateCheck ? 'on' : 'off', valueTone: curUpdateCheck ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
         description: 'Check for newer Tether release tags on startup (skipped for git checkouts).',
         keywords: ['settings', 'preferences', 'update', 'releases', 'startup'],
@@ -1383,32 +1377,42 @@ async function start(argv) {
           return saveSetting('updateCheck', next, `Automatic update checks turned ${next ? 'on' : 'off'}`);
         },
       },
+      {
+        id: 'setting-icons', kind: 'setting', label: 'Icon Style',
+        description: 'Nerd Font requires a compatible terminal font.',
+        value: require('./lib/format').formatIconStyle(live.iconStyle), defaultValue: 'Standard', scope: 'global',
+        onToggle: (direction) => {
+          const styles = ['standard', 'nerd', 'ascii'];
+          const current = Math.max(0, styles.indexOf(live.iconStyle));
+          return saveSetting('iconStyle', styles[(current + direction + styles.length) % styles.length], 'Icon style saved.');
+        },
+      },
       ...(availableUpdate ? [{
         id: 'install-update', kind: 'action', label: `Install update v${availableUpdate.latest}`, category: 'Updates', shortcut: '',
         description: `Upgrade from v${VERSION} to v${availableUpdate.latest} after confirmation. Finish active requests first.`,
         keywords: ['update', 'upgrade', 'release', 'version'],
       }] : []),
-      { id: 'check-updates', kind: 'action', label: 'Check for updates', category: 'Updates', shortcut: '', description: 'Check GitHub tags for a newer Tether release.', keywords: ['update', 'upgrade', 'version', 'release'] },
-      { id: 'help', kind: 'action', label: 'Help & session info', category: 'Help', shortcut: 'h', description: 'View keyboard shortcuts, hub/supervisor ports, and file paths.', keywords: ['keys', 'paths', 'config', 'audit'] },
-      { id: 'quit', kind: 'action', label: 'Quit tether', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly.', keywords: ['exit', 'stop'] },
+      { id: 'check-updates', kind: 'action', label: 'Check for Updates', category: 'Updates', shortcut: '', description: 'Check published GitHub releases for a newer Tether release.', keywords: ['update', 'upgrade', 'version', 'release'] },
+      { id: 'help', kind: 'action', label: 'Help', category: 'Help', shortcut: 'h', description: 'View keyboard shortcuts, hub/supervisor ports, and file paths.', keywords: ['keys', 'paths', 'config', 'audit'] },
+      { id: 'quit', kind: 'action', label: 'Quit', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly.', keywords: ['exit', 'stop'] },
     ];
   };
-  const showPalette = async () => {
+  const showPalette = async (state = {}) => {
     if (!io) return;
     const picked = await withOverlay('palette', () => openPalette({
       getCommands: buildPaletteCommands,
       headerModel: fsx.active() ? currentModel : null,
-      title: 'Commands & Settings',
+      title: 'Settings', state,
       io,
     }));
     if (!picked) return;
-    if (picked.id === 'add') return addFolder();
-    if (picked.id === 'switch') return switchProject();
-    if (picked.id === 'connect') return showConnect();
-    if (picked.id === 'rotate') { try { await rotateCode(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); notify(`Code refresh failed: ${e.message}`, { kind: 'error' }); } return; }
+    if (['add', 'switch', 'connect'].includes(picked.id)) {
+      const completed = await ({ add: addFolder, switch: switchProject, connect: showConnect })[picked.id]();
+      if (!completed) return showPalette(state);
+      return;
+    }
     if (picked.id === 'pause') return onAction({ action: 'pause', reason: '' });
     if (picked.id === 'resume') return onAction({ action: 'resume' });
-    if (picked.id === 't3code-setup') return showT3Code();
     if (picked.id === 'install-update') return runGuidedUpdate();
     if (picked.id === 'check-updates') return runManualUpdateCheck();
     if (picked.id === 'help') return showHelp();
@@ -1419,23 +1423,19 @@ async function start(argv) {
     if (!io) { say(lines()); return; }
     for (;;) {
       let next = null;
-      const t3Enabled = readT3CodeEnabled(settings.configFile);
       await withOverlay('help', () => io.showOverlay(lines, {
-        closeKeys: ['escape', 'enter', 'q', 'h', 'c', 'a', ...(t3Enabled ? ['t'] : []), '/', ':', 'ctrl+p', 'ctrl+k'],
+        closeKeys: ['escape', 'enter', 'q', 'h', 'c', 'a', '/'],
         onKey: (str, key = {}) => {
           const k = (key.ctrl && key.name ? `ctrl+${key.name}` : (key.name || str || '')).toLowerCase();
           if (k === 'c') next = 'connect';
           else if (k === 'a') next = 'add';
-          else if (k === 't' && t3Enabled) next = 't3code';
-          else if (k === '/' || k === ':' || k === 'ctrl+p' || k === 'ctrl+k') next = 'palette';
+          else if (k === '/') next = 'palette';
         },
       }));
       if (!next) break;
       if (next === 'add') { await addFolder(); break; }
       if (next === 'palette') { await showPalette(); break; }
-      if (next === 't3code') { const goBack = await showT3Code(); if (!goBack) break; continue; }
-      const goBack = await showConnect();
-      if (!goBack) break;
+      if (await showConnect()) break;
     }
   };
   const onAction = ({ action, reason }) => {
@@ -1648,7 +1648,11 @@ async function start(argv) {
     const hubCaps = Array.isArray(curHub.health && curHub.health.capabilities) ? curHub.health.capabilities : [];
     canRotate = () => hubCaps.includes('rotate-code');
     // The hub owns the code: ask it for a new one; the answer (and the hub's event) update this copy.
-    rotateCode = async () => { hubState.approvalCode = await hubLib.rotateApprovalCode(curHub.desc); refreshHome(); };
+    rotateCode = async expected => {
+      const replacement = await hubLib.rotateApprovalCode(curHub.desc, expected);
+      if (replacement && (!expected || hubState.approvalCode === expected)) hubState.approvalCode = replacement;
+      refreshHome();
+    };
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
     if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'Chat URL' : 'Dedicated', reg.sessionUrl]];
 
@@ -1662,11 +1666,12 @@ async function start(argv) {
       if (bannerShown) return;
       bannerShown = true;
       printHeader();
+      showInitialConnect();
     };
 
     if (!canRotate()) note(c.yellow(GLYPHS.err), 'the hub is from an older tether; quit every tether window and start again to update it');
     if (hubState.ready) printReady();
-    else if (settings.tunnel !== 'none') console.log(c.dim(`  Starting the ${settings.tunnel} tunnel${GLYPHS.ellipsis}`));
+    else if (settings.tunnel !== 'none') showTunnelProgress();
 
     let stopping = false;
     let tunnelExited = false;
@@ -1695,24 +1700,28 @@ async function start(argv) {
           } else if (ev.type === 'approved') {
             if (ev.nextCode) hubState.approvalCode = ev.nextCode;
             linked = true;
+            pendingConnect?.abort();
             sessionState.touchActivity({ clientName: stripControl(ev.clientName || 'App') });
             note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved`);
             notify(`${stripControl(ev.clientName || 'App')} connected`, { kind: 'ok' });
             refreshHome();
           } else if (ev.type === 'code-rotated') {
             if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
-            note(c.green(GLYPHS.ok), 'code refreshed');
-            notify('Approval code refreshed', { kind: 'ok' });
             refreshHome();
           } else if (ev.type === 'active') {
             linked = true;
             sessionState.touchActivity({ clientName: stripControl(ev.clientName || 'App') });
             note(c.green(GLYPHS.dot), `${stripControl(ev.clientName || 'App')} connected`);
           } else if (ev.type === 'signed-out') {
+            if (Array.isArray(ev.connections)) {
+              hubState.connections = ev.connections;
+              linked = !banner.needsFullSteps(ev.connections);
+              sessionState.syncConnections(ev.connections, { isConnected: linked });
+            }
             note(c.yellow(GLYPHS.ring), `${stripControl(ev.clientName || 'App')} signed out`);
             notify(`${stripControl(ev.clientName || 'App')} signed out`, { kind: 'warn' });
           } else if (ev.type === 'tunnel-info' && ev.text) {
-            console.log(c.yellow(`  ${stripControl(ev.text)}`));
+            if (!tunnelStarting) notify(stripControl(ev.text), { kind: 'info' });
           } else if (ev.type === 'tunnel-exit') {
             tunnelExited = true;
             console.error(c.red(`${ev.message || 'Tunnel stopped.'} Nothing is shared any more; restart tether.`));
@@ -1758,7 +1767,6 @@ async function start(argv) {
       console.log(c.dim(`\n  Stopping session "${sessionId}"${GLYPHS.ellipsis}`));
       if (sessionState) sessionState.close();
       if (notifier) notifier.close();
-      if (t3codeCtrl) t3codeCtrl.dispose();
       if (eventSub) eventSub.close();
       await hubLib.unregisterFromHub(curHub.desc, sessionId);
       await supervisor.close();
@@ -1787,12 +1795,15 @@ async function start(argv) {
     onApproved: (name) => {
       approvalCode = newApprovalCode();
       linked = true;
+      pendingConnect?.abort();
       sessionState.touchActivity({ clientName: stripControl(name || 'App') });
       note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved`);
       notify(`${stripControl(name || 'App')} connected`, { kind: 'ok' });
       refreshHome();
     },
     onSignedOut: (name) => {
+      linked = !banner.needsFullSteps(oauth.connections());
+      sessionState.syncConnections(oauth.connections(), { isConnected: linked });
       note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`);
       notify(`${stripControl(name)} signed out`, { kind: 'warn' });
     },
@@ -1826,13 +1837,19 @@ async function start(argv) {
   if (!settings.only) registry.watch();
 
   conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, dedicatedUrl: '', code: approvalCode, known: oauth.connections(), first: true });
-  rotateCode = async () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); note(c.green(GLYPHS.ok), 'code refreshed'); notify('Approval code refreshed', { kind: 'ok' }); refreshHome(); };
+  rotateCode = async expected => {
+    if (expected && expected !== approvalCode) return;
+    approvalCode = newApprovalCode();
+    audit({ kind: 'auth', what: 'code refreshed' });
+    refreshHome();
+  };
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
     sessionState.syncConnections(oauth.connections(), { isConnected: !banner.needsFullSteps(oauth.connections()) });
     if (hub) hub.writeDescriptor();
     printHeader();
+    showInitialConnect();
   }
 
   let tunnel = null;
@@ -1843,7 +1860,6 @@ async function start(argv) {
     console.log(c.dim(`\n  Stopping${GLYPHS.ellipsis}`));
     if (sessionState) sessionState.close();
     if (notifier) notifier.close();
-    if (t3codeCtrl) t3codeCtrl.dispose();
     if (oauth) { try { oauth.flush(); } catch {} }
     if (tunnel) tunnel.stop();
     registry.stop();
@@ -1857,11 +1873,11 @@ async function start(argv) {
   process.on('SIGTERM', () => shutdown(0));
 
   if (settings.tunnel === 'none') { ready(publicUrl); return; }
-  console.log(c.dim(`  Starting the ${settings.tunnel} tunnel${GLYPHS.ellipsis}`));
+  showTunnelProgress();
   try {
     tunnel = await startTunnel(settings, {
       onReady: ready,
-      onInfo: (t) => console.log(c.yellow(t)),
+      onInfo: (t) => { if (!tunnelStarting) notify(stripControl(t), { kind: 'info' }); },
       onExit: (m) => { console.error(c.red(`${m} Nothing is shared any more; restart tether.`)); shutdown(1); },
       audit,
     });

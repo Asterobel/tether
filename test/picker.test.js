@@ -8,15 +8,22 @@ const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const picker = require('../lib/picker');
 const { plain } = require('../lib/ui');
+const { VScreen } = require('./helpers/vscreen');
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
-function fake() {
+function fake(cols = 60, rows = 30, fullscreen = false) {
   const input = new PassThrough();
   const output = new PassThrough();
+  const vs = new VScreen({ rows, columns: cols });
   let text = '';
-  output.on('data', (d) => { text += d; });
-  output.columns = 60; output.rows = 30;
-  return { input, output, text: () => plain(text) };
+  output.on('data', (d) => {
+    const s = d.toString();
+    text += s;
+    vs.write(s);
+  });
+  output.columns = cols; output.rows = rows;
+  output.tetherFullscreen = fullscreen;
+  return { input, output, vs, text: () => (fullscreen ? vs.visible().join('\n') : plain(text)) };
 }
 
 test('filterEntries: case-insensitive substring, the current-folder row always stays', () => {
@@ -62,16 +69,94 @@ test('listSubdirs hides dotfolders, node_modules and files, sorted', () => {
   assert.deepStrictEqual(picker.listSubdirs(tree()).dirs.map((d) => d.name), ['alpha', 'beta', 'gamma']);
 });
 
+test('browser: provisional selection survives Back, search paste cannot submit, Continue takes two Tabs', async () => {
+  const root = tree(), draft = {};
+  const t = fake(90, 18, true);
+  const open = () => picker.chooseFolders({ ...t, draft, startDir: root, setup: true, color: false });
+  const press = async (s) => { t.input.write(s); await tick(); };
+  let p = open();
+  await press('j'); await press('\r'); await press('j'); await press(' ');
+  const chosen = ['alpha', 'beta'].map(n => path.join(root, n));
+  assert.deepStrictEqual(draft.selected, chosen);
+  await press('\x1b[200~q\t\t\r\x1b[201~');
+  await press('/'); await press('\x1b[200~q\r\x1b[201~');
+  assert.match(t.text(), /Search[\s\S]*q/);
+  await press('\x1b'); await new Promise(r => setTimeout(r, 80));
+  await press('\t'); assert.match(t.text(), /Enter Remove/);
+  await press('\t'); assert.match(t.text(), /Enter Continue/);
+  await press('\r'); assert.deepStrictEqual(await p, chosen);
+  p = open();
+  assert.match(t.text(), /Selection \(2\)/);
+  await press('\t'); await press('\r');
+  assert.deepStrictEqual(draft.selected, chosen.slice(1));
+  assert.ok(fs.existsSync(chosen[0]));
+  await press('q'); assert.strictEqual(await p, null);
+});
+
+test('browser: remembers locations across drives, blocks whole mounts and rechecks Continue', async () => {
+  const a = tree(), b = tree(), draft = {};
+  const t = fake(100, 18, true);
+  const press = async (...keys) => { for (const s of keys) { t.input.write(s); await tick(); } };
+  const p = picker.chooseFolders({ ...t, draft, startDir: a, listDrives: () => [a, b], color: false });
+  await press('\r');
+  assert.deepStrictEqual(draft.selected, []);
+  await press('j', '\x1b[C', '\r', '\t', '\t', '\t');
+  assert.match(t.text(), /Tab Browser/);
+  await press('\x1b[C', '\r', 'j', '\r');
+  assert.deepStrictEqual(draft.selected, [path.join(a, 'alpha'), path.join(b, 'alpha')]);
+  await press('\t', '\t', '\t', '\x1b[D', '\r');
+  assert.match(t.text(), /alpha \(0\)/);
+  fs.rmdirSync(path.join(b, 'alpha'));
+  await press('\t', '\t', '\r');
+  assert.match(t.text(), /not found/);
+  await press('q');
+  assert.strictEqual(await p, null);
+});
+
+test('browser: mouse clicks only toggle the indicator, double-click opens, right-click cannot continue', async () => {
+  const root = tree(), draft = {};
+  const t = fake(100, 18, true);
+  const click = async (col, row, button = 0) => {
+    t.input.write('\x1b[<' + button + ';' + col + ';' + row + 'M');
+    await tick();
+  };
+  const p = picker.chooseFolders({ ...t, draft, startDir: root, color: false });
+  await click(3, 7);
+  assert.deepStrictEqual(draft.selected, [path.join(root, 'alpha')]);
+  await click(12, 8); await click(12, 8);
+  assert.match(t.text(), /beta \(0\)/);
+  await click(96, 14, 2); await click(3, 6);
+  assert.strictEqual(draft.selected.length, 2);
+  await click(96, 14);
+  assert.deepStrictEqual(await p, draft.selected);
+});
+
+test('browser: responsive setup keeps cancellation visible in every focus region', async () => {
+  const root = tree();
+  for (const [cols, rows] of [[30, 7], [40, 10], [60, 24], [90, 8], [120, 18], [160, 40]]) {
+    const t = fake(cols, rows, true);
+    const draft = { selected: [path.join(root, 'alpha')] };
+    const p = picker.chooseFolders({ ...t, draft, startDir: root, color: false, setup: true, canBack: true });
+    for (let i = 0; i < 4; i++) {
+      assert.match(t.text(), /Esc Back\s+Q Cancel Setup/);
+      assert.deepStrictEqual(t.vs.tooWide, []);
+      t.input.write('\t'); await tick();
+    }
+    t.input.write('\x1b');
+    assert.strictEqual(await p, 'back');
+  }
+});
+
 test('picker: j/k move, filter narrows, s selects the highlighted folder, shared badge shows', async () => {
   const root = tree();
   const t = fake();
   const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, sharedPaths: [path.join(root, 'beta')] });
   await tick();
   assert.match(t.text(), /alpha/);
-  assert.match(t.text(), /\u2713 \u25b8 beta\/\s+shared/);
+  assert.match(t.text(), /\u2713 \u251c\u2500 \u25b8 beta\/\s+Shared/);
   t.input.write('/'); t.input.write('g'); t.input.write('a'); t.input.write('m'); await tick();
   t.input.write('\r'); await tick(); // Enter locks the filter
-  assert.match(t.text(), /⌕ gam/);
+  assert.match(t.text(), /Search[\s\S]*gam/);
   t.input.write('j'); await tick();
   t.input.write('s');
   assert.strictEqual(await p, path.join(root, 'gamma'));
@@ -81,19 +166,17 @@ test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), dr
   const root = tree();
   fs.writeFileSync(path.join(root, 'README.md'), '# hello world\n');
   fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]\nname = "demo"\n');
-  const t = fake();
-  t.output.columns = 120;
-  t.output.rows = 24;
-  t.output.tetherFullscreen = true;
-  const p = picker.chooseFolder({ startDir: root, input: t.input, output: t.output, color: false, listDrives: () => ['C:\\', 'D:\\'] });
+  const t = fake(120, 24, true);
+  const p = picker.chooseFolders({ startDir: root, input: t.input, output: t.output, color: false, listDrives: () => ['C:\\', 'D:\\'] });
   await tick();
   const initial = t.text();
   assert.match(initial, /README\.md/);
-  assert.match(initial, /text\/markdown/);
+  assert.match(initial, /README\.md\s+14 B/);
   assert.match(initial, /Cargo\.toml/);
-  assert.match(initial, /text\/x-toml/);
+  assert.match(initial, /Cargo\.toml\s+24 B/);
+  assert.doesNotMatch(initial, /Perms|Attr|text\/|Type/);
   assert.match(initial, /Selection/);
-  assert.match(initial, /dirs\u2191 \u00b7 name\u2191/);
+  assert.match(initial, /Name \u2191/);
   assert.doesNotMatch(initial, /\.hidden/);
 
   // Toggle hidden files on with `.`
@@ -103,9 +186,9 @@ test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), dr
 
   // Cycle sort (`o`) and reverse (`O`)
   t.input.write('o'); await tick();
-  assert.match(t.text(), /dirs\u2191 \u00b7 size\u2191/);
+  assert.match(t.text(), /Size \u2191/);
   t.input.write('O'); await tick();
-  assert.match(t.text(), /dirs\u2191 \u00b7 size\u2193/);
+  assert.match(t.text(), /Size \u2193/);
 
   // Right-click must NEVER select or close the picker
   t.input.write('\x1b[<2;10;8M'); await tick();
@@ -130,21 +213,20 @@ test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), dr
   assert.strictEqual(await p, null);
 });
 
-test('picker helpers: formatSize, platform-accurate formatAccess, classifyEntry, sortEntries', () => {
+test('picker helpers: formatSize, icon registry, sortEntries', () => {
   assert.strictEqual(picker.formatSize(0), '0 B');
   assert.strictEqual(picker.formatSize(127), '127 B');
   assert.strictEqual(picker.formatSize(1618), '1.58 KB');
-  // POSIX shows real 9-char permission bits; Windows shows DOS writable/read-only (never synthetic POSIX triads)
-  assert.strictEqual(picker.formatAccess(0o755, 'linux'), 'rwxr-xr-x');
-  assert.strictEqual(picker.formatAccess(0o644, 'linux'), 'rw-r--r--');
-  assert.strictEqual(picker.accessColumnLabel('linux'), 'Perms');
-  assert.strictEqual(picker.formatAccess(0o666, 'win32'), 'writable');
-  assert.strictEqual(picker.formatAccess(0o444, 'win32'), 'read-only');
-  assert.strictEqual(picker.accessColumnLabel('win32'), 'Attr');
-  assert.strictEqual(picker.classifyEntry({ name: 'src', isDir: true }).mime, 'inode/directory');
-  assert.strictEqual(picker.classifyEntry({ name: 'README.md', isDir: false }).mime, 'text/markdown');
-  assert.strictEqual(picker.classifyEntry({ name: 'Cargo.toml', isDir: false }).mime, 'text/x-toml');
-  assert.strictEqual(picker.classifyEntry({ name: 'index.js', isDir: false }).mime, 'text/javascript');
+  const { iconFor } = require('../lib/file-icons');
+  const names = ['src.js', 'index.ts', 'main.py', 'main.rs', 'notes.md', 'README.md', 'config.toml', 'LICENSE', 'data.zip', 'index.json', 'package-lock.json'];
+  assert.strictEqual(new Set(names.map(name => iconFor({ name }, 'nerd'))).size, names.length);
+  for (const name of names) {
+    assert.match(iconFor({ name }, 'ascii'), /^[\x20-\x7e]$/);
+    assert.doesNotMatch(iconFor({ name }), /[\ue000-\uf8ff]/);
+  }
+  const entries = [{ name: 'abc', size: 5 }, { name: 'xyz', size: 1 }, { name: 'dir', isDir: true }];
+  assert.deepStrictEqual(picker.sortEntries(entries, { by: 'size' }).map(e => e.name), ['dir', 'xyz', 'abc']);
+  assert.deepStrictEqual(picker.sortEntries(entries, { by: 'size', desc: true }).map(e => e.name), ['dir', 'abc', 'xyz']);
 });
 
 test('picker: the right arrow opens, left goes to the parent and re-highlights it', async () => {

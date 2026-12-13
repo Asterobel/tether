@@ -9,4 +9,4 @@ Add this as a custom app:
 Waiting for it to connect…
 In Gemini: Connected Apps > Custom app
 
-esc to go back · r for a new code · enter when done
+R New Code   Esc Back

@@ -40,8 +40,8 @@ async function screenFor(mode) {
 test('auto mode never claims builds need approval; ask mode says ask', async () => {
   const auto = await screenFor('auto');
   assert.doesNotMatch(auto, /needs your approval/, auto);
-  assert.match(auto, /Mode\s+auto/, auto);
+  assert.match(auto, /Mode\s+Auto/, auto);
   const ask = await screenFor('ask');
   assert.doesNotMatch(ask, /needs your approval/, ask);
-  assert.match(ask, /Mode\s+ask/, ask);
+  assert.match(ask, /Mode\s+Ask/, ask);
 });

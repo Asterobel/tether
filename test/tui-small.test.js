@@ -53,16 +53,16 @@ test('chooser (u) on a small terminal: one live block, Esc restores home, home h
     const home = s.lines();
     const wrapped = s.vs.tooWide.length; // the header's long path may wrap; the chooser must not add to it
     await s.key('u');
-    await s.until(() => blocks(s, 'Switch project') === 1, 'chooser');
+    await s.until(() => blocks(s, '─ Projects ─') === 1, 'chooser');
     for (let i = 0; i < 12; i++) await s.key('\x1b[B', 30);
     for (const k of ['h', 'p', 'a', 'c', 'r']) await s.key(k);
-    assert.strictEqual(blocks(s, 'Switch project'), 1, 'still exactly one block');
-    assert.ok(!/Session|paused|Add folder/.test(s.vs.visible().join('\n')), s.vs.visible().join('\n'));
+    assert.strictEqual(blocks(s, '─ Projects ─'), 1, 'still exactly one block');
+    assert.ok(!/Session|Paused|Add folder/.test(s.vs.visible().join('\n')), s.vs.visible().join('\n'));
     assert.strictEqual(s.vs.tooWide.length, wrapped, 'the chooser wrapped no line');
-    const before = s.vs.visible().find((l) => /^❯ /.test(l));
+    const before = s.vs.visible().join('\n');
     s.child.stdin.write('\x1b'); await sleep(5); s.child.stdin.write('[B'); await sleep(150); // one arrow, split across chunks
-    assert.strictEqual(blocks(s, 'Switch project'), 1, 'a split arrow is not Esc');
-    assert.notStrictEqual(s.vs.visible().find((l) => /^❯ /.test(l)), before);
+    assert.strictEqual(blocks(s, '─ Projects ─'), 1, 'a split arrow is not Esc');
+    assert.notStrictEqual(s.vs.visible().join('\n'), before);
     await s.key('\x1b', 200);
     assert.deepStrictEqual(s.lines(), home, 'Esc restored the home screen');
   } finally { await s.stop(); }
@@ -73,11 +73,11 @@ test('help (h): any key closes it without leaking, Esc restores home', async () 
   try {
     const home = s.lines();
     await s.key('h');
-    await s.until(() => blocks(s, 'Keys') === 1, 'help');
+    await s.until(() => blocks(s, 'Shortcuts') === 1, 'help');
     await s.key('\x1b', 150); // esc closes help; must not pause
     assert.deepStrictEqual(s.lines(), home);
-    assert.ok(!/paused/.test(s.text()));
-    await s.key('h'); await s.until(() => blocks(s, 'Keys') === 1, 'help again');
+    assert.ok(!/Paused/.test(s.text()));
+    await s.key('h'); await s.until(() => blocks(s, 'Shortcuts') === 1, 'help again');
     await s.key('\r', 200);
     assert.deepStrictEqual(s.lines(), home);
   } finally { await s.stop(); }
@@ -88,12 +88,12 @@ test('picker (h -> a): home hotkeys are silent inside it, Esc restores home', as
   try {
     const home = s.lines();
     await s.key('h');
-    await s.until(() => blocks(s, 'Keys') === 1, 'help before picker');
+    await s.until(() => blocks(s, 'Shortcuts') === 1, 'help before picker');
     await s.key('a');
-    await s.until(() => blocks(s, 'Add folder') === 1, 'picker');
+    await s.until(() => blocks(s, 'Hidden Off') === 1, 'picker');
     for (const k of ['u', 'p', 'c']) await s.key(k);
-    assert.strictEqual(blocks(s, 'Add folder'), 1);
-    assert.ok(!/Switch project|paused|Session/.test(s.vs.visible().join('\n')));
+    assert.strictEqual(blocks(s, 'Hidden Off'), 1);
+    assert.ok(!/─ Projects ─|Paused|Session/.test(s.vs.visible().join('\n')));
     await s.key('\x1b', 200);
     assert.deepStrictEqual(s.lines(), home);
   } finally { await s.stop(); }
@@ -102,6 +102,9 @@ test('picker (h -> a): home hotkeys are silent inside it, Esc restores home', as
 test('approval: home hotkeys are silent, Esc denies and the prompt is replaced by one result line', async () => {
   const s = await session(120, 24); // the prompt is ~15 rows: it replaces the home block only when it fits
   try {
+    await s.key('h');
+    await s.key('c');
+    await s.until(() => /Code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/.test(s.text()), 'dedicated Connect');
     const code = /\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.text())[1];
     const base = `http://${LOOPBACK}:${s.port}`;
     const req = async (p, o = {}) => { const h = { ...(o.headers || {}) }; let body; if (o.form) { body = new URLSearchParams(o.form).toString(); h['Content-Type'] = 'application/x-www-form-urlencoded'; } if (o.json) { body = JSON.stringify(o.json); h['Content-Type'] = 'application/json'; } const r = await fetch(base + p, { method: o.method || 'GET', headers: h, body, redirect: 'manual' }); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {} return { status: r.status, headers: r.headers, json: j }; };
@@ -119,8 +122,8 @@ test('approval: home hotkeys are silent, Esc denies and the prompt is replaced b
     await s.until(() => blocks(s, 'Run command') === 1, 'approval prompt');
     for (const k of ['h', 'u', 'c']) await s.key(k);
     assert.strictEqual(blocks(s, 'Run command'), 1, 'hotkeys did not touch the prompt');
-    assert.ok(!/Tether \(\d+\.\d+\.\d+\) .*Session |ctrl\+c to quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
-    assert.ok(!/Switch project|Session|URL\s/.test(s.vs.visible().join('\n').split('Run command')[1] || ''));
+    assert.ok(!/Tether \(\d+\.\d+\.\d+\) .*Session |Ctrl \+ C Quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
+    assert.ok(!/─ Projects ─|Session|URL\s/.test(s.vs.visible().join('\n').split('Run command')[1] || ''));
     await s.key('\x1b', 250);
     const res = await call;
     assert.match(JSON.stringify(res.json), /declined/);
@@ -128,27 +131,27 @@ test('approval: home hotkeys are silent, Esc denies and the prompt is replaced b
     assert.strictEqual(blocks(s, 'Run command'), 0, 'prompt erased');
     assert.deepStrictEqual(after.slice(0, home.length), home);
     const extra = after.slice(home.length);
-    assert.strictEqual(extra.filter((l) => /\u2717 denied\s+npm test/.test(l)).length, 1, 'one result line replaces the prompt');
+    assert.strictEqual(extra.filter((l) => /\u2717  denied\s+npm test/.test(l)).length, 1, 'one result line replaces the prompt');
     assert.ok(extra.every((l) => /^\d\d:\d\d:\d\d /.test(l)), `only event lines follow the home screen: ${extra.join(' | ')}`);
   } finally { await s.stop(); }
 });
 
 const HOME_HEADER = /Tether \(\d+\.\d+\.\d+\) .*Session /;
-const HOME_KEYS = /ctrl\+c to quit/;
+const HOME_KEYS = /Ctrl \+ C Quit/;
 
 test('an open screen replaces the home block; the home block returns only when it closes', async () => {
   const s = await session(100, 30);
   try {
     const home = s.lines();
     assert.match(home.join('\n'), HOME_HEADER);
-    const open = [[['h'], 'Keys'], [['u'], 'Switch project'], [[':'], 'Commands'], [['h', 'a'], 'Add folder']];
+    const open = [[['h'], 'Shortcuts'], [['u'], '─ Projects ─'], [['/'], 'Settings ─'], [['h', 'a'], 'Drives']];
     for (const [keys, title] of open) {
       for (const k of keys) await s.key(k, 120);
       await s.until(() => s.vs.visible().join('\n').includes(title), title);
       const screen = s.vs.visible().join('\n');
       assert.ok(!HOME_HEADER.test(screen), `home header is gone while ${title} is open:\n${screen}`);
       assert.ok(!HOME_KEYS.test(screen), `home keybar is gone while ${title} is open`);
-      assert.ok(!/\bProject\s+proj-00\s/.test(screen) || title === 'Add folder' || title === 'Switch project');
+      assert.ok(!/\bProject\s+proj-00\s/.test(screen) || title === 'Drives' || title === '─ Projects ─');
       await s.key('\x1b', 250);
       const back = s.vs.visible().join('\n');
       assert.match(back, HOME_HEADER, `home block is back after ${title}`);
@@ -178,18 +181,18 @@ test('pause and resume replace the home status without flooding scrollback', asy
       const home = s.lines();
       for (let i = 0; i < 5; i++) {
         s.child.stdin.write('p');
-        await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused header');
+        await s.until(() => /\u25cb Paused/.test(s.vs.visible().join('\n')), 'paused header');
         assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
         assert.ok(!/super.*owner pause/.test(s.text()), 'no duplicate supervisor output');
-        assert.match(s.vs.visible().join('\n'), /\u25cb paused/);
-        assert.match(s.vs.visible().join('\n'), /r to resume/);
+        assert.match(s.vs.visible().join('\n'), /\u25cb Paused/);
+        assert.match(s.vs.visible().join('\n'), /R Resume/);
         assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
         s.child.stdin.write('r');
-        await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'resumed header');
+        await s.until(() => !/Paused/.test(s.vs.visible().join('\n')), 'resumed header');
         assert.deepStrictEqual(s.lines(), home, 'resume restores the original block without scrollback growth');
       }
       await s.key('h');
-      await s.until(() => blocks(s, 'Keys') === 1, 'help');
+      await s.until(() => blocks(s, 'Shortcuts') === 1, 'help');
       await s.key('\x1b', 200);
       assert.deepStrictEqual(s.lines(), home, 'overlay restores the updated home');
     } finally { await s.stop(); }
@@ -206,17 +209,17 @@ test('supervisor pause updates the indicator after an overlay closes; owner resu
       assert.strictEqual(r.status, 200);
     };
     await s.key('h');
-    await s.until(() => blocks(s, 'Keys') === 1, 'help');
+    await s.until(() => blocks(s, 'Shortcuts') === 1, 'help');
     await change('/pause');
-    assert.strictEqual(blocks(s, 'Keys'), 1, 'remote pause leaves help intact');
+    assert.strictEqual(blocks(s, 'Shortcuts'), 1, 'remote pause leaves help intact');
     await s.key('\x1b', 200);
-    await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused header after help');
+    await s.until(() => /\u25cb Paused/.test(s.vs.visible().join('\n')), 'paused header after help');
     await s.key('r');
-    assert.match(s.vs.visible().join('\n'), /\u25cb paused/);
-    assert.match(s.vs.visible().join('\n'), /r to resume/);
+    assert.match(s.vs.visible().join('\n'), /\u25cb Paused/);
+    assert.match(s.vs.visible().join('\n'), /R Resume/);
     assert.doesNotMatch(s.vs.visible().join('\n'), /p pause/);
     await change('/resume');
-    await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'remote resume');
+    await s.until(() => !/Paused/.test(s.vs.visible().join('\n')), 'remote resume');
     assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, 1);
     assert.doesNotMatch(s.text(), /super\s+(pause|resume)/);
     const logFile = path.join(s.home, 'audit.log');
@@ -238,13 +241,13 @@ test('pause after activity scrolls the header away preserves events and repeated
     }
     await s.until(() => s.lines().some((l) => l.includes('event-24')), 'activity');
     await s.key('p');
-    await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused');
+    await s.until(() => /\u25cb Paused/.test(s.vs.visible().join('\n')), 'paused');
     const count = s.lines().filter((l) => HOME_HEADER.test(l)).length;
     for (let i = 0; i < 3; i++) {
       await s.key('r');
-      await s.until(() => !/paused/.test(s.vs.visible().join('\n')), 'running');
+      await s.until(() => !/Paused/.test(s.vs.visible().join('\n')), 'running');
       await s.key('p');
-      await s.until(() => /\u25cb paused/.test(s.vs.visible().join('\n')), 'paused again');
+      await s.until(() => /\u25cb Paused/.test(s.vs.visible().join('\n')), 'paused again');
       assert.strictEqual(s.lines().filter((l) => HOME_HEADER.test(l)).length, count);
     }
     for (let i = 0; i < 25; i++) {

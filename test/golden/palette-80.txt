@@ -1,24 +1,12 @@
-╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────╮
-│ Session  tether                              ● ready · last active just now │
-│ Project  tether  D:\code\tether  +3 read-only                               │
-│ Mode     ask · sandbox on                                                   │
-╰─────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands & Settings ───────────────────────────────────────────────────────╮
-│ ⌕ Type to filter commands…                                                  │
-│                                                                             │
-│   Add folder                                                          h > a │
-│   Switch project                                                          u │
-│ ❯ Approval mode                                                         ask │
-│   T3 Code compatibility                                                 off │
-│   Ask confirms commits, pushes, merges, tasks, and commands; auto approves… │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-│                                                                             │
-╰─────────────────────────────────────────────────────────────────────────────╯
+╭─ Settings ──────────────╮ ╭─ Details ───────────────────────────────────────╮
+│ Add Folders             │ │ Approval Mode                                   │
+│ Projects                │ │ Ask confirms commits, pushes, merges, tasks,    │
+│ Approval Mode           │ │ and commands; auto approves inside the sandbox. │
+│ Activity Feed           │ │                                                 │
+│                         │ │ Current    Ask                                  │
+│                         │ │ Default    Ask                                  │
+│                         │ │ Scope      Global                               │
+╰─────────────────────────╯ ╰─────────────────────────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────────────────────────╮
-│ ↑/↓ navigate   enter toggle   ←/→ adjust   esc close                        │
+│ ↑↓ Navigate   Enter Select   ←→ Adjust   / Search   Esc Close               │
 ╰─────────────────────────────────────────────────────────────────────────────╯

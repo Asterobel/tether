@@ -1,24 +1,12 @@
-╭─ Tether (0.16.0) ───────────────────────────────────────╮
-│ Session  tether          ● ready · last active just now │
-│ Project  tether  D:\code\tether  +3 read-only           │
-│ Mode     ask · sandbox on                               │
-╰─────────────────────────────────────────────────────────╯
-╭─ Commands & Settings ───────────────────────────────────╮
-│ ⌕ Type to filter commands…                              │
-│                                                         │
-│   Add folder                                      h > a │
-│   Switch project                                      u │
-│ ❯ Approval mode                                     ask │
-│   T3 Code compatibility                             off │
-│   Ask confirms commits, pushes, merges, tasks, and com… │
-│                                                         │
-│                                                         │
-│                                                         │
-│                                                         │
-│                                                         │
-│                                                         │
-│                                                         │
-╰─────────────────────────────────────────────────────────╯
+╭─ Settings ──────────────╮ ╭─ Details ───────────────────╮
+│ Add Folders             │ │ Approval Mode               │
+│ Projects                │ │ Ask confirms commits,       │
+│ Approval Mode           │ │ pushes, merges, tasks, and  │
+│ Activity Feed           │ │ commands; auto approves …   │
+│                         │ │ Current    Ask              │
+│                         │ │ Default    Ask              │
+│                         │ │ Scope      Global           │
+╰─────────────────────────╯ ╰─────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────╮
-│ ↑/↓ navigate   enter toggle   ←/→ adjust   esc close    │
+│ ↑↓ Navigate   Enter Select   ←→ Adjust   Esc Close      │
 ╰─────────────────────────────────────────────────────────╯

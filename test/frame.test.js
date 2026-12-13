@@ -15,20 +15,19 @@ const EXAMPLE_HOST = ['tether', 'example', 'test'].join('.');
 const EXAMPLE_URL = ['https', '://', EXAMPLE_HOST, '/mcp'].join('');
 
 const MODEL = {
-  version: '0.18.0',
+  version: '0.20.0',
   sessionId: 'tether',
-  project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false },
-  others: 3,
-  modeText: 'auto · sandbox on',
+  project: { name: 'tether', path: 'D:\\computer-science\\tether', readOnly: false },
+  others: 23,
+  modeText: 'Auto · Sandbox On',
   paused: false,
   connected: true,
   phase: 'ready',
-  lastActive: 'just now',
+  lastActive: 'Now',
   connections: [{ name: 'Google', since: 1000, used: 2000 }],
   tunnel: 'cloudflare',
   hasSupervisor: true,
-  t3codeEnabled: false,
-  skillsCount: 2,
+  skillsCount: 1,
   interactive: true,
   url: EXAMPLE_URL,
   code: 'ABCDE-FGHIJ',
@@ -66,6 +65,19 @@ test('renderPanel: exact deterministic outer width, height, rounded corners, emb
   assert.strictEqual(lines[3], '│                                          │');
   assert.strictEqual(lines[4], '│                                          │');
   assert.strictEqual(lines[5], `╰${'─'.repeat(42)}╯`);
+});
+
+test('operation progress lasts until completion without polling or idle timers', () => {
+  let timer;
+  const n = createNotifier({ setTimer(fn, delay) { timer = { fn, delay }; return timer; } });
+  n.show('Starting tunnel', { kind: 'info', ttlMs: Infinity });
+  assert.equal(n.hasTimer, false);
+  assert.equal(n.get().text, 'Starting tunnel');
+  n.show('Tunnel established.', { kind: 'ok' });
+  assert.equal(timer.delay, 3000);
+  timer.fn();
+  assert.equal(n.get(), null);
+  assert.equal(n.hasTimer, false);
 });
 
 test('hstack and vstack preserve independent enclosed containers with 1-cell horizontal gap and 0 vertical gap', () => {
@@ -121,6 +133,8 @@ test('dynamic Notification: zero reserved space when null; subdivides right colu
   assert.strictEqual(mBefore.notifH, 0);
   assert.strictEqual(mBefore.sideTopH, mBefore.bodyH, 'Connections occupies full right-column height when no notification');
   assert.ok(!before.some((l) => l.includes('Notification')), 'no empty Notification box when inactive');
+  assert.ok(before.some((l) => plain(l).includes('Status')), 'Status panel rendered on right column');
+  assert.ok(!before.some((l) => plain(l).includes('Connections')), 'Connections renamed to Status');
 
   const notif = { kind: 'ok', title: 'Notification', text: 'Switched active project to tether', count: 1 };
   const during = screen.layoutHome({ model: MODEL, events, notification: notif, rows, cols, theme: t });
@@ -146,39 +160,41 @@ test('dynamic Notification: zero reserved space when null; subdivides right colu
   assert.deepStrictEqual(after, before, 'dismissal restores identical full-height Connections layout');
 });
 
-test('Home Controls ordering and priority dropping: / commands -> u switch project -> p pause (or r resume) -> h help -> ctrl+c quit', () => {
+test('Home Controls ordering and priority dropping: / Settings -> u Projects -> p Pause (or r Resume) -> h Help -> ctrl+c Quit', () => {
   const running = screen.homeControlsFor({ paused: false, hasSupervisor: true, interactive: true, hasNotification: false });
   assert.deepStrictEqual(running.map(([k, l]) => `${k} ${l}`), [
-    '/ commands',
-    'u switch project',
-    'p pause',
-    'h help',
-    'ctrl+c quit',
+    '/ Settings',
+    'u Projects',
+    'p Pause',
+    'h Help',
+    'ctrl+c Quit',
   ]);
 
   const paused = screen.homeControlsFor({ paused: true, hasSupervisor: true, interactive: true, hasNotification: false });
   assert.deepStrictEqual(paused.map(([k, l]) => `${k} ${l}`), [
-    '/ commands',
-    'u switch project',
-    'r resume',
-    'h help',
-    'ctrl+c quit',
+    '/ Settings',
+    'u Projects',
+    'r Resume',
+    'h Help',
+    'ctrl+c Quit',
   ]);
 
   const narrowRunning = plain(frame.controlBar(running, { width: 45, theme: colorTheme }));
-  assert.ok(narrowRunning.includes('/ commands'), `keeps / commands: ${narrowRunning}`);
-  assert.ok(narrowRunning.includes('ctrl+c quit'), `keeps ctrl+c quit: ${narrowRunning}`);
-  assert.ok(narrowRunning.includes('u switch project'), `keeps u switch project over h/p: ${narrowRunning}`);
-  assert.ok(!narrowRunning.includes('h help'), `drops h help first: ${narrowRunning}`);
-  assert.ok(!narrowRunning.includes('p pause'), `drops p pause before u switch project: ${narrowRunning}`);
+  assert.ok(narrowRunning.includes('/ Settings'), `keeps / Settings: ${narrowRunning}`);
+  assert.ok(narrowRunning.includes('Ctrl + C Quit'), `keeps Ctrl + C Quit: ${narrowRunning}`);
+  assert.ok(narrowRunning.includes('U Projects'), `keeps U Projects over H/P: ${narrowRunning}`);
+  assert.ok(!narrowRunning.includes('H Help'), `drops H Help first: ${narrowRunning}`);
+  assert.ok(!narrowRunning.includes('P Pause'), `drops P Pause before U Projects: ${narrowRunning}`);
 
   const narrowPaused = plain(frame.controlBar(paused, { width: 42, theme: colorTheme }));
-  assert.ok(narrowPaused.includes('r resume'), `paused state pins r resume even on tight width: ${narrowPaused}`);
-  assert.ok(narrowPaused.includes('/ commands'));
-  assert.ok(narrowPaused.includes('ctrl+c quit'));
+  assert.ok(narrowPaused.includes('R Resume'), `paused state pins R Resume even on tight width: ${narrowPaused}`);
+  assert.ok(narrowPaused.includes('/ Settings'));
+  assert.ok(narrowPaused.includes('Ctrl + C Quit'));
 
   const styled = frame.controlBar(running, { width: 100, theme: colorTheme });
-  assert.ok(styled.includes('\x1b[36m/\x1b[0m \x1b[2mcommands\x1b[0m'));
+  assert.ok(styled.includes('\x1b[36m/\x1b[0m Settings'));
+  assert.ok(styled.includes('\x1b[36mU\x1b[0m Projects'));
+  assert.ok(styled.includes('\x1b[36mCtrl + C\x1b[0m Quit'));
 });
 
 test('createNotifier: coalesces identical consecutive messages, auto-expires with single unref timer, dismisses cleanly with zero idle timers', () => {

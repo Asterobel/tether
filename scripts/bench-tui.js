@@ -4,7 +4,7 @@
  * Reproducible performance & resource benchmark for Tether.
  * Measures 5 iterations of rendering, differential redraw, CPU/memory, idle handles,
  * notification lifecycle, session activity tracking, OAuth disk-write throttling,
- * loopback MCP HTTP throughput/latency, and disabled T3 Code module-load overhead.
+ * loopback MCP HTTP throughput/latency, and resident memory.
  *
  * Usage:
  *   node scripts/bench-tui.js                 # 5-iteration benchmark on current working tree
@@ -68,7 +68,7 @@ async function runSingleIteration(repoDir) {
 
   const theme = ui.createTheme(true);
   const model = {
-    version: '0.19.0',
+    version: req('package.json').version,
     sessionId: 'tether',
     project: { name: 'tether', path: 'D:\\code\\tether', readOnly: false },
     others: 22,
@@ -77,11 +77,10 @@ async function runSingleIteration(repoDir) {
     connected: true,
     phase: 'ready',
     activeCount: 0,
-    lastActive: 'just now',
+    lastActive: 'Now',
     connections: [{ name: 'Google', since: 1000, used: 2000 }],
     tunnel: 'cloudflare',
     hasSupervisor: true,
-    t3codeEnabled: false,
     skillsCount: 2,
     interactive: true,
     url: 'https://tether.example.test/mcp',
@@ -185,8 +184,6 @@ async function runSingleIteration(repoDir) {
       ss.finishCall(id);
     }
     sessionTrackMs = performance.now() - tS0;
-    ss.close();
-  }
     assert.equal(ss.snapshot().phase, 'ready');
     ss.close();
     assert(!ss.hasTimer);
@@ -254,11 +251,53 @@ async function runSingleIteration(repoDir) {
     }
   } finally { await new Promise(resolve => server.close(resolve)); }
 
-  // 8. Disabled T3 Code module loading check
-  const loadedKeys = Object.keys(require.cache);
-  const t3Loaded = loadedKeys.some((k) => /lib[\\/](t3code|acp|mcp-stdio)\.js$/i.test(k));
+  // Quiet worker after the loopback test. This is not an idle Hub measurement.
+  const idleStart = process.cpuUsage();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const idle = process.cpuUsage(idleStart);
 
+  const rssBytes = process.memoryUsage().rss;
+  // Keep the cold single transition above independent from the warmed loops.
+  const extra = {};
+  const exercise = (key, left, right, iterations = 2000) => {
+    painter.paint(left);
+    for (let i = 0; i < 100; i++) painter.paint(i % 2 ? left : right);
+    writtenBytes = 0;
+    const start = performance.now();
+    for (let i = 0; i < iterations; i++) painter.paint(i % 2 ? left : right);
+    extra[key + 'Us'] = (performance.now() - start) * 1000 / iterations;
+    extra[key + 'Bytes'] = writtenBytes / iterations;
+  };
+  const painter = req('lib/fullscreen.js').createFullscreen({
+    input: { isTTY: true }, output: out, env: { FORCE_COLOR: '1' }, cons: { error: console.error },
+  });
+  assert(painter.enter());
+  try {
+    exercise('warm', lastFrame, nextFrame);
+    exercise('noop', nextFrame, nextFrame);
+    exercise('multi', lastFrame, renderHome(events.map(x => x.replace('read_file', 'edit_file'))));
+    for (const [key, x, y] of [['ascii', 'a', 'b'], ['unicode', '界', '文'], ['styled', '\x1b[32ma\x1b[0m', '\x1b[31mb\x1b[0m']]) {
+      const variant = text => lastFrame.map((line, i) => i === 7 ? ' '.repeat(25) + text + ' '.repeat(40) + 'Last Active  Now' : line);
+      exercise(key, variant(x), variant(y));
+    }
+    assert.strictEqual(extra.noopBytes, 0);
+  } finally { painter.leave(); }
+
+  const folder = fs.mkdtempSync(path.join(home, 'browser-'));
+  for (let i = 0; i < 40; i++) fs.mkdirSync(path.join(folder, 'folder-' + i));
+  const picker = req('lib/picker.js');
+  let handle;
+  const browse = (picker.chooseFolders || picker.chooseFolder)({
+    startDir: folder, listDrives: () => [], validate: () => '',
+    io: { theme, output: out, setHandler(fn) { handle = fn; return () => {}; } },
+  });
+  const startBrowser = performance.now();
+  for (let i = 0; i < 200; i++) handle('', { name: i % 2 ? 'up' : 'down' });
+  extra.browserUs = (performance.now() - startBrowser) * 5;
+  handle('', { name: 'escape' });
+  await browse;
   return {
+    ...extra,
     moduleLoadMs,
     renderPerFrameMs: render500Ms / 500,
     frameBytes,
@@ -274,7 +313,8 @@ async function runSingleIteration(repoDir) {
     oauthWrites,
     mcpLatencyMs,
     mcpThroughputRps: 1000 / mcpLatencyMs,
-    t3Loaded: t3Loaded ? 1 : 0,
+    idleCpuMs: (idle.user + idle.system) / 1000,
+    rssBytes,
   };
 }
 

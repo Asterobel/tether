@@ -1,19 +1,18 @@
 Help ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-Keys
-  /            command palette & settings
-  : / ctrl+p   command palette (alias)
-  u            switch active project
-  p / r        pause / resume
-  a            add a folder (from help or palette)
-  c            connect an app
-  h            help
-  ctrl+c       quit
+Shortcuts
+  /            Settings
+  U            Projects
+  P / R        Pause / Resume
+  A            Add Folders
+  C            Connect an App
+  H            Help
+  Ctrl + C     Quit
 
-Session
+Diagnostics
   ID           tether
   Hub          127.0.0.1:8787  pid 42
   Supervisor   127.0.0.1:9001
   Config       ~/.tether/config.json
   Audit        ~/.tether/audit.log
 
-esc to close · / for commands · a to add folder · c to connect
+Esc Close   / Settings   A Add Folders   C Connect

@@ -76,15 +76,15 @@ test('glyph tokens: single cells and no emoji presentation; ASCII on dumb termin
 test('every event line uses the same HH:MM:SS clock and grid', () => {
   const at = new Date(2026, 11, 9, 2, 18, 4).getTime();
   assert.strictEqual(ui.time24(at), '02:18:04');
-  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file'), '02:18:04  \u2713 read_file');
+  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file'), '02:18:04  \u2713  read_file');
   assert.strictEqual(ui.duration(18), '18ms');
   assert.strictEqual(ui.duration(1400), '1.4s');
 });
 
 test('stamp is plain by default and dims only the clock when given a theme', () => {
   const at = new Date(2026, 11, 9, 2, 18, 4).getTime();
-  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file', ui.createTheme(true)), '\x1b[2m02:18:04\x1b[0m  \u2713 read_file');
-  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file', ui.createTheme(false)), '02:18:04  \u2713 read_file');
+  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file', ui.createTheme(true)), '\x1b[2m02:18:04\x1b[0m  \u2713  read_file');
+  assert.strictEqual(ui.stamp(at, '\u2713', 'read_file', ui.createTheme(false)), '02:18:04  \u2713  read_file');
 });
 
 test('hint line: "key to verb" joined by a middle dot, dim; esc and ctrl+c survive a narrow width', () => {
@@ -101,11 +101,11 @@ test('rule, gutter and list rows follow the layout grammar', () => {
   assert.strictEqual(ui.rule(10, t), '\u2594'.repeat(9));
   assert.deepStrictEqual(ui.gutter(['a', '', 'b'], t), ['  \u2502 a', '  \u2502', '  \u2502 b']);
   const row = (o) => ui.listRow({ theme: t, width: 60, nameWidth: 10, ...o });
-  assert.strictEqual(row({ selected: true, status: '\u2713', name: 'alpha', meta: 'D:\\a' }), '\u276f \u2713 alpha       D:\\a');
-  assert.strictEqual(row({ name: 'beta', meta: '2m ago' }), '    beta        2m ago');
+  assert.strictEqual(row({ selected: true, status: '\u2713', name: 'alpha', meta: 'D:\\a' }), '\u2713 alpha       D:\\a'.padEnd(59));
+  assert.strictEqual(row({ name: 'beta', meta: '2m ago' }), 'beta        2m ago');
   assert.strictEqual(row({ name: 'x'.repeat(80), meta: 'm' }).length, 59, 'the name is cut with an ellipsis, never wrapped');
   assert.ok(row({ name: 'x'.repeat(80) }).endsWith('\u2026'));
-  assert.strictEqual(ui.listRow({ theme: t, width: 24, nameWidth: 10, name: 'name', meta: 'm'.repeat(80) }), '    name', 'on a narrow row the metadata goes first');
+  assert.strictEqual(ui.listRow({ theme: t, width: 24, nameWidth: 10, name: 'name', meta: 'm'.repeat(80) }), 'name        mmmmmmmmmm…', 'clip metadata before the name');
   const cut = row({ name: 'name', meta: 'm'.repeat(80) });
   assert.ok(cut.length <= 59 && cut.endsWith('…'), 'the metadata is cut with an ellipsis before anything else');
   assert.ok(ui.listRow({ theme: t, width: 40, nameWidth: 6, name: 'abc', meta: 'a long path that does not fit here' }).length <= 39);

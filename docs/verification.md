@@ -1,3 +1,144 @@
+# Candidate verification, 0.20.0
+
+R3. Unpublished candidate based on 37c4575.
+
+## Current results
+
+[M] Owner-provided Windows 10.0.26300.10251 host transcript, 2026-12-13.
+`npm.cmd test` completed 459 tests in 66.44 seconds with 456 passes, zero failures
+and three skips (Windows SIGTERM and two file-symlink tests). The separate
+`node tether.js sandbox check` passed, including write isolation, protected reads,
+private temporary storage and child exit status. The non-interactive token and
+process protection tests also passed.
+
+## Earlier restricted agent runs
+
+[M] On Windows with Node 26.8.1 and npm 12.2.0, npm test took 61.68 seconds.
+459 tests, 431 passed, 25 failed, 3 skipped. All 117 tests in the requested focused
+command passed. Syntax checks covered 50 modified or new JavaScript files. git diff --check passed.
+The profile path was inaccessible in this sandbox. HOME and USERPROFILE pointed to
+TEMP and TETHER_HOME to a fresh temporary path for these runs.
+
+[M] Two runs from an archive of 37c4575 used the same profile isolation. The first
+ran active, non-interactive, process-protect, sandbox and workspace (34/49 passed).
+The second ran adversarial-supervisor, descriptor-acl, e2e-real-path, hub,
+state-protect-keep, supervisor, tools and pause-inflight (42/52 passed).
+All 25 candidate failures had matching baseline test names. Failures included ACL,
+protected-process, Git, Hub startup, command cancellation and supervisor paths.
+Sandbox check passed the owner-read probe and failed to launch the restricted child
+at CreateRestrictedToken with error 87. The historical CSPRNG and proc=ERR5 symptoms
+were not established here. [I] Shared failures suggest host constraints or existing
+defects. The owner host run above reproduced none of those failures.
+
+## Package
+
+[M] The two candidate archives were identical, 236533 bytes each. The local
+v0.19.1 tag repack was 263694 bytes. SHA-256 for the candidate is
+`18747071012e3cb867907aec5feba50c891f9abb5ee7cceb4492996c2e0f8a09`.
+These bytes are for review only. Build again from the eventual release commit.
+
+[M] npm 11.6.2 and 12.2.0 installed, reinstalled and removed the same archive in
+isolated prefixes including spaces and Unicode. Verified enabled and disabled
+lifecycle behavior, version flags, help, Windows launcher presence and a loopback
+HTTP redirect. The README local command reported 0.20.0. npm 12 also warned about
+script coverage when invoked in the archive directory. The generated ps1 was absent
+and both launchers worked. Keep the explicit source authorization and use tether.cmd
+when hooks are blocked. No global policy changes were made.
+
+[M] npm 12 installed over local tag repacks of 0.17.0, 0.18.0, 0.19.0 and 0.19.1
+initially installed with scripts disabled. Each reported 0.20.0 after migration.
+Real same-version updater replacement and rollback passed with local download
+fixtures. The failure probe removed screen.js and the command launcher after npm
+replacement and verified both were restored. This does not establish recovery after
+a power loss or failed process restart. GitHub delivery, live provider operations,
+npm 10, other Node versions, Restricted and AllSigned policy hosts, npm link and
+cross-platform installs remain unverified.
+
+<details><summary>Validated package inventory</summary>
+
+~~~text
+package/LICENSE
+package/NOTICE
+package/lib/sandbox/TetherSandbox.cs
+package/lib/activity.js
+package/lib/banner.js
+package/lib/cimd.js
+package/lib/commands.js
+package/lib/config.js
+package/lib/detect.js
+package/lib/discovery.js
+package/lib/file-icons.js
+package/lib/format.js
+package/lib/frame.js
+package/lib/fullscreen.js
+package/lib/hub.js
+package/lib/jail.js
+package/lib/keys.js
+package/lib/listview.js
+package/lib/mcp.js
+package/lib/migrate.js
+package/lib/modal.js
+package/lib/notify.js
+package/lib/oauth.js
+package/lib/palette.js
+package/lib/picker.js
+package/lib/policy.js
+package/lib/projects.js
+package/lib/prompt.js
+package/lib/remove-ps1-shim.js
+package/lib/sandbox.js
+package/lib/screen.js
+package/lib/server.js
+package/lib/session-state.js
+package/lib/setup-draft.js
+package/lib/setup.js
+package/lib/skills.js
+package/lib/supervisor.js
+package/lib/termsafe.js
+package/tether.js
+package/lib/tools.js
+package/lib/tunnel.js
+package/lib/ui.js
+package/lib/update.js
+package/lib/workspace.js
+package/package.json
+package/tether.config.example.json
+package/README.md
+package/docs/reference.md
+~~~
+
+</details>
+
+## Interface
+
+[M] 61 [production frames](design/preview-0.20.md) and 53 views at nine sizes
+passed geometry checks in plain, color, NO_COLOR and ASCII runs. A Windows PTY
+ran createFullscreen with production fixtures at 72 by 16 through Home, Settings,
+File Browser, sharing, setup, Skills, cancellation and Home. After entry and before
+exit, 15 transitions emitted 15 synchronized starts and ends, zero full clears,
+alternate screen exits or cursor shows. Immediately repeating each frame wrote
+nothing. This measured writes, without physical flicker, mouse or font inspection.
+
+Drafts restart cleanly after process exit. Resume Setup dismisses cancellation.
+Finish Setup commits local configuration before app approval. Leaving Connect after
+that point does not undo sharing. Same-process return to every provider editor and
+live credential and DNS reconciliation still require verification. No live Cloudflare
+resources were created or removed for these tests.
+
+See [five-run measurements](benchmark-0.20.md) for the remaining differential CPU
+and browser rendering costs. To repeat the checks from a host terminal, use a new
+empty directory for the archive.
+
+~~~powershell
+npm.cmd test
+node tether.js sandbox check
+node scripts/preview-tui.js --all --matrix --verify --color
+node scripts/bench-tui.js --compare-head
+$out = Join-Path $env:TEMP ("tether-rc-" + [guid]::NewGuid())
+node scripts/pack-release.js "$out"
+node scripts/verify-release.js "$out"
+~~~
+
 # Tether Verification & Benchmarks (0.19.0)
 
 ## Host Windows Verification (2026-12-12)

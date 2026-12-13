@@ -1,15 +1,15 @@
-╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ URL      https://tether.example.com/mcp                                                                             │
-│ Code     ABCDE-FGHIJ                                                                                                │
-│ Session  tether                                                                                            ○ paused │
-│ Project  tether  D:\code\tether  +3 read-only                                                                       │
-│ Mode     ask · sandbox on                                                                                           │
+╭─ Tether (0.20.0) ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Session  tether                                                                                                     │
+│ Project  tether  D:\code\tether  +3 Read-Only                                                                       │
+│ Mode     Ask · Sandbox On                                                                                           │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Activity (0) ─────────────────────────────────────────────────────────────╮ ╭─ Connections (0) ────────────────────╮
-│ Waiting for an app to connect…                                             │ │ App         waiting                  │
-│ Gemini: Connected Apps → Custom app, then paste URL & code above.          │ │ Tunnel      cloudflare               │
-│ Press / for commands & settings, or h then c for Connect.                  │ │ Supervisor  paused                   │
-│                                                                            │ │ Skills      2 enabled                │
+╭─ Activity ─────────────────────────────────────────────────────────────────╮ ╭─ Status ─────────────────────────────╮
+│ Session is paused.                                                         │ │ Session      ○ Paused                │
+│                                                                            │ │ Last Active  ─                       │
+│                                                                            │ │ Google       Disconnected            │
+│                                                                            │ │ Tunnel       Cloudflare              │
+│                                                                            │ │ Supervisor   Paused                  │
+│                                                                            │ │ Skills       2 Enabled               │
 │                                                                            │ │                                      │
 │                                                                            │ │                                      │
 │                                                                            │ │                                      │
@@ -20,5 +20,5 @@
 │                                                                            │ │                                      │
 ╰────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ / commands   u switch project   r resume   h help   ctrl+c quit                                                     │
+│ / Settings   U Projects   R Resume   H Help   Ctrl + C Quit                                                         │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -1,15 +1,15 @@
-╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ Session  tether                                                                      ● ready · last active just now │
-│ Project  tether  D:\code\tether  +3 read-only                                                                       │
-│ Mode     ask · sandbox on                                                                                           │
+╭─ Tether (0.20.0) ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Session  tether                                                                                                     │
+│ Project  tether  D:\code\tether  +3 Read-Only                                                                       │
+│ Mode     Ask · Sandbox On                                                                                           │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Activity (2) ─────────────────────────────────────────────────────────────╮ ╭─ Connections (1) ────────────────────╮
-│ 14:48:43  ✓ read_file  .java-version  6ms                                  │ │ Google      connected                │
-│ 14:48:44  ✓ read_file ×3                                                   │ │ Tunnel      cloudflare               │
-│                                                                            │ │ Supervisor  enabled                  │
-│                                                                            │ │ Skills      2 enabled                │
-│                                                                            │ │                                      │
-│                                                                            │ │                                      │
+╭─ Activity ─────────────────────────────────────────────────────────────────╮ ╭─ Status ─────────────────────────────╮
+│ 14:48:43  ✓  read_file  .java-version  6ms                                 │ │ Session      ● Ready                 │
+│ 14:48:44  ✓  read_file ×3                                                  │ │ Last Active  Now                     │
+│                                                                            │ │ Google       Connected               │
+│                                                                            │ │ Tunnel       Cloudflare              │
+│                                                                            │ │ Supervisor   Enabled                 │
+│                                                                            │ │ Skills       2 Enabled               │
 │                                                                            │ │                                      │
 │                                                                            │ │                                      │
 │                                                                            │ │                                      │
@@ -20,5 +20,5 @@
 │                                                                            │ │ ✓ Approval mode set to auto          │
 ╰────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ / commands   u switch project   p pause   h help   esc dismiss   ctrl+c quit                                        │
+│ / Settings   U Projects   P Pause   H Help   Esc Dismiss   Ctrl + C Quit                                            │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

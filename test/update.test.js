@@ -1,24 +1,35 @@
 'use strict';
 require('./_env');
+// Stage B fault-injection and transactional self-updater verification.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const {
   checkForUpdate,
+  extractCompleteRelease,
   latestTag,
   installCommand,
-  stageInstallCommand,
+  gitInstallCommand,
+  localInstallCommand,
   stagedPackageDir,
   validateInstallDir,
+  validateLaunchers,
   safeInstallRelease,
+  parseChecksums,
+  findPendingRecovery,
+  inspectInstallation,
   REQUIRED_RUNTIME_FILES,
+  LATEST_TARBALL_URL,
+  versionTarballUrl,
+  checksumsUrl,
 } = require('../lib/update');
 
 const LS = 'aaa\trefs/tags/v0.7.4\nbbb\trefs/tags/v0.10.0\nccc\trefs/tags/v0.9.9\nddd\trefs/tags/not-a-version\n';
 
-function createFakeInstall(dir, version, { omit = [], postinstall = 'node lib/remove-ps1-shim.js' } = {}) {
+function createFakeInstall(dir, version, { omit = [], postinstall = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const omitSet = new Set(omit);
   for (const rel of REQUIRED_RUNTIME_FILES) {
@@ -37,165 +48,325 @@ function createFakeInstall(dir, version, { omit = [], postinstall = 'node lib/re
   }
 }
 
-test('the self-update command allows the postinstall and uses npm.cmd on Windows', () => {
-  const expected = (npm) =>
-    `${npm} install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether#v0.19.1`;
-  assert.strictEqual(installCommand('0.19.1', 'win32'), expected('npm.cmd'));
-  assert.strictEqual(installCommand('0.19.1', 'linux'), expected('npm'));
-  assert.strictEqual(installCommand('0.19.1'), expected(process.platform === 'win32' ? 'npm.cmd' : 'npm'));
-  assert.match(stageInstallCommand('0.19.1', 'C:\\tmp\\stage', 'win32'), /^npm\.cmd install -g --prefix "C:\\tmp\\stage" /);
+function createFakePrefix(base, version, { platform = 'win32', omit = [] } = {}) {
+  const prefix = path.join(base, 'live');
+  const pkgDir = stagedPackageDir(prefix, platform);
+  createFakeInstall(pkgDir, version, { omit });
+  if (platform === 'win32') {
+    fs.writeFileSync(path.join(prefix, 'tether.cmd'), `@ECHO OFF\r\nREM ${version}\r\n`);
+    fs.writeFileSync(path.join(prefix, 'tether'), `#!/bin/sh\n# ${version}\n`);
+  } else {
+    fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(prefix, 'bin', 'tether'), `#!/usr/bin/env node\n// ${version}\n`);
+  }
+  return { prefix, pkgDir };
+}
+
+function makeFakeDownloader(version, { payload = null, corruptChecksum = false, omitChecksumEntry = false, failDownload = false } = {}) {
+  const bytes = Buffer.from(payload || `fake-tgz-bytes-${version}`);
+  const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+  const downloads = [];
+  const downloadAsset = async (url, destFile) => {
+    downloads.push({ url, destFile });
+    if (failDownload) throw new Error('network reset');
+    if (url.endsWith('.tgz')) {
+      fs.writeFileSync(destFile, bytes);
+    } else if (url.endsWith('SHA256SUMS.txt')) {
+      const digest = corruptChecksum ? '0'.repeat(64) : hash;
+      const line = omitChecksumEntry ? `${digest}  other-file.tgz\n` : `${digest}  tether-${version}.tgz\n`;
+      fs.writeFileSync(destFile, line, 'utf8');
+    } else {
+      throw new Error(`Unexpected url ${url}`);
+    }
+    return destFile;
+  };
+  return { downloadAsset, downloads, hash };
+}
+
+test('canonical install commands use release tarballs, allow-remote=root, and npm.cmd + allow-scripts on Windows', () => {
+  const winLatest = installCommand(null, 'win32');
+  assert.strictEqual(winLatest, `npm.cmd install -g --allow-remote=root --allow-scripts=${LATEST_TARBALL_URL} ${LATEST_TARBALL_URL}`);
+  const linLatest = installCommand(null, 'linux');
+  assert.strictEqual(linLatest, `npm install -g --allow-remote=root ${LATEST_TARBALL_URL}`);
+  const winVer = installCommand('0.20.0', 'win32');
+  const vUrl = versionTarballUrl('0.20.0');
+  assert.strictEqual(winVer, `npm.cmd install -g --allow-remote=root --allow-scripts=${vUrl} ${vUrl}`);
+  assert.match(gitInstallCommand('0.20.0', 'win32'), /^npm\.cmd install -g --allow-git=root --allow-scripts=github:Asterobel\/tether github:Asterobel\/tether#v0\.20\.0$/);
+  assert.match(localInstallCommand('C:\\tmp\\tether-0.20.0.tgz', { prefix: 'C:\\tmp\\stage', platform: 'win32' }), /--allow-file=root --allow-scripts="[^"]+tether-0\.20\.0\.tgz"/);
+});
+test('a staged CLI that fails its startup probe cannot replace the live package', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-probe-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { pkgDir } = createFakePrefix(base, '0.20.0');
+  const phases = [];
+  const res = await safeInstallRelease('0.20.1', {
+    currentRoot: pkgDir, currentVersion: '0.20.0', platform: 'win32', tmpRoot: base,
+    downloadAsset: makeFakeDownloader('0.20.1').downloadAsset,
+    probe: () => false,
+    run(cmd, info) {
+      phases.push(info.phase);
+      createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.1');
+      return { status: 0 };
+    },
+  });
+  assert.deepStrictEqual(phases, ['stage']);
+  assert.equal(res.stage, 'validate-stage');
+  assert.ok(validateInstallDir(pkgDir, '0.20.0').ok);
+});
+test('invalid live install or changed candidate cannot enter replacement', async t => {
+  for (const damaged of [true, false]) {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-gate-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const { pkgDir } = createFakePrefix(base, '0.19.1', { omit: damaged ? ['lib/ui.js'] : [] });
+    let live = false;
+    const result = await safeInstallRelease('0.20.0', {
+      currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32', tmpRoot: base,
+      downloadAsset: makeFakeDownloader('0.20.0').downloadAsset,
+      run(command, info) {
+        if (info.phase === 'live') live = true;
+        else {
+          createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0');
+          if (!damaged) fs.appendFileSync(info.tgzPath, 'modified');
+        }
+        return { status: 0 };
+      },
+    });
+    assert.strictEqual(live, false);
+    assert.strictEqual(result.stage, damaged ? 'preflight' : 'checksum');
+  }
 });
 
-test('latest tag is the highest semver, not the last or alphabetical', () => {
+test('latest tag and parseChecksums work accurately', () => {
   assert.strictEqual(latestTag(LS), '0.10.0');
   assert.strictEqual(latestTag(''), null);
+  const sums = parseChecksums(`${'a'.repeat(64)}  tether-0.20.0.tgz\n${'b'.repeat(64)} *dist/tether.tgz\n`);
+  assert.strictEqual(sums.get('tether-0.20.0.tgz'), 'a'.repeat(64));
+  assert.strictEqual(sums.get('tether.tgz'), 'b'.repeat(64));
 });
 
-test('update offered only when newer, skipped for checkouts, opt-out and offline', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-'));
+test('release discovery never advertises incomplete releases, drafts, or prereleases', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-rel-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const list = async () => LS;
-  const notices = [];
-  const manual = { version: '0.10.0', root, env: {}, onUnavailable: (m) => notices.push(m) };
-  await checkForUpdate({ ...manual, list });
-  assert.deepStrictEqual(notices, []);
-  await checkForUpdate({ ...manual, list: async () => null });
-  assert.match(notices.pop(), /connection/);
-  assert.deepStrictEqual(await checkForUpdate({ version: '0.9.0', root, list, env: {} }), { current: '0.9.0', latest: '0.10.0' });
-  assert.strictEqual(await checkForUpdate({ version: '0.10.0', root, list, env: {} }), null);
-  assert.strictEqual(await checkForUpdate({ version: '0.9.0', root, list: async () => null, env: {} }), null); // offline
-  assert.strictEqual(await checkForUpdate({ version: '0.9.0', root, list, env: { TETHER_NO_UPDATE_CHECK: '1' } }), null);
+
+  // Missing SHA256SUMS.txt -> must NOT advertise
+  const incomplete = {
+    tag_name: 'v0.20.0', draft: false, prerelease: false,
+    assets: [{ name: 'tether-0.20.0.tgz', browser_download_url: versionTarballUrl('0.20.0') }],
+  };
+  assert.strictEqual(extractCompleteRelease(incomplete), null);
+  assert.strictEqual(await checkForUpdate({ version: '0.19.1', root, env: {}, fetchRelease: async () => incomplete }), null);
+
+  // Draft or prerelease -> must NOT advertise
+  const draft = {
+    tag_name: 'v0.20.0', draft: true, prerelease: false,
+    assets: [
+      { name: 'tether-0.20.0.tgz', browser_download_url: versionTarballUrl('0.20.0') },
+      { name: 'SHA256SUMS.txt', browser_download_url: checksumsUrl('0.20.0') },
+    ],
+  };
+  assert.strictEqual(await checkForUpdate({ version: '0.19.1', root, env: {}, fetchRelease: async () => draft }), null);
+
+  // Complete published release -> advertises immutable versioned tarball + checksums URL
+  const complete = { ...draft, draft: false };
+  const found = await checkForUpdate({ version: '0.19.1', root, env: {}, fetchRelease: async () => complete });
+  assert.strictEqual(found.latest, '0.20.0');
+  assert.strictEqual(found.tarballUrl, versionTarballUrl('0.20.0'));
+  assert.strictEqual(found.checksumsUrl, checksumsUrl('0.20.0'));
+
+  // Git checkout skips check
   fs.mkdirSync(path.join(root, '.git'));
-  await checkForUpdate({ ...manual, list });
-  assert.match(notices.pop(), /checkout/);
-  assert.strictEqual(await checkForUpdate({ version: '0.9.0', root, list, env: {} }), null); // git checkout
+  const notices = [];
+  assert.strictEqual(await checkForUpdate({ version: '0.19.1', root, env: {}, fetchRelease: async () => complete, onUnavailable: (m) => notices.push(m) }), null);
+  assert.match(notices[0], /checkout/i);
 });
 
-test('repository package.json includes postinstall under lib/ and passes install validation', () => {
+test('repository package.json resilient postinstall and full REQUIRED_RUNTIME_FILES pass validation', () => {
   const repoRoot = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.scripts.postinstall, 'node lib/remove-ps1-shim.js');
+  assert.match(pkg.scripts.postinstall, /remove-ps1-shim\.js/);
   assert.ok(pkg.files.includes('lib/'), 'lib/ must be included in package files');
   assert.strictEqual(validateInstallDir(repoRoot, pkg.version).ok, true);
+  assert.strictEqual(inspectInstallation({ root: repoRoot }).filesOk, true);
 });
 
-test('staging rejects missing packaged lifecycle scripts without touching live install', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-life-'));
+test('fault injection: failed download aborts before touching live install', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-dl-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const liveDir = path.join(base, 'live', 'node_modules', 'tether');
-  createFakeInstall(liveDir, '0.19.0');
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  const { downloadAsset } = makeFakeDownloader('0.20.0', { failDownload: true });
+  let ran = 0;
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, run: () => { ran++; return { status: 0 }; }, tmpRoot: base,
+  });
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.stage, 'download');
+  assert.strictEqual(ran, 0);
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
+});
 
-  let calls = 0;
-  const run = (cmd) => {
-    calls++;
-    const m = /--prefix "([^"]+)"/.exec(cmd);
-    assert.ok(m, 'first call must be isolated staging install');
-    createFakeInstall(stagedPackageDir(m[1], 'win32'), '0.19.1', { postinstall: 'node scripts/missing-shim.js' });
+test('fault injection: checksum mismatch and missing checksum entry reject candidate before staging', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-sha-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  let ran = 0;
+
+  const bad1 = makeFakeDownloader('0.20.0', { corruptChecksum: true });
+  const r1 = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset: bad1.downloadAsset, run: () => { ran++; return { status: 0 }; }, tmpRoot: base,
+  });
+  assert.strictEqual(r1.ok, false);
+  assert.strictEqual(r1.stage, 'checksum');
+  assert.match(r1.reason, /Checksum mismatch/);
+  assert.strictEqual(ran, 0);
+
+  const bad2 = makeFakeDownloader('0.20.0', { omitChecksumEntry: true });
+  const r2 = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset: bad2.downloadAsset, run: () => { ran++; return { status: 0 }; }, tmpRoot: base,
+  });
+  assert.strictEqual(r2.ok, false);
+  assert.strictEqual(r2.stage, 'checksum');
+  assert.strictEqual(ran, 0);
+});
+
+test('fault injection: failed backup aborts BEFORE destructive live replacement', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-bkfail-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  const { downloadAsset } = makeFakeDownloader('0.20.0');
+  const phases = [];
+  const run = (_cmd, info) => {
+    phases.push(info.phase);
+    if (info.phase === 'stage') createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0');
     return { status: 0 };
   };
-
-  const res = safeInstallRelease('0.19.1', { currentRoot: liveDir, currentVersion: '0.19.0', platform: 'win32', run, tmpRoot: base });
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, run, tmpRoot: base,
+    backupFn: () => { throw new Error('ENOSPC: no space left on device'); },
+  });
   assert.strictEqual(res.ok, false);
-  assert.strictEqual(res.stage, 'validate-stage');
-  assert.ok(res.missing.includes('scripts/missing-shim.js'));
-  assert.strictEqual(calls, 1, 'live install must never run when staging fails');
-  assert.strictEqual(validateInstallDir(liveDir, '0.19.0').ok, true, 'live install stays untouched');
+  assert.strictEqual(res.stage, 'backup');
+  assert.match(res.reason, /ENOSPC/);
+  assert.deepStrictEqual(phases, ['stage'], 'live install must NEVER run when backup fails');
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
 });
 
-test('failed live install that deletes previous directory rolls back automatically', (t) => {
+test('fault injection: concurrent update lock prevents overlapping updates', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-lock-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  const recRoot = path.join(base, 'rec');
+  fs.mkdirSync(recRoot, { recursive: true });
+  fs.writeFileSync(path.join(recRoot, 'update.lock'), JSON.stringify({ pid: process.pid, at: Date.now() }));
+  const { downloadAsset, downloads } = makeFakeDownloader('0.20.0');
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, run: () => ({ status: 0 }), tmpRoot: base, recoveryRoot: recRoot,
+  });
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.stage, 'lock');
+  assert.strictEqual(downloads.length, 0);
+});
+
+test('fault injection: single-download guarantee + failed live install restores BOTH package and launchers', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-rb-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const liveDir = path.join(base, 'live', 'node_modules', 'tether');
-  createFakeInstall(liveDir, '0.19.0');
+  const { prefix, pkgDir } = createFakePrefix(base, '0.19.1');
+  const { downloadAsset, downloads } = makeFakeDownloader('0.20.0');
+  const seenTgzPaths = [];
 
-  const run = (cmd) => {
-    const m = /--prefix "([^"]+)"/.exec(cmd);
-    if (m) {
-      createFakeInstall(stagedPackageDir(m[1], 'win32'), '0.19.1');
+  const run = (_cmd, info) => {
+    seenTgzPaths.push(info.tgzPath);
+    assert.strictEqual(fs.existsSync(info.tgzPath), true, 'exact downloaded tarball must still exist for both stage and live');
+    if (info.phase === 'stage') {
+      createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0');
       return { status: 0 };
     }
-    // Simulate npm deleting the previous global package directory on a failed upgrade.
-    fs.rmSync(liveDir, { recursive: true, force: true });
+    // Simulate destructive npm failure deleting both package dir and tether.cmd, leaving broken tether.ps1.
+    fs.rmSync(pkgDir, { recursive: true, force: true });
+    fs.rmSync(path.join(prefix, 'tether.cmd'), { force: true });
+    fs.writeFileSync(path.join(prefix, 'tether.ps1'), '# broken shim\n');
     return { status: 1 };
   };
 
-  const res = safeInstallRelease('0.19.1', { currentRoot: liveDir, currentVersion: '0.19.0', platform: 'win32', run, tmpRoot: base });
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, run, tmpRoot: base,
+  });
   assert.strictEqual(res.ok, false);
   assert.strictEqual(res.restored, true);
   assert.strictEqual(res.installedIntact, true);
-  assert.strictEqual(validateInstallDir(liveDir, '0.19.0').ok, true, 'previous version restored intact');
+  assert.strictEqual(downloads.length, 2, 'downloaded tgz + SHA256SUMS.txt exactly once');
+  assert.strictEqual(seenTgzPaths[0], seenTgzPaths[1], 'live install used the exact same validated tarball as staging');
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
+  assert.strictEqual(validateLaunchers(prefix, 'win32').ok, true);
+  assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), false, 'stray ps1 shim removed on rollback');
+  assert.match(fs.readFileSync(path.join(prefix, 'tether.cmd'), 'utf8'), /0\.19\.1/);
 });
 
-test('partially installed candidate (missing runtime file) is rejected and rolled back', (t) => {
+test('fault injection: partial live replacement (missing TetherSandbox.cs) rolls back cleanly', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-part-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const liveDir = path.join(base, 'live', 'node_modules', 'tether');
-  createFakeInstall(liveDir, '0.19.0');
-
-  const run = (cmd) => {
-    const m = /--prefix "([^"]+)"/.exec(cmd);
-    if (m) {
-      createFakeInstall(stagedPackageDir(m[1], 'win32'), '0.19.1');
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  const { downloadAsset } = makeFakeDownloader('0.20.0');
+  const run = (_cmd, info) => {
+    if (info.phase === 'stage') {
+      createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0');
       return { status: 0 };
     }
-    // Live install exits 0 but omits TetherSandbox.cs.
-    fs.rmSync(liveDir, { recursive: true, force: true });
-    createFakeInstall(liveDir, '0.19.1', { omit: ['lib/sandbox/TetherSandbox.cs'] });
+    fs.rmSync(pkgDir, { recursive: true, force: true });
+    createFakeInstall(pkgDir, '0.20.0', { omit: ['lib/sandbox/TetherSandbox.cs'] });
     return { status: 0 };
   };
-
-  const res = safeInstallRelease('0.19.1', { currentRoot: liveDir, currentVersion: '0.19.0', platform: 'win32', run, tmpRoot: base });
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, run, tmpRoot: base,
+  });
   assert.strictEqual(res.ok, false);
   assert.strictEqual(res.restored, true);
   assert.ok(res.missing.includes('lib/sandbox/TetherSandbox.cs'));
-  assert.strictEqual(validateInstallDir(liveDir, '0.19.0').ok, true);
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
 });
 
-test('interrupted live update triggers rollback and preserves recovery command', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-int-'));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const liveDir = path.join(base, 'live', 'node_modules', 'tether');
-  createFakeInstall(liveDir, '0.19.0');
-
-  const run = (cmd) => {
-    const m = /--prefix "([^"]+)"/.exec(cmd);
-    if (m) {
-      createFakeInstall(stagedPackageDir(m[1], 'win32'), '0.19.1');
-      return { status: 0 };
-    }
-    fs.rmSync(liveDir, { recursive: true, force: true });
-    throw new Error('SIGINT interrupted');
-  };
-
-  const res = safeInstallRelease('0.19.1', { currentRoot: liveDir, currentVersion: '0.19.0', platform: 'win32', run, tmpRoot: base });
-  assert.strictEqual(res.ok, false);
-  assert.strictEqual(res.restored, true);
-  assert.match(res.reason, /SIGINT interrupted/);
-  assert.match(res.recoveryCommand, /github:Asterobel\/tether#v0\.19\.1/);
-  assert.strictEqual(validateInstallDir(liveDir, '0.19.0').ok, true);
-});
-
-test('successful update validates installed version and cleans up staging/backup dirs', (t) => {
+test('fault injection: interrupted live install and successful update cleanup + pending recovery scan', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-ok-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const liveDir = path.join(base, 'live', 'node_modules', 'tether');
-  createFakeInstall(liveDir, '0.19.0');
+  const { prefix, pkgDir } = createFakePrefix(base, '0.19.1');
+  const recRoot = path.join(base, 'rec');
+  const { downloadAsset, hash } = makeFakeDownloader('0.20.0');
 
-  const run = (cmd) => {
-    const m = /--prefix "([^"]+)"/.exec(cmd);
-    if (m) {
-      createFakeInstall(stagedPackageDir(m[1], 'win32'), '0.19.1');
+  // 1. Interrupted live install rolls back
+  const rInt = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, tmpRoot: base, recoveryRoot: recRoot,
+    run: (_cmd, info) => {
+      if (info.phase === 'stage') { createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0'); return { status: 0 }; }
+      fs.rmSync(pkgDir, { recursive: true, force: true });
+      throw new Error('SIGINT interrupted');
+    },
+  });
+  assert.strictEqual(rInt.ok, false);
+  assert.strictEqual(rInt.restored, true);
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
+
+  // 2. Successful update installs v0.20.0 and leaves zero staging/backup leftovers
+  const rOk = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32',
+    downloadAsset, tmpRoot: base, recoveryRoot: recRoot,
+    run: (_cmd, info) => {
+      if (info.phase === 'stage') { createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0'); return { status: 0 }; }
+      fs.rmSync(pkgDir, { recursive: true, force: true });
+      createFakeInstall(pkgDir, '0.20.0');
+      fs.writeFileSync(path.join(prefix, 'tether.cmd'), '@ECHO OFF\r\nREM 0.20.0\r\n');
       return { status: 0 };
-    }
-    fs.rmSync(liveDir, { recursive: true, force: true });
-    createFakeInstall(liveDir, '0.19.1');
-    return { status: 0 };
-  };
-
-  const res = safeInstallRelease('0.19.1', { currentRoot: liveDir, currentVersion: '0.19.0', platform: 'win32', run, tmpRoot: base });
-  assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.version, '0.19.1');
-  assert.strictEqual(validateInstallDir(liveDir, '0.19.1').ok, true);
-  const leftovers = fs.readdirSync(base).filter((n) => n.startsWith('tether-upd-'));
-  assert.deepStrictEqual(leftovers, [], 'staging and backup directories cleaned up after success');
+    },
+  });
+  assert.strictEqual(rOk.ok, true);
+  assert.strictEqual(rOk.version, '0.20.0');
+  assert.strictEqual(rOk.sha256, hash);
+  assert.strictEqual(validateInstallDir(pkgDir, '0.20.0').ok, true);
+  assert.deepStrictEqual(findPendingRecovery(recRoot), []);
 });

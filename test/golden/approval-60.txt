@@ -4,9 +4,9 @@ Asks to run a shell command in D:\code\tether
   │ npm test
 
 Allow this?
-  y  Yes, run once
-  a  Yes, and always allow "npm test"
-  p  Yes, and always allow "npm *"
-❯ n  No
+Y  Yes, run once
+A  Yes, and always allow "npm test"
+P  Yes, and always allow "npm *"
+N  No (Default)
 
-esc to decline
+Esc Decline
