@@ -28,7 +28,7 @@ Open a new terminal and install tether:
 npm install -g --allow-git=root github:Asterobel/tether
 ```
 
-Tether checks for updates each time you start it and offers to install them.
+To install a specific release, append its tag (`github:Asterobel/tether#v0.18.0`) or install a downloaded GitHub Release tarball (`npm install -g ./tether-0.18.0.tgz`). Tether checks for newer release tags each time you start it and offers to update (set `TETHER_NO_UPDATE_CHECK=1` or `"updateCheck": false` to skip).
 
 ## Getting started
 
@@ -59,7 +59,21 @@ That's it. Mention the app in a conversation and start working on your projects.
 
 Gemini will ask for permission the first time it uses a tool that makes changes. Select **Always allow** if you'd rather not approve each subsequent use.
 
-Hotkeys in the tether terminal (one keypress, no Enter): `:` or `Ctrl+P` command palette, `h` help, `p` pause, `r` resume, `u` switch project, `Ctrl+C` quit. Adding a folder (`a`), showing the URL and code (`c`), and optional Settings live inside Help and the Command Palette so stray keypresses, pastes, or right-clicks on Home never open them. On a normal terminal tether takes over the whole screen, like Claude Code does, and gives your shell back untouched when you quit; the code only shows on the Connect screen (`h`, then `c`), where `r` makes a new one. Set `TETHER_ALTSCREEN=0` to keep the old inline screen.
+## Terminal interface
+
+On a normal terminal tether runs on the alternate screen and restores your shell untouched on exit (set `TETHER_ALTSCREEN=0` for the inline view).
+
+- **Home hotkeys (one keypress, no Enter):** `:` / `Ctrl+P` / `Ctrl+K` Command Palette, `h` Help, `p` pause, `r` resume, `u` switch active project, `Ctrl+C` quit.
+- **Input safety:** Right-clicks, bracketed paste, multi-character pastes, and bare `a` / `c` on Home are ignored so accidental clicks or clipboard pastes never open folder pickers or connect screens.
+- **Command Palette & Settings (`:` / `Ctrl+P`):** Search across all actions (Add folder, Switch project, Connect an app, Refresh approval code, Pause/Resume, **Settings**, Help, Quit). **Settings** lets you toggle optional integrations such as **T3 Code Compatibility** (off by default).
+- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add`):** Tabular directory and file explorer with `/` live search, `.` hidden files, `o`/`O` sort/reverse, `d` Windows drives, mouse wheel/click navigation, platform-accurate access metadata, and a side panel on wide terminals.
+- **Connect screen (`h`, then `c`):** Shows your MCP URL and one-time approval code; press `r` to generate a new code when eligible.
+
+## Optional T3 Code compatibility
+
+Using **T3 Code**? Tether includes an optional, provider-agnostic T3 Code compatibility layer (`"t3code": false` by default, zero startup overhead when off, and **no Gemini CLI required**). Enable it in **Command Palette → Settings → T3 Code Compatibility** (or `tether t3code enable`) to expose Tether's local MCP Gateway bridge (`tether mcp-stdio`) and optional local ACP session controls (`tether acp`) to any T3 Code provider (Antigravity, OpenCode, Codex, Claude Code).
+
+Read the full step-by-step walkthrough, Neon-style orchestration setup, and permission boundaries in the **[T3 Code Integration Guide](docs/t3code.md)**. *(Live external T3 Code desktop testing is currently pending UAT.)*
 
 > Gemini's custom apps currently require a personal Google account, a US location, Gemini Apps Activity enabled, and users to be at least 18 years old. These are requirements imposed by Google.
 
@@ -73,6 +87,7 @@ Hotkeys in the tether terminal (one keypress, no Enter): `:` or `Ctrl+P` command
 | `tether add-workspace D:\code` | Share all projects within a directory, including newly added ones |
 | `tether remove my-game` | Stop sharing a project |
 | `tether list` | List shared projects (sorted by recent use, active sessions at the bottom) |
+| `tether status` | Show the running hub, active sessions, config, and audit paths |
 | `tether sessions` | Show open tether terminals and their same-domain session URLs |
 | `tether use my-game` | Choose the active project: the only one Gemini can change. The others stay readable but read-only |
 | `tether supervise watch` | Watch closed activity events from a running tether over loopback (also `send`, `answer`, `pause`, `resume`, `status`, `reports`, `report <id>`) |
@@ -123,8 +138,11 @@ For more detailed logs, check:
 - `~/.tether/requests.log`
 - `~/.tether/audit.log`
 
+For T3 Code errors (`-32001` disabled, `-32002` session/project mismatch, or read-only fallback), run `tether t3code doctor` or see [docs/t3code.md](docs/t3code.md#troubleshooting).
+
 ## Documentation
 
-See the [reference documentation](docs/reference.md) for a complete list of commands, configuration options, and details on tether's security model.
+- [Reference documentation](docs/reference.md) — complete CLI, settings, TUI controls, approvals, sandbox, and security model.
+- [T3 Code Integration Guide](docs/t3code.md) — optional MCP Gateway, ACP control, native providers, orchestration, and troubleshooting.
 
 Each user should run their own instance of tether and connect using their own Google account. Keep your connection URL and approval code private.

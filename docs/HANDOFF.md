@@ -1,7 +1,7 @@
 # tether: state and handoff
 
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
-agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
+agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md), [reference.md](reference.md), and [t3code.md](t3code.md).
 
 Last updated: 2026-12-12, at 0.18.0 (TUI overhaul + optional, disabled-by-default T3 Code compatibility).
 
@@ -60,6 +60,7 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/update.js` | Update check at start (newest `vX.Y.Z` tag via `git ls-remote`) and self-update |
 | `lib/migrate.js` | One-time move of `~/.neon-bridge` to `~/.tether` (CLI only) |
 | `lib/cimd.js` | Client ID metadata document fetching |
+| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.18.0.md`) |
 | `test/*.test.js` | `node:test`; every file starts with `require('./_env')` (throwaway `TETHER_HOME`) |
 
 State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOME` still works): `config.json`,

@@ -242,21 +242,40 @@ Other keys:
   - **Dedicated session URLs (optional):** every worker also gets `https://<host>/s/<session>/mcp` with its own nonce-bound OAuth token (authorizing a closed session is refused, restarting invalidates old tokens, and cross-session `args.session` is refused). Use `--isolated` to make a terminal reachable only through its dedicated URL.
   - **Zero-downtime close & auto-exit:** closing Terminal 1 does not bounce the tunnel or strand other terminals; `tether supervise` automatically falls back to the sole remaining session. After the last worker closes (or all worker PIDs die), the daemon stops the tunnel, removes `hub.json`, and exits automatically after its grace window (`10 s` for tunnels; `250 ms` for `--tunnel none`, overridable via `TETHER_HUB_GRACE_MS`). If the daemon itself dies unexpectedly, open workers spawn a replacement and re-attach. `tether sessions` lists open terminals (`id`, `project`, `folder`, `pid`, flags, URL), and `tether list` sorts inactive projects by recent use with active sessions at the bottom.
 
-## Terminal UI, Command Palette, and File Browser
+## Terminal UI, Command Palette, File Browser, and Settings
 
-- **Home hotkeys (one keypress, no Enter):** `h` Help, `:` / `Ctrl+P` / `Ctrl+K` Command Palette, `p` pause, `r` resume, `u` switch active project, `Ctrl+C` quit. Right-clicks, bracketed paste, multi-character burst pastes, and bare `a` / `c` on Home are ignored so accidental clicks or clipboard pastes never open folder pickers or connect screens.
-- **Command Palette (`:`, `Ctrl+P`, `Ctrl+K`):** top-anchored searchable overlay filtering across labels, categories, shortcuts, descriptions, and keywords. Supports arrow/`Tab`/`PgUp`/`PgDn`/mouse-wheel/left-click navigation (right-click ignored) and `Esc` to clear the query before closing. Exposes Add folder, Switch project, Connect an app, Refresh approval code (when eligible), Pause/Resume, **Settings**, Help & session info, and Quit (plus **T3 Code setup & diagnostics** only when T3 Code Compatibility is enabled).
-- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add` with no path):** tabular explorer showing directories (first) and files with MIME-style types, human-readable sizes, and platform-accurate access metadata (`attr`: `writable` or `read-only` from the DOS bit on Windows; `perms`: 9-character POSIX mode bits on Linux/macOS). Controls: `↑`/`↓`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`/mouse wheel to move, `Enter`/`→`/`l`/double-click to open, `←`/`h`/`Backspace` for parent directory, `d` for Windows drives, `Space`/`s` to select a folder (validated by `folderProblem`), `/` live search, `.` toggle hidden entries, `o`/`O` cycle/reverse sort (`name`, `size`, `type`, `mtime`), `Esc`/`q` to cancel. Wide terminals (`cols >= 100`, `rows >= 14`) add a right-hand `Selection` and `Keys` panel.
+- **Home hotkeys & input protection (one keypress, no Enter):** `h` Help, `:` / `Ctrl+P` / `Ctrl+K` Command Palette, `p` pause, `r` resume, `u` switch active project, `Ctrl+C` quit. `lib/keys.js` parses bracketed paste (`\x1b[200~...\x1b[201~`, chunk-split safe) and SGR/X10 mouse sequences; `lib/prompt.js` enables bracketed paste on TTYs and tags contiguous multi-character printable bursts as `pasted: true` (preserving single-key repeat). Mouse clicks, pastes, and bare `a` / `c` on Home are ignored so accidental right-clicks or clipboard pastes never open folder pickers or connect screens.
+- **Command Palette (`:`, `Ctrl+P`, `Ctrl+K`):** top-anchored searchable overlay filtering across labels, categories, shortcuts, descriptions, and keywords. Supports arrow/`Tab`/`PgUp`/`PgDn`/`Home`/`End`/mouse-wheel/left-click (double-click runs; right-click ignored), `Ctrl+U` clear query, and `Esc` clear-then-close. Safely fits short windows (`90×8`).
+
+| Palette Action | Category | Shortcut | Shown when |
+|---|---|---|---|
+| **Add folder** | Projects | `h > a` | Always |
+| **Switch project** | Projects | `u` | Always |
+| **Connect an app** | Apps | `h > c` | Always |
+| **Refresh approval code** | Apps | `r` | Hub supports rotation and session is not yet connected |
+| **Pause session** / **Resume session** | Supervisor | `p` / `r` | Supervisor is enabled |
+| **Settings** | Preferences | — | Always (shows live `T3 Code Compatibility: on/off` status) |
+| **T3 Code setup & diagnostics** | Integrations | `h > t` | Only when T3 Code Compatibility is enabled |
+| **Help & session info** | Help | `h` | Always |
+| **Quit tether** | Session | `ctrl+c` | Always |
+
+- **Settings (`:` → Settings):** responsive overlay (`40×10` and `90×8` safe) to toggle **T3 Code Compatibility** (`Space`/`Enter`) and open on-demand **T3 Code setup & diagnostics** when enabled.
+- **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add` with no path):** tabular explorer showing directories (first) and files with MIME-style types, human-readable sizes, and platform-accurate access metadata (`attr`: `writable` or `read-only` from the DOS bit on Windows; `perms`: 9-character POSIX mode bits on Linux/macOS — never synthetic POSIX triads on Windows).
+  - **Controls:** `↑`/`↓`/`j`/`k`/`PgUp`/`PgDn`/`g`/`G`/mouse wheel to move; `Enter`/`→`/`l`/double-click to open directory; `←`/`h`/`Backspace` for parent directory; `d` for Windows drives; `Space`/`s` to select highlighted folder (or current folder when a file is highlighted, validated by `folderProblem`); `/` live search (`Enter` apply, `Esc` clear); `.` toggle hidden entries; `o`/`O` cycle/reverse sort (`name`, `size`, `type`, `mtime`); `Esc`/`q` to cancel.
+  - **Adaptive columns:** `cols < 52` shows path + badges; `>= 52` adds `size`; `>= 68` adds tree connectors + MIME `type`; `>= 74` adds relative/absolute `idx`; `>= 76` adds `attr`/`perms`; `>= 100` (with `rows >= 14`) adds a right-hand `Selection` and `Keys` panel.
 
 ## Optional T3 Code Compatibility (MCP Gateway, ACP Control & Compliance)
 
+See the dedicated **[T3 Code Integration Guide](t3code.md)** for the full architecture diagram, beginner walkthrough, native provider options, Neon-style orchestration prompts, and troubleshooting. Live external T3 Code desktop testing is currently pending UAT.
+
 T3 Code compatibility is an **optional, provider-agnostic extension** that is **disabled by default** (`"t3code": false`). Tether does not require, detect, or install Gemini CLI, never wraps Google OAuth credentials, never automates `gemini.google.com`, and never relays IDE chat prompts into Gemini web.
 
-### Lifecycle & Zero-Overhead Disabled State
+### Lifecycle & Measured Disabled-State Overhead
 
 - **When disabled (default):** `tether.js` does not load `lib/t3code.js`, `lib/acp.js`, or `lib/mcp-stdio.js` at startup; no dependency probing runs; no extra timers, listeners, subprocesses, or files are created; Help hides `t` and Command Palette hides T3 Code setup; Hub returns `404` on `POST /sessions/<id>/mcp` via an in-memory flag (zero disk I/O on normal Hub requests); `tether mcp-stdio`, `tether acp`, and `tether t3code doctor` fail closed before activating.
+- **Measured 5-run disabled-state benchmark:** `0` T3 Code modules in `require.cache`, `0` extra active handles/timers, `0` Hub hot-path `fs.readFileSync` calls across `2,000` requests, `0 ms` idle CPU over `200 ms`, and Hub throughput indistinguishable from baseline (`8,578 req/s` vs `8,330 req/s`).
 - **Enabling:** Open Command Palette (`:` / `Ctrl+P` / `Ctrl+K`) → **Settings** → toggle **T3 Code Compatibility** on (or run `tether t3code enable`). Persists `"t3code": true` atomically in `config.json` and syncs the running Hub immediately.
-- **Disabling (authoritative revocation):** Toggle **T3 Code Compatibility** off in Settings (or run `tether t3code disable`). Persists `"t3code": false`, syncs the running Hub to `false` (authoritatively verified against `config.json`), immediately aborts all in-flight T3 Code loopback MCP requests (propagating `AbortSignal` through the worker to kill any active `run_command` subprocess tree and withhold output), rejects further ACP/MCP-stdio requests with JSON-RPC error `-32001`, releases tracked handles, and leaves unrelated Tether / Gemini web sessions undisturbed.
+- **Disabling (authoritative revocation):** Toggle **T3 Code Compatibility** off in Settings (or run `tether t3code disable`). Persists `"t3code": false`, syncs the running Hub to `false` (authoritatively verified against `config.json`), rejects mid-body races (`404`), immediately aborts all in-flight T3 Code loopback MCP requests (propagating `AbortSignal` through `lib/workspace.js` to kill any active `run_command` subprocess tree and withhold output), rejects further ACP/MCP-stdio requests with JSON-RPC error `-32001`, releases tracked handles, and leaves unrelated Tether / Gemini web sessions undisturbed.
 
 ### Registering Tether in T3 Code
 
@@ -302,7 +321,8 @@ All of them connect outward from your PC, so there's no port forwarding and your
   in `~/.tether/oauth.json`.
 - Each project is jailed: paths are resolved through symlinks and junctions and have to stay inside. Drive roots,
   your home folder and the settings folder can't be shared.
-- Settings live outside every shared folder, so Gemini can't give itself more access.
+- Settings live outside every shared folder, so Gemini can't give itself more access. Config edits (`editConfig`) serialize behind an atomic `~/.tether/config.json.lock` with stale-PID recovery and retryable rename so concurrent processes do not lose updates.
+- Request cancellation (`AbortSignal`) propagates from HTTP/Hub disconnects and T3 Code revocation through `lib/workspace.js` into `run_command`, terminating the child process tree (`killTree`) and withholding partial output.
 - Every sign-in, write, commit and task is logged to `~/.tether/audit.log`. `requests.log` has one metadata line
   per request (never file contents or tokens).
 - The tunnel provider decrypts traffic at its edge, like any site behind it. Tailscale is the exception.
@@ -320,9 +340,11 @@ win.
 - `requests.log` shows rejected requests (401 sign-in expired, 413 too big, 429 too many) and requests Gemini gave
   up on.
 - Cloudflare's own counters: `curl http://127.0.0.1:20241/metrics`.
+- T3 Code errors: `-32001` means T3 Code Compatibility is disabled (`:` → **Settings** or `tether t3code enable`); `-32002` means multiple sessions are open or `cwd` belongs to a different project (start `tether` in that project folder or pass `--session <id>`). Run `tether t3code doctor` for on-demand diagnostics, or see [`docs/t3code.md`](t3code.md#troubleshooting).
 
-## Development
+## Installation, updates, and development
 
-`npm test`. Uses `node:test`, no dependencies.
-
-Releases: bump `version` in package.json, commit, then `git tag vX.Y.Z` and `git push --tags`. The update check offers the newest `vX.Y.Z` tag. Running from a git checkout skips the check.
+- **Install:** `npm install -g --allow-git=root github:Asterobel/tether` (or `#vX.Y.Z` for a specific tag, or `npm install -g ./tether-X.Y.Z.tgz` from a GitHub Release tarball).
+- **Updates:** On startup, installed copies compare `package.json` against the newest `vX.Y.Z` tag (`git ls-remote`) and offer to upgrade; git checkouts skip the check (update with `git pull`). Disable with `"updateCheck": false` or `TETHER_NO_UPDATE_CHECK=1`.
+- **Tests:** `npm test`. Uses `node:test`, zero dependencies.
+- **Releases:** bump `version` in `package.json`, update `docs/HANDOFF.md` and `docs/releases/vX.Y.Z.md`, commit, push `main`, tag `vX.Y.Z`, push tags, and publish the GitHub Release (`npm pack` + `gh release create`).
