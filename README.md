@@ -119,6 +119,9 @@ It cannot:
 
 Sensitive files, including `.env` files, SSH keys, and cloud credentials, are blocked by default.
 
+Whatever Gemini reads through tether goes to Google as part of your chat. Google says some chats are reviewed by
+people and can be used to improve its models ([Gemini Apps Privacy Hub](https://support.google.com/gemini/answer/13594961)).
+
 Build and test commands are limited to project-specific tooling such as npm, Maven, Gradle, Cargo, Go, .NET, pytest, and Make. When running in ask mode, you'll approve these operations directly from your terminal.
 
 ## Troubleshooting
