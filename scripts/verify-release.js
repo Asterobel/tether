@@ -42,12 +42,27 @@ async function verify(dir, cli) {
     assert.ok(validateInstallDir(pkg, version).ok);
     const bin = win ? 'tether.cmd' : path.join(prefix, 'bin', 'tether');
     if (win) assert.equal(fs.existsSync(path.join(prefix, 'tether.ps1')), disabled);
-    for (const flag of ['--version', '-v', '--help']) {
+    for (const flag of ['--version', '-v', '--help', 'status']) {
       const run = spawnSync(win ? 'cmd.exe' : bin, win ? ['/d', '/c', bin, flag] : [flag],
         { cwd: prefix, encoding: 'utf8', timeout: 10000 });
       assert.equal(run.status, 0, run.stderr);
-      if (flag !== '--help') assert.equal(run.stdout.trim(), version);
+      if (flag === '--version' || flag === '-v') assert.equal(run.stdout.trim(), version);
+      if (flag === 'status') assert.ok(run.stdout.includes(version), run.stdout);
     }
+    // Verify installed shared CLI engine and Settings Commands surface load and evaluate cleanly from the installed prefix.
+    const cliEntry = path.join(pkg, 'lib', 'cli.js');
+    const palEntry = path.join(pkg, 'lib', 'palette.js');
+    delete require.cache[require.resolve(cliEntry)];
+    delete require.cache[require.resolve(palEntry)];
+    const installedCli = require(cliEntry);
+    const installedPalette = require(palEntry);
+    const parsed = installedCli.inspectCliLine('tether commands allow "npm test" --project demo', { inSession: true });
+    assert.equal(parsed.valid, true);
+    assert.equal(parsed.requiresReview, true);
+    const prefixCheck = installedCli.inspectCliLine('tether s', { inSession: true });
+    assert.equal(prefixCheck.incomplete, true);
+    assert.ok(prefixCheck.matches.includes('status'));
+    assert.equal(installedPalette.CLI_PREFIX, 'tether ');
   };
   try {
     process.env.TETHER_HOME = path.join(root, 'state');

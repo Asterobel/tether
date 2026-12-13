@@ -29,7 +29,7 @@ CLI command engine (`lib/cli.js`). See [v0.20.1 release notes](releases/v0.20.1.
   - [M] Full `npm:test` via `run_task`: **480 passed, 3 skipped, 3 environmental failures** (0 product/test-code failures; the 3 failures occur strictly when running as a child of the live protected Tether process: `test/process-protect.test.js:50` baseline probe and `test/non-interactive.test.js:78,96` restricted-token Node `ncrypto::CSPRNG`).
   - [M] Single-run worker benchmark (`node scripts/bench-tui.js --worker D:\computer-science\tether`): `renderPerFrameMs: 0.0716 ms`, `warmUs: 4.25 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`.
   - [M] `git diff --check`: clean.
-  - **Host-terminal release commands remaining outside sandbox:** standalone `npm test`, `node scripts/bench-tui.js --compare-head`, `node scripts/pack-release.js .\release-check`, `node scripts/verify-release.js .\release-check`, `git tag v0.20.1 && git push --tags`, and GitHub release publication with `tether-0.20.1.tgz`, `tether.tgz`, and `SHA256SUMS.txt`.
+  - **Host-terminal release commands remaining outside sandbox:** standalone `npm.cmd test`, `node scripts/bench-tui.js --compare v0.20.0`, `node scripts/pack-release.js .\release-check`, `node scripts/verify-release.js .\release-check`, `git tag v0.20.1 && git push origin v0.20.1`, and GitHub release publication with `tether-0.20.1.tgz`, `tether.tgz`, and `SHA256SUMS.txt`.
 
 ## What tether is
 

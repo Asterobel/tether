@@ -7,8 +7,9 @@
  * loopback MCP HTTP throughput/latency, and resident memory.
  *
  * Usage:
- *   node scripts/bench-tui.js                 # 5-iteration benchmark on current working tree
- *   node scripts/bench-tui.js --compare-head  # Host terminal: 5-iteration alternating HEAD vs working tree + cold startup
+ *   node scripts/bench-tui.js                     # 5-iteration benchmark on current working tree
+ *   node scripts/bench-tui.js --compare-head      # Host terminal: 5-iteration alternating HEAD vs dirty working tree
+ *   node scripts/bench-tui.js --compare v0.20.0   # Host terminal: 5-iteration alternating <ref> vs working tree
  */
 const fs = require('fs');
 const os = require('os');
@@ -328,21 +329,35 @@ async function main() {
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-bench-'));
   const head = path.join(tmp, 'head');
-  const compare = process.argv.includes('--compare-head');
+  const cmpIdx = process.argv.indexOf('--compare');
+  const compareRef = cmpIdx >= 0 ? process.argv[cmpIdx + 1] : (process.argv.includes('--compare-head') ? 'HEAD' : null);
+  if (cmpIdx >= 0 && (!compareRef || compareRef.startsWith('-'))) {
+    throw new Error('--compare requires a git revision (for example: --compare v0.20.0)');
+  }
+  const compare = !!compareRef;
+  let baseSha = null;
+  let candidateSha = null;
+  let dirty = false;
   try {
+    candidateSha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    dirty = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim().length > 0;
     if (compare) {
+      baseSha = execFileSync('git', ['rev-parse', '--short', compareRef], { cwd: ROOT, encoding: 'utf8' }).trim();
+      if (baseSha === candidateSha && !dirty) {
+        throw new Error(`Refusing identical comparison: base ${compareRef} (${baseSha}) equals clean HEAD (${candidateSha}). Pass --compare <earlier-ref>.`);
+      }
       fs.mkdirSync(head);
       const archive = path.join(tmp, 'base.tar');
-      execFileSync('git', ['archive', '-o', archive, 'HEAD'], { cwd: ROOT });
+      execFileSync('git', ['archive', '-o', archive, compareRef], { cwd: ROOT });
       execFileSync('tar', ['-xf', archive, '-C', head]);
     }
     const runs = { candidate: [] };
-    if (compare) runs.head = [];
+    if (compare) runs.base = [];
     const order = [];
     for (let i = 0; i < 5; i++) {
       for (const side of (i % 2 ? Object.keys(runs) : Object.keys(runs).reverse())) {
         order.push(side);
-        const cwd = side === 'head' ? head : ROOT;
+        const cwd = side === 'base' ? head : ROOT;
         const env = { ...process.env, TETHER_HOME: path.join(fs.mkdtempSync(path.join(tmp, 'run-')), 'home') };
         const run = args => execFileSync(process.execPath, args, { cwd, env, encoding: 'utf8', timeout: 60000 });
         const row = JSON.parse(run([__filename, '--worker', cwd]));
@@ -362,7 +377,13 @@ async function main() {
         if (values[0] !== null) summary[key][side] = [Math.min(...values), median(values), Math.max(...values)];
       }
     }
-    console.log(JSON.stringify({ node: process.version, order, runs, summary }, null, 2));
+    console.log(JSON.stringify({
+      node: process.version,
+      comparison: compare ? { baseRef: compareRef, baseSha, candidateSha, dirty } : { candidateSha, dirty },
+      order,
+      runs,
+      summary,
+    }, null, 2));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
