@@ -3,21 +3,33 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated 2026-12-13. Version 0.20.0.
+Last updated 2026-12-13. Version 0.20.1.
 
 ## Release checkpoint
 
-Owner approved the visual review. Merged remote main b3e6fce with the local candidate 7dd4b25.
-See [verification](verification.md), [measurements](benchmark-0.20.md),
-[rendered review](design/preview-0.20.md) and [reference](reference.md).
+Follow-up release `v0.20.1` builds on `v0.20.0` (`e7beedb`, preserved intact) with application-wide
+responsive fullscreen geometry and in-session Settings **Commands** backed by a shared zero-dependency
+CLI command engine (`lib/cli.js`). See [v0.20.1 release notes](releases/v0.20.1.md), [reference](reference.md),
+[verification](verification.md), and [measurements](benchmark-0.20.md).
 
-Integrated shared frame, screen, fullscreen and palette changes with picker, discovery,
-projects, setup draft, prompt, Hub, config and CLI. Skills now supports Select All and
-Clear All, preserves focus after toggles and saves reviewed choices at Finish Setup.
-Fixed compact Last Active clipping and emoji/keycap widths. 61 review frames refreshed. Package and updater checks cover new modules.
+### v0.20.1 Geometry & Settings Commands
 
-[M] Merged Windows run passed sandbox verification and npm test (469 passed, zero failed,
-three skipped). See verification.md for earlier candidate runs.
+- **Shared Fullscreen Geometry:**
+  - Standardized outer application width (`outerWidth(cols) = cols > 1 ? cols - 1 : 1`) and shared temporary bottom-panel space reservation (`bottomPanel` / `bottomH` / `bottomCompact`) in `lib/frame.js`.
+  - Updated `lib/palette.js`, `lib/projects.js`, `lib/picker.js`, `lib/prompt.js`, and `lib/screen.js` so Home, Settings, Projects, Share Folders, File Browser, Help, Connect, Setup, and Skills occupy identical outer viewport dimensions with bottom-anchored Controls, top-aligned compact rows, and preserved selection/scroll across resize, while `confirmation: true` dialogs stay content-sized.
+- **Settings Commands & Shared CLI Engine:**
+  - Extracted authoritative CLI command engine into `lib/cli.js` (registered in `lib/update.js` `REQUIRED_RUNTIME_FILES` and `test/glyphs.test.js` `TUI_FILES`, lazy-loaded on demand only when Commands opens or an external CLI subcommand runs).
+  - Settings `/` immediately opens **Commands** with an immutable `tether ` prefix (no Settings Search mode; Settings entries never filtered; smart paste avoids duplicating `tether `; `Tab Complete` advertised only when completion/candidates exist; `Esc` restores Settings; Search in Projects and File Browser preserved).
+  - Contextual Details distinguishes empty input, incomplete prefixes (`Available Matches:` + `Press Tab to complete.` without premature errors), explicit invalid-argument diagnostics (`Invalid ...` + `Expected: ...` + `Usage: ...`), and security review warnings.
+  - Added width-aware wrapped vertical scrolling (`wrapOutputLines` in `lib/palette.js`) for substantial command output (`tether help`, `list`, `status`, `doctor`, `commands`) so long lines are never silently truncated.
+  - Added lock-bounded TOCTOU revalidation (`expectedConfig` checked inside `editConfig()`'s atomic `${file}.lock` critical section in `lib/config.js`, `lib/skills.js`, `lib/cli.js`, and `tether.js`) and sandbox-aware workspace cache invalidation in `lib/workspace.js`.
+- **Measured verification:**
+  - [M] Focused suite (`cli-command-entry`, `palette`, `frame`, `golden`, `glyphs`, `projects`, `picker`, `screen`): **107/107 passed**.
+  - [M] Production preview matrix (`node scripts/preview-tui.js --matrix --all --verify`): **576/576 renders passed** across 64 states × all 9 sizes (`30x7` through `200x48`).
+  - [M] Full `npm:test` via `run_task`: **480 passed, 3 skipped, 3 environmental failures** (0 product/test-code failures; the 3 failures occur strictly when running as a child of the live protected Tether process: `test/process-protect.test.js:50` baseline probe and `test/non-interactive.test.js:78,96` restricted-token Node `ncrypto::CSPRNG`).
+  - [M] Single-run worker benchmark (`node scripts/bench-tui.js --worker D:\computer-science\tether`): `renderPerFrameMs: 0.0716 ms`, `warmUs: 4.25 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`.
+  - [M] `git diff --check`: clean.
+  - **Host-terminal release commands remaining outside sandbox:** standalone `npm test`, `node scripts/bench-tui.js --compare-head`, `node scripts/pack-release.js .\release-check`, `node scripts/verify-release.js .\release-check`, `git tag v0.20.1 && git push --tags`, and GitHub release publication with `tether-0.20.1.tgz`, `tether.tgz`, and `SHA256SUMS.txt`.
 
 ## What tether is
 
@@ -76,6 +88,14 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+### 0.20.1 (2026-12-13)
+
+Standardized fullscreen outer geometry across all primary TUI views, added Settings **Commands**
+(`/` opens prefilled `tether ` command bar with contextual Details, Tab completion, operation-level
+reviews, lock-bounded config revalidation, wrapped scrollable output, and immediate runtime sync),
+extracted the shared lazy-loaded CLI engine (`lib/cli.js`), and fixed live sandbox cache invalidation
+in `lib/workspace.js`.
 
 ### 0.20.0 (2026-12-13)
 

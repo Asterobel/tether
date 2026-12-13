@@ -1,11 +1,23 @@
 ╭─ Settings ──────────────╮ ╭─ Details ───────────────────╮
 │ Add Folders             │ │ Approval Mode               │
-│ Projects                │ │ Ask confirms commits,       │
-│ Approval Mode           │ │ pushes, merges, tasks, and  │
-│ Activity Feed           │ │ commands; auto approves …   │
+│ Projects                │ │                             │
+│ Approval Mode           │ │ Ask confirms commits,       │
+│ Activity Feed           │ │ pushes, merges, tasks, and  │
+│                         │ │ commands; auto approves     │
+│                         │ │ inside the sandbox.         │
+│                         │ │                             │
 │                         │ │ Current    Ask              │
 │                         │ │ Default    Ask              │
 │                         │ │ Scope      Global           │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
+│                         │ │                             │
 ╰─────────────────────────╯ ╰─────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────╮
 │ ↑↓ Navigate   Enter Select   ←→ Adjust   Esc Close      │

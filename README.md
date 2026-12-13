@@ -61,7 +61,7 @@ URL and follow the prompts. Keep the approval code private.
 
 ## Terminal interface
 
-- **/** opens Settings. Press **/** inside the list to search. Details shows the selected option.
+- **/** opens Settings. Press **/** inside Settings to open **Commands** (`tether ` prefilled). Details shows the selected option or command.
 - **U** opens Projects. Search by name across workspaces or open a workspace with Enter.
 - **P** pauses and **R** resumes when supervision is available. **H** opens Shortcuts and Diagnostics.
 - **Ctrl + C** exits. In an approval prompt, Enter and Esc decline.

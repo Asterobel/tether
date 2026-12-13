@@ -251,10 +251,27 @@ A Notification appears beneath Status when space permits. Esc dismisses it.
 Success notices last about three seconds, warnings seven and update offers eight.
 
 Press **/** for Settings. Use Up and Down to navigate, Enter to select, Left or Right to adjust,
-and **/** to search. Esc clears search before closing the list. Details shows current and default
+and **/** to open **Commands**. Esc closes Commands before closing Settings. Details shows current and default
 values. Settings are global. **Icon Style** saves `iconStyle` as `standard`, `nerd` or `ascii`.
 Choose Nerd Font only with a compatible font such as Cascadia Code NF or JetBrainsMono Nerd Font Mono.
 `TETHER_ASCII=1` selects ASCII glyphs. H opens Shortcuts and Diagnostics.
+
+### Commands in Settings
+
+Press **/** inside Settings to open the **Commands** panel with `tether ` prefilled. Enter any supported
+Tether CLI command and arguments without closing the session (for example,
+`add "D:\code\my app" --read-only`, `use demo`, `status`, or `commands allow "npm test"`).
+Settings entries stay intact and unfiltered while **Details** updates live with the recognized command,
+parsed arguments, validation errors, or review notices. Press **Tab** when completion is available,
+**Enter** to execute or review, and **Esc** to return to Settings. Pasting either a full `tether ...`
+command or argument-only input never duplicates the prefix and never executes automatically.
+
+- Read-only commands (`--version`, `help`, `list`, `sessions`, `status`, `doctor`, `approvals`, `commands`, `skills list`, `sandbox check`, `supervise status|reports|report`) run immediately; substantial multi-line output opens a bounded scrollable view.
+- Configuration changes (`add`, `add-workspace`, `remove`, `use`, `mode ask`, `approvals <action> ask|deny`, `commands deny|remove`, `skills enable|disable`) take effect immediately in the running session; `tunnel`, `name`, and `revoke` note when a restart is required.
+- Security-sensitive or destructive operations (`mode auto`, `approvals <action> auto`, `commands allow`, `skills enable --all`, `sandbox remove`, `revoke`) open a **Review Command** confirmation dialog and revalidate configuration inside the atomic config lock before committing.
+- Interactive commands (`tether add`, `tether add-workspace`, `tether skills select`, `tether setup`) open their existing in-app TUI flows.
+- Commands that stream continuously or launch a second server process (`tether supervise watch`, start flags such as `--port` or `--hub-daemon`) are refused in-session and must be run in a separate terminal.
+- Commands is local-user only and is never exposed over MCP, Hub, or Supervisor endpoints. Typing, pasting, or Tab completion never executes a command.
 
 ### File Browser
 

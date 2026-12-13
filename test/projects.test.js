@@ -54,12 +54,12 @@ test('provisional selector has no commit and Q during search never cancels', asy
 });
 
 test('review and project rendering bounded across widths and styles', () => {
-  for (const [cols, rows] of [[30, 7], [40, 10], [60, 24], [80, 24], [90, 8], [120, 18], [135, 18], [160, 40]]) {
+  for (const [cols, rows] of [[30, 7], [40, 10], [60, 24], [80, 24], [90, 8], [120, 18], [135, 18], [160, 40], [200, 48]]) {
     for (const enabled of [true, false]) for (const iconStyle of ['standard', 'ascii', 'nerd']) {
       for (const state of [{}, { query: 'app' }, { review: [{ path: '/code', name: 'code', type: 'workspace', scope: 'marked', children: ['one', 'two'] }] }]) {
         const lines = renderProjects({ projects, cols, rows, iconStyle, theme: createTheme(enabled), ...state });
-        assert.ok(lines.length <= rows);
-        for (const line of lines) assert.equal(cellWidth(line), cols, line);
+        assert.equal(lines.length, rows);
+        for (const line of lines) assert.equal(cellWidth(line), cols - 1, line);
       }
     }
   }

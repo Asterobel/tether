@@ -187,11 +187,62 @@ function browserPreview(tabs = 0, iconStyle = 'standard', setup = false, selecte
 
 function createRenderers(fx) {
   const { baseModel, events, notification, paletteCommands } = fx;
-  const settings = (cursor = 0, query = '') => (cols, rows, _theme, color) =>
+  const settings = (cursor = 0, commandArgs = null, { allowCli = true, afterKeys = [], onRunCli = null } = {}) => (cols, rows, _theme, color) =>
     captureInteractive(cols, rows, color, (input, output) => ({
-      done: palette.openPalette({ commands: paletteCommands, title: 'Settings', state: { cursor }, input, output, color }),
-      afterRender: async inp => { if (query) { inp.write('/'); inp.write(query); } },
-    }), { dismissKeys: query ? ['\x1b', '\x1b'] : ['\x1b'] });
+      done: palette.openPalette({
+        commands: paletteCommands,
+        title: 'Settings',
+        state: { cursor },
+        allowCli,
+        getCliContext: () => ({ projects: ['tether', 'germanium', 'personal-website'], skills: ['review-docs', 'test-plan'] }),
+        onRunCli,
+        input,
+        output,
+        color,
+      }),
+      afterRender: async inp => {
+        if (commandArgs !== null) {
+          inp.write('/');
+          if (commandArgs) inp.write(commandArgs);
+        }
+        for (const k of afterKeys) {
+          await tick(10);
+          inp.write(k);
+          if (k === '\x1b') await tick(60);
+        }
+        await tick(15);
+      },
+    }), { dismissKeys: commandArgs !== null ? ['\x1b', '\x1b'] : ['\x1b'] });
+  const commandOutputPreview = () => (cols, rows, _theme, color) =>
+    captureInteractive(cols, rows, color, (input, output) => ({
+      done: palette.showCommandOutput({
+        title: 'Help',
+        summary: 'Tether CLI Help',
+        lines: require('../lib/cli').HELP.split('\n'),
+        input,
+        output,
+        color,
+      }),
+    }), { dismissKeys: ['\x1b'] });
+  const reviewConfirmPreview = () => (cols, rows, theme) =>
+    require('../lib/prompt').choiceFrame({
+      title: 'Review Command',
+      items: [
+        { label: 'Cancel', detail: ['Return to Settings without running this command.'] },
+        {
+          label: 'Save Allow Rule',
+          detail: [
+            'tether commands allow "npm test" --project demo',
+            'Saves allow rule "npm test" (Project demo), permitting matching commands without confirmation.',
+          ],
+        },
+      ],
+      index: 1,
+      rows,
+      cols,
+      theme,
+      confirmation: true,
+    });
   const skills = (index, enabled) => (cols, rows, theme) => {
     const found = ['format', 'review', 'test-plan', 'write-docs'].map(name => ({ name, description: 'Example project skill.' }));
     const items = require('../lib/setup').skillItems(found, new Set(enabled));
@@ -259,8 +310,28 @@ function createRenderers(fx) {
     }),
     palette: settings(),
     'palette-setting': settings(4),
-    'palette-filtered': settings(0, 'sand'),
     'palette-scroll': settings(12),
+    'palette-cmd-open': settings(0, ''),
+    'palette-cmd': settings(0, 'add "D:\\code\\germanium" --read-only'),
+    'palette-cmd-incomplete': settings(0, 'approvals'),
+    'palette-cmd-complete': settings(0, 's', { afterKeys: ['\t'] }),
+    'palette-cmd-invalid': settings(0, 'mode bogus'),
+    'palette-cmd-info': settings(0, '--version', {
+      afterKeys: ['\r'],
+      onRunCli: async () => ({ ok: true, lines: [require('../package.json').version], summary: `Tether ${require('../package.json').version}` }),
+    }),
+    'palette-cmd-config': settings(0, 'use germanium', {
+      afterKeys: ['\r'],
+      onRunCli: async () => ({ ok: true, lines: ['Active project: germanium. Every other project is read-only for Gemini.'], summary: 'Active project set to germanium', changed: true }),
+    }),
+    'palette-cmd-review': settings(0, 'commands allow "npm test" --project demo'),
+    'palette-cmd-confirm': reviewConfirmPreview(),
+    'palette-cmd-cancelled': settings(0, 'revoke', {
+      afterKeys: ['\r'],
+      onRunCli: async () => ({ cancelled: true }),
+    }),
+    'palette-cmd-output': commandOutputPreview(),
+    'palette-cmd-return': settings(4, 'status', { afterKeys: ['\x1b'] }),
     picker: browserPreview(),
     'picker-selection': browserPreview(1),
     'picker-continue': browserPreview(2),

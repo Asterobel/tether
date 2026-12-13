@@ -1,12 +1,24 @@
 ╭─ Settings ──────────────╮ ╭─ Details ───────────────────────────────────────╮
 │ Add Folders             │ │ Approval Mode                                   │
-│ Projects                │ │ Ask confirms commits, pushes, merges, tasks,    │
-│ Approval Mode           │ │ and commands; auto approves inside the sandbox. │
-│ Activity Feed           │ │                                                 │
+│ Projects                │ │                                                 │
+│ Approval Mode           │ │ Ask confirms commits, pushes, merges, tasks,    │
+│ Activity Feed           │ │ and commands; auto approves inside the sandbox. │
+│                         │ │                                                 │
 │                         │ │ Current    Ask                                  │
 │                         │ │ Default    Ask                                  │
 │                         │ │ Scope      Global                               │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
+│                         │ │                                                 │
 ╰─────────────────────────╯ ╰─────────────────────────────────────────────────╯
 ╭─ Controls ──────────────────────────────────────────────────────────────────╮
-│ ↑↓ Navigate   Enter Select   ←→ Adjust   / Search   Esc Close               │
+│ ↑↓ Navigate   Enter Select   ←→ Adjust   / Commands   Esc Close             │
 ╰─────────────────────────────────────────────────────────────────────────────╯

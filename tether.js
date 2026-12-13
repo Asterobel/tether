@@ -20,8 +20,7 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const {
   loadSettings, resolveProjects, setActive, readConfigFile, editConfig, changeCommandRule, folderProblem, slug,
-  readProjectUsage, recordProjectUsage, orderProjectsForList,
-  STATE_DIR, DEFAULT_CONFIG_FILE, NAME, TUNNELS,
+  recordProjectUsage, STATE_DIR, DEFAULT_CONFIG_FILE,
 } = require('./lib/config');
 const { createServer, VERSION, defaultAppName } = require('./lib/server');
 const { createRegistry, createWorkspace } = require('./lib/workspace');
@@ -31,17 +30,14 @@ const { startTunnel } = require('./lib/tunnel');
 const { runSetup, chooseSkills } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { createFullscreen } = require('./lib/fullscreen');
-const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir, inspectInstallation } = require('./lib/update');
-const cmdRules = require('./lib/commands');
-const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
+const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir } = require('./lib/update');
 const { defaultSandbox } = require('./lib/sandbox');
 const { createActivity, attachTerminal } = require('./lib/activity');
 const banner = require('./lib/banner');
-const skillsLib = require('./lib/skills');
 const supervisorLib = require('./lib/supervisor');
 const { stripControl } = require('./lib/termsafe');
 const hubLib = require('./lib/hub');
-const { createTheme, GLYPHS, kv, fit, keybar } = require('./lib/ui');
+const { createTheme, GLYPHS, fit, keybar } = require('./lib/ui');
 const listview = require('./lib/listview');
 const screen = require('./lib/screen');
 const modal = require('./lib/modal');
@@ -50,81 +46,11 @@ const { openPalette } = require('./lib/palette');
 const { createSessionState, createAdmissionGate } = require('./lib/session-state');
 const { createNotifier } = require('./lib/notify');
 
-const HELP = `Tether (${VERSION}): share your project folders with Gemini (web) as a custom MCP app.
-
-  tether                          Start sharing (the first run opens setup)
-  tether setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
-  tether add [folder] [options]   Share a project folder (no folder: pick one)   --name <name> --read-only --description "<text>"
-  tether add-workspace [folder]   Share every subfolder of a folder, including ones you create later   [--read-only]
-  tether remove <name|folder>     Stop sharing a project or workspace
-  tether status                   Show the running hub, sessions, install diagnostics, config and audit paths
-  tether doctor                   Run installation, launcher, sandbox and update-recovery diagnostics
-  tether --version, -v            Print the installed version and exit
-  tether list                     Show what is shared (sorted by recent use; active sessions at the bottom)
-  tether sessions                 Show open tether terminals and their session URLs (same domain, no extra subdomains)
-  tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
-  tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
-                                       Supervise a running tether session over loopback (never tunneled)
-  tether skills [list|select|enable <name|--all>|disable <name|--all>]
-                                       Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
-  tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
-  tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default); auto: never ask
-  tether approvals [<action> <ask|auto|deny>] [--project <name>]
-                                       Fine-tune one action: edit, branch, commit, push, merge, task, command
-  tether commands                 Show the commands Gemini may run (run_command): built-in lists and your saved rules
-  tether commands allow|deny|remove "<rule>" [--project <name>] [--force]
-                                       Rules: "git log" is exact, "mvn test *" is any command starting with mvn test
-  tether sandbox check            Prove the Windows sandbox works (builds its launcher, tests an allowed and a refused write)
-  tether sandbox remove [--project <name>]
-                                       Undo the sandbox's access changes on project folders and delete its temp folders
-  tether name <text>              The app name shown in Gemini (default: your domain's name, else this PC's name)
-  tether revoke                   Sign out every connected app (they must approve again)
-
-Start options: --project <name|folder> (repeatable: share only these), --read-only, --session <id>, --isolated,
-               --port <n>, --tunnel <kind>, --public-url <url>, --config <file>
-Changes made with add/remove apply to a running tether immediately. Settings: ${DEFAULT_CONFIG_FILE}`;
-
 const c = createTheme(); // NO_COLOR / non-TTY aware
 const fail = (msg) => { console.error(c.red(`Error: ${msg}`)); process.exit(2); };
-const cleanPath = (p) => path.resolve(String(p).trim().replace(/^["']|["']$/g, '')); // drag-and-drop adds quotes
-const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const specPath = (p) => (typeof p === 'string' ? p : p && p.path) || '';
 
-function takeFlags(argv, spec) {
-  const out = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (spec[a] === 'bool') out[a.slice(2)] = true;
-    else if (spec[a] === 'value') { if (i + 1 >= argv.length) fail(`${a} needs a value`); out[a.slice(2)] = argv[++i]; }
-    else if (a.startsWith('--')) fail(`Unknown option ${a}`);
-    else out._.push(a);
-  }
-  return out;
-}
-
-/** Registers one folder as a project in the config file. Returns a message; throws on a bad folder or name. */
-function addProject(file, folderArg, opts = {}) {
-  const folder = cleanPath(folderArg);
-  const problem = folderProblem(folder);
-  if (problem) throw new Error(`${folder}: ${problem}`);
-  return editConfig(file, (cfg) => {
-    cfg.projects = cfg.projects || {};
-    const existing = Object.entries(cfg.projects).find(([, p]) => samePath(specPath(p), folder));
-    if (existing) return `Already shared as "${existing[0]}".`;
-    const base = slug(path.basename(folder));
-    let name = opts.name || base;
-    if (!NAME.test(name)) throw new Error(`Name "${name}" may only use letters, digits, _ . - (max 40)`);
-    if (opts.name && cfg.projects[name]) throw new Error(`A project named "${name}" already exists`);
-    for (let i = 2; cfg.projects[name]; i++) name = `${base.slice(0, 36)}-${i}`;
-    const spec = { path: folder };
-    if (opts.description) spec.description = opts.description;
-    if (opts['read-only']) spec.readOnly = true;
-    cfg.projects[name] = spec;
-    return `Shared "${name}" ${GLYPHS.arrow} ${folder}${spec.readOnly ? ' (read-only)' : ''}`;
-  });
-}
-
-/** Folder picker for `tether add` / `add-workspace` without a path. Returns the chosen path or null (cancelled). */
+/** Folder picker for external `tether add` / `add-workspace` without a path. Returns the chosen path or null (cancelled). */
 async function pickFolder(file, title) {
   const cfg = readConfigFile(file);
   const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
@@ -132,470 +58,44 @@ async function pickFolder(file, title) {
   try { return await chooseFolder({ title, sharedPaths, validate: folderProblem, io }); } finally { io.close(); }
 }
 
-function commands(cmd, args, file) {
-  switch (cmd) {
-    case 'help':
-      console.log(HELP); return;
-    case 'setup': {
+/** External CLI adapter: runs the shared `lib/cli.js` command engine and maps structured output/exit codes to stdout/stderr. */
+async function runExternalCli(cmd, args, file) {
+  const cli = require('./lib/cli');
+  const res = await cli.executeCommand(cmd, args, {
+    configFile: file,
+    theme: c,
+    mode: 'external',
+    isTTY: !!process.stdin.isTTY,
+    write: (line) => console.log(line),
+    writeErr: (line) => console.error(c.red(line)),
+    pickFolder,
+    runSetup: async ({ configFile }) => {
       if (process.stdin.isTTY) {
         const display = createFullscreen();
         display.enter();
         const tio = createTerminalIO({ fullscreen: display.active });
-        return runSetup({ configFile: file, io: tio }).finally(() => { tio.close(); display.leave(); }).catch((e) => fail(e.message));
+        try { await runSetup({ configFile, io: tio }); } finally { tio.close(); display.leave(); }
+        return;
       }
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
       const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
-      return runSetup({ configFile: file, io }).catch((e) => fail(e.message)).finally(() => rl.close());
-    }
-    case 'add': {
-      const f = takeFlags(args, { '--name': 'value', '--description': 'value', '--read-only': 'bool' });
-      if (f._.length > 1 || (f._.length === 0 && !process.stdin.isTTY)) fail('Usage: tether add <folder> [--name <name>] [--read-only] [--description "<text>"]');
-      return (async () => {
-        const folderArg = f._.length ? f._[0] : await pickFolder(file, 'Add project');
-        if (!folderArg) return;
-        try { console.log(addProject(file, folderArg, f)); } catch (e) { fail(e.message); }
-      })();
-    }
-    case 'add-workspace': {
-      const f = takeFlags(args, { '--read-only': 'bool' });
-      if (f._.length > 1 || (f._.length === 0 && !process.stdin.isTTY)) fail('Usage: tether add-workspace <folder> [--read-only]');
-      return (async () => {
-        const folderArg = f._.length ? f._[0] : await pickFolder(file, 'Add workspace');
-        if (!folderArg) return;
-        const folder = cleanPath(folderArg);
-        const problem = folderProblem(folder); // the same check for typed and picked paths
-        if (problem) fail(`${folder}: ${problem}`);
-        console.log(editConfig(file, (cfg) => {
-          cfg.workspaces = cfg.workspaces || [];
-          if (cfg.workspaces.some((w) => samePath(specPath(w), folder))) return 'Already shared as a workspace.';
-          cfg.workspaces.push(f['read-only'] ? { path: folder, readOnly: true } : folder);
-          return `Every subfolder of ${folder} is now shared as a project${f['read-only'] ? ' (read-only)' : ''}, including folders you create later.`;
-        }));
-      })();
-    }
-    case 'remove': {
-      if (args.length !== 1) fail('Usage: tether remove <name|folder>');
-      const arg = args[0];
-      console.log(editConfig(file, (cfg) => {
-        for (const [name, p] of Object.entries(cfg.projects || {})) {
-          if (name.toLowerCase() === arg.toLowerCase() || samePath(specPath(p), cleanPath(arg))) { delete cfg.projects[name]; return `Stopped sharing "${name}".`; }
-        }
-        const i = (cfg.workspaces || []).findIndex((w) => samePath(specPath(w), cleanPath(arg)));
-        if (i >= 0) { cfg.workspaces.splice(i, 1); return `Stopped sharing the workspace ${cleanPath(arg)}.`; }
-        const fromWorkspace = resolveProjects(cfg, loadSettings(['--config', file])).projects.find((p) => p.name.toLowerCase() === arg.toLowerCase());
-        if (fromWorkspace) return `"${fromWorkspace.name}" comes from a workspace folder. Remove the workspace, or move the folder out of it.`;
-        return `Nothing named "${arg}" is shared.`;
-      }));
-      return;
-    }
-    case 'list': {
-      const settings = loadSettings(['--config', file]);
-      const cfg = readConfigFile(file);
-      const { projects, errors, active, activeSource } = resolveProjects(cfg, settings);
-      return (async () => {
-        const hubFile = path.join(STATE_DIR, 'hub.json');
-        const usageFile = path.join(STATE_DIR, 'usage.json');
-        const probed = await hubLib.probeHub(hubFile);
-        const liveSessions = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
-        const sessionByProj = new Map();
-        for (const s of liveSessions) if (s.project) sessionByProj.set(s.project.toLowerCase(), s);
-        const usage = readProjectUsage(usageFile);
-        const ordered = orderProjectsForList(projects, { active, liveProjects: new Set(sessionByProj.keys()), usage });
-        const fmtLine = (p) => {
-          const live = sessionByProj.get(p.name.toLowerCase());
-          const isCur = p.name === active;
-          const used = usage[p.name.toLowerCase()];
-          const usedTag = used ? c.dim(`  used ${banner.ago(used)}`) : '';
-          const activeTag = isCur
-            ? c.green(`  active${activeSource === 'cwd' ? ' (this folder)' : activeSource === 'remembered' ? ' (remembered)' : ''}`)
-            : live ? c.green(`  active (session ${live.id})`) : '';
-          const roTag = (!isCur && !live && p.readOnly) ? c.yellow('  read-only') : (isCur && p.readOnly ? c.yellow('  read-only') : '');
-          return `${c.bold(p.name.padEnd(20))} ${p.path}${activeTag}${roTag}${usedTag}${p.source === 'workspace' ? c.dim('  (workspace)') : ''}`;
-        };
-        if (!projects.length) console.log('Nothing is shared yet. Run: tether add <folder>');
-        else {
-          for (const p of ordered.inactive) console.log(fmtLine(p));
-          if (ordered.active.length) {
-            if (ordered.inactive.length) console.log(c.dim('--- active ---'));
-            for (const p of ordered.active) console.log(fmtLine(p));
-          } else {
-            console.log(c.yellow('No active project: start tether in a project folder or run `tether use <name>`. Until then every project is read-only for Gemini.'));
-          }
-        }
-        if (liveSessions.length) {
-          console.log(c.dim('open sessions:'));
-          for (const s of liveSessions) {
-            const flags = [];
-            if (s.readOnly) flags.push('read-only');
-            if (s.isolated) flags.push('isolated');
-            const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
-            console.log(`  ${c.green(GLYPHS.dot)} ${c.bold(s.id.padEnd(18))} ${s.project || '(none)'}${s.folder && s.folder !== s.project ? c.dim(`  [${s.folder}]`) : ''}${tag}${s.url ? c.dim(`  ${s.url}`) : ''}`);
-          }
-        }
-        for (const w of cfg.workspaces || []) console.log(c.dim(`workspace: ${specPath(w)}`));
-        for (const e of errors) console.log(c.yellow(`! ${e}`));
-        console.log(c.dim(`tunnel: ${settings.tunnel}${settings.publicUrl ? ` (${settings.publicUrl})` : ''}`));
-        console.log(c.dim(`approvals: mode ${cfg.mode || 'ask'} ${GLYPHS.arrow} ${describe(resolvePolicy({ mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks }))}`));
-      })();
-    }
-    case 'sessions': {
-      return (async () => {
-        const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
-        if (!probed || !probed.health || !Array.isArray(probed.health.sessions) || !probed.health.sessions.length) {
-          console.log('No tether session is running.');
-          return;
-        }
-        for (const s of probed.health.sessions) {
-          const flags = [];
-          if (s.readOnly) flags.push('read-only');
-          if (s.isolated) flags.push('isolated');
-          const tag = flags.length ? c.yellow(`  (${flags.join(', ')})`) : '';
-          console.log(`${c.green(GLYPHS.dot)} ${c.bold(s.id.padEnd(20))} project=${s.project || '(none)'}${s.folder ? `  folder=${s.folder}` : ''}  pid=${s.pid}${tag}${s.url ? `  ${s.url}` : ''}`);
-        }
-      })();
-    }
-    case 'status':
-    case 'doctor': {
-      return (async () => {
-        const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
-        const sessions = probed && probed.health && Array.isArray(probed.health.sessions) ? probed.health.sessions : [];
-        const diag = inspectInstallation({ root: __dirname });
-        const sb = defaultSandbox();
-        const cfg = readConfigFile(file);
-        const sbInfo = sb.inspect(cfg);
-        const sandboxText = sbInfo.status === 'unavailable'
-          ? c.red(sbInfo.reason)
-          : (sbInfo.status === 'launcher-ready' ? c.green(sbInfo.reason) : sbInfo.reason);
-        let npmVer = '';
-        try {
-          const cp = require('child_process');
-          const r = process.platform === 'win32'
-            ? cp.spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd', '-v'], { encoding: 'utf8', timeout: 2500, windowsHide: true })
-            : cp.spawnSync('npm', ['-v'], { encoding: 'utf8', timeout: 2500, windowsHide: true });
-          if (r && r.status === 0 && r.stdout) npmVer = r.stdout.trim();
-        } catch {}
-        const rows = [
-          ['Version', diag.version],
-          ['Install', `${diag.root}${diag.isGitCheckout ? ' (Git checkout)' : ''}`],
-          ['Runtime', `Node ${diag.nodeVersion}${npmVer ? ` ${GLYPHS.sep} npm ${npmVer}` : ''}`],
-          ['Files', diag.filesOk ? c.green('OK') : c.red(`Missing: ${diag.missingFiles.join(', ')}`)],
-          ...(diag.prefix ? [['Launchers', diag.launchersOk ? (diag.launcherWarnings.length ? c.yellow(`OK (${diag.launcherWarnings.length} warning)`) : c.green('OK')) : c.red(`Missing: ${diag.missingLaunchers.join(', ')}`)]] : []),
-          ['Sandbox', sandboxText],
-          ...(diag.pendingRecoveryCount ? [['Recovery', c.yellow(`${diag.pendingRecoveryCount} incomplete update backup(s): ${diag.pendingRecoveryDirs.join(', ')}`)]] : []),
-          ['Hub', probed ? `127.0.0.1:${probed.desc.mainPort}  pid ${probed.desc.pid}` : `${GLYPHS.ring} not running`],
-          ['Sessions', probed ? sessions.map((x) => x.id).join(', ') || 'none' : ''],
-          ['Config', file],
-          ['Audit', path.join(STATE_DIR, 'audit.log')],
-        ];
-        for (const line of kv(rows, { theme: c })) console.log(line);
-        for (const w of diag.launcherWarnings) console.log(c.yellow(`  ! ${w}`));
-        if (cmd === 'doctor' && (!diag.filesOk || !diag.launchersOk)) process.exitCode = 1;
-      })();
-    }
-    case 'supervise': {
-      return runSuperviseCli(args);
-    }
-    case 'use': {
-      if (args.length !== 1) fail('Usage: tether use <name>   (see tether list)');
-      try { console.log(`Active project: ${setActive(file, args[0])}. Every other project is read-only for Gemini. A running tether uses it right away.`); } catch (e) { fail(e.message); }
-      return;
-    }
-    case 'skills': {
-      const [sub, name] = args;
-      const cfg = readConfigFile(file);
-      const sources = Array.isArray(cfg.skillSources) ? cfg.skillSources : skillsLib.defaultSources();
-      if (!sub || sub === 'list') {
-        const found = skillsLib.discover(sources);
-        const on = new Set((Array.isArray(cfg.skills) ? cfg.skills : []).map((n) => n.toLowerCase()));
-        if (!found.length) console.log('No skills found. A skill is a folder with a SKILL.md, inside one of:\n  ' + sources.join('\n  '));
-        for (const sk of found) console.log(`${on.has(sk.name.toLowerCase()) ? c.green('enabled ') : c.dim('        ')} ${c.bold(sk.name.padEnd(28))} ${c.dim(sk.description.slice(0, 80))}`);
-        for (const n of on) if (!found.some((sk) => sk.name.toLowerCase() === n)) console.log(c.yellow(`enabled  ${n}  (folder not found)`));
-        if (found.length) console.log(c.dim('Gemini can load only the enabled ones. Change with: tether skills select | enable|disable <name|--all>'));
+      try { await runSetup({ configFile, io }); } finally { rl.close(); }
+    },
+    chooseSkills: async ({ configFile }) => {
+      if (process.stdin.isTTY) {
+        const tio = createTerminalIO();
+        try { await chooseSkills({ configFile, io: tio }); } finally { tio.close(); }
         return;
       }
-      if (sub === 'select' && args.length === 1) {
-        if (process.stdin.isTTY) {
-          const tio = createTerminalIO();
-          return chooseSkills({ configFile: file, io: tio }).catch((e) => fail(e.message)).finally(() => tio.close());
-        }
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-        const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
-        return chooseSkills({ configFile: file, io }).catch((e) => fail(e.message)).finally(() => rl.close());
-      }
-      if ((sub !== 'enable' && sub !== 'disable') || !name || args.length !== 2) fail('Usage: tether skills [list|select] | tether skills enable <name|--all> | tether skills disable <name|--all>');
-      try {
-        if (name === '--all') {
-          const r = skillsLib.setAllEnabled(file, sub === 'enable', sources);
-          if (sub === 'enable' && !r.total) { console.log('No skills found.'); return; }
-          console.log(r.changed
-            ? (sub === 'enable' ? `Enabled all ${r.count} skill${r.count === 1 ? '' : 's'}. A running tether uses them right away.` : 'Disabled all skills. A running tether uses it right away.')
-            : (sub === 'enable' ? `All ${r.count} skill${r.count === 1 ? '' : 's'} were already enabled.` : 'All skills were already disabled.'));
-          return;
-        }
-        const r = skillsLib.setEnabled(file, name, sub === 'enable', sources);
-        console.log(r.changed ? `Skill "${r.name}" ${sub}d. A running tether uses it right away.` : `Skill "${r.name}" was already ${sub}d.`);
-      } catch (e) { fail(e.message); }
-      return;
-    }
-    case 'tunnel': {
-      const [kind, url] = args;
-      if (kind === 'cloudflare') fail('A Cloudflare tunnel on your own domain is created by: tether setup');
-      if (!TUNNELS.includes(kind)) fail(`Usage: tether tunnel <${TUNNELS.join('|')}> [https://url]`);
-      if (kind === 'named' && !url) fail('A named Cloudflare tunnel needs its public URL: tether tunnel named https://mcp.example.com');
-      if (url && !/^https:\/\/[a-z0-9.-]+\/?$/i.test(url)) fail('The URL must look like https://name.example.com');
-      console.log(editConfig(file, (cfg) => {
-        cfg.tunnel = kind;
-        if (url) cfg.publicUrl = url.replace(/\/+$/, ''); else delete cfg.publicUrl;
-        return `Tunnel set to ${kind}${url ? ` (${url})` : ''}. Restart tether to use it.`;
-      }));
-      return;
-    }
-    case 'mode': {
-      const [m] = args;
-      if (!(m in MODES)) fail('Usage: tether mode <ask|auto>\n  ask   confirm builds, commits, pushes and merges in this terminal (file edits and branches go through)\n  auto  never ask; everything runs');
-      console.log(editConfig(file, (cfg) => { cfg.mode = m; return `Approval mode: ${m}. This only changes the setting: a running tether uses it right away; otherwise start it with: tether`; }));
-      return;
-    }
-    case 'approvals': {
-      const f = takeFlags(args, { '--project': 'value' });
-      const cfg = readConfigFile(file);
-      if (!f._.length) {
-        const sandboxOn = defaultSandbox().active({ sandbox: cfg.sandbox || 'auto' });
-        const show = (label, policy) => console.log(`${label}\n${Object.entries(ACTIONS).map(([k, d]) => (k === 'command'
-          ? `  ${k.padEnd(7)} ${commandPolicyLabel(policy[k], sandboxOn)}`
-          : `  ${k.padEnd(7)} ${policy[k].padEnd(5)} ${c.dim(d)}`)).join('\n')}`);
-        const top = { mode: cfg.mode, approvals: cfg.approvals, approveTasks: cfg.approveTasks };
-        show(`Mode: ${cfg.mode || 'ask'}`, resolvePolicy(top));
-        for (const [name, p] of Object.entries(cfg.projects || {})) if (p && p.approvals) show(`\nProject ${name}:`, resolvePolicy(top, p.approvals));
-        return;
-      }
-      const [action, value] = f._;
-      if (!(action in ACTIONS) || !VALUES.includes(value)) fail(`Usage: tether approvals <${Object.keys(ACTIONS).join('|')}> <ask|auto|deny> [--project <name>]`);
-      console.log(editConfig(file, (c2) => {
-        if (f.project) {
-          const p = c2.projects && c2.projects[f.project];
-          if (!p) fail(`No project named "${f.project}" in the config (workspace projects follow the global setting)`);
-          if (typeof p === 'string') c2.projects[f.project] = { path: p };
-          const spec = c2.projects[f.project];
-          spec.approvals = { ...(spec.approvals || {}), [action]: value };
-          return `${f.project}: ${action} ${GLYPHS.arrow} ${value}`;
-        }
-        c2.approvals = { ...(c2.approvals || {}), [action]: value };
-        return `${action} ${GLYPHS.arrow} ${value} (all projects). A running tether uses it right away.`;
-      }));
-      return;
-    }
-    case 'commands': {
-      const [sub, ...rest] = args;
-      const cfg = readConfigFile(file);
-      if (!sub) {
-        const rules = (label, cm) => {
-          const a = cm && Array.isArray(cm.allow) ? cm.allow : [];
-          const d = cm && Array.isArray(cm.deny) ? cm.deny : [];
-          console.log(`${label}${a.length || d.length ? '' : c.dim('  (none)')}`);
-          for (const x of a) console.log(`  ${c.green('allow')} ${x}`);
-          for (const x of d) console.log(`  ${c.red('deny ')} ${x}`);
-        };
-        console.log(c.bold('Read-only commands (run without asking):'));
-        for (const x of cmdRules.READ_ONLY) console.log(`  ${x}`);
-        console.log(`\n${c.bold('Always refused (cannot be overridden):')}`);
-        for (const x of cmdRules.DENY_SUMMARY) console.log(`  ${x}`);
-        console.log(`\n${c.bold('Anything else asks you in this terminal, even in auto mode.')} Saved rules:`);
-        rules('All projects', cfg.commands);
-        for (const [name, p] of Object.entries(cfg.projects || {})) if (p && typeof p === 'object' && p.commands) rules(`Project ${name}`, p.commands);
-        for (const e of cmdRules.commandProblems(cfg.commands)) console.log(c.yellow(`! ${e}`));
-        return;
-      }
-      if (!['allow', 'deny', 'remove'].includes(sub)) fail('Usage: tether commands [allow|deny|remove "<rule>"] [--project <name>] [--force]');
-      const f = takeFlags(rest, { '--project': 'value', '--force': 'bool' });
-      if (f._.length !== 1) fail(`Usage: tether commands ${sub} "<rule>" [--project <name>]${sub === 'remove' ? '' : ' [--force]'}`);
-      const rule = f._[0].trim();
-      const problem = cmdRules.ruleProblem(rule);
-      if (problem) fail(`Bad rule: ${problem}`);
-      if (sub === 'allow') {
-        if (cmdRules.dangerousPrefix(rule) && !f.force) {
-          fail(`"${rule}" would let Gemini run any code through that program (an interpreter, shell or launcher). Allow an exact command instead, e.g. "node build.js", or repeat with --force if you really mean it.`);
-        }
-        const base = cmdRules.parseRule(rule);
-        if (base && cmdRules.builtinDeny(base.fixed)) console.log(c.yellow('Note: that command is always refused by tether; the rule will have no effect.'));
-      }
-      try {
-        const out = changeCommandRule(file, { project: f.project || null, list: sub === 'deny' ? 'deny' : 'allow', rule, remove: false, ...(sub === 'remove' ? { remove: true } : {}) });
-        if (sub === 'remove') {
-          // Remove from the deny list too, so one command clears the rule wherever it is.
-          const again = changeCommandRule(file, { project: f.project || null, list: 'deny', rule, remove: true });
-          console.log(out.changed || again.changed ? `Removed "${rule}"${f.project ? ` from ${out.where}` : ''}.` : `No saved rule "${rule}"${f.project ? ` for ${out.where}` : ''}.`);
-        } else console.log(out.changed ? `Saved ${sub} rule "${rule}"${out.where ? ` for ${out.where}` : ' for all projects'}. A running tether uses it right away.` : `Already saved: "${rule}".`);
-      } catch (e) { fail(e.message); }
-      return;
-    }
-    case 'sandbox': {
-      const [sub, ...rest] = args;
-      const sb = defaultSandbox();
-      if (sub === 'check') {
-        if (!sb.supported()) { console.log('The sandbox is Windows-only for now; on this system commands run without it.'); return; }
-        console.log(`Checking the sandbox (the first run builds its launcher; this can take a few seconds)${GLYPHS.ellipsis}`);
-        return sb.check({ log: (t) => console.log(`  ${t}`) }).then((r) => {
-          console.log(r.ok ? c.green('The sandbox works.') : c.red('The sandbox does not work on this computer. run_command will refuse to run until you fix it or set "sandbox": "off" in the config.'));
-          if (!r.ok) process.exitCode = 1;
-        });
-      }
-      if (sub === 'remove') {
-        const f = takeFlags(rest, { '--project': 'value' });
-        let roots = null;
-        if (f.project) {
-          const p = resolveProjects(readConfigFile(file), loadSettings(['--config', file])).projects.find((x) => x.name.toLowerCase() === f.project.toLowerCase());
-          if (!p) fail(`No project named "${f.project}"`);
-          roots = [p.path];
-        }
-        return sb.remove(roots).then((done) => console.log(done.length ? `Removed the sandbox's access from ${done.length} project${done.length === 1 ? '' : 's'}:\n  ${done.join('\n  ')}` : 'Nothing to remove.'))
-          .catch((e) => fail(e.message));
-      }
-      fail('Usage: tether sandbox check | tether sandbox remove [--project <name>]');
-      return;
-    }
-    case 'name': {
-      const text = args.join(' ').trim();
-      if (!text || text.length > 60) fail('Usage: tether name <text>   (up to 60 characters; restart tether, then re-add the app in Gemini to see the new name)');
-      console.log(editConfig(file, (cfg) => { cfg.appName = text; return `App name set to "${text}". Restart tether to use it.`; }));
-      return;
-    }
-    case 'revoke': {
-      fs.rmSync(path.join(STATE_DIR, 'oauth.json'), { force: true });
-      console.log('Every connected app is signed out. Restart tether if it is running; apps must approve again with a new code.');
-      return;
-    }
-    default:
-      fail(`Unknown command "${cmd}" (see tether help)`);
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+      const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
+      try { await chooseSkills({ configFile, io }); } finally { rl.close(); }
+    },
+  });
+  if (!res.ok) {
+    if (res.error) fail(res.error);
+    process.exitCode = res.exitCode || 1;
   }
-}
-
-async function resolveSupervisorDescriptor(sessionRef) {
-  const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
-  const list = (probed && probed.health && Array.isArray(probed.health.sessions)) ? probed.health.sessions : [];
-  if (sessionRef) {
-    const low = String(sessionRef).toLowerCase();
-    const hit = list.find((s) => s.id === sessionRef)
-      || list.find((s) => s.id.toLowerCase() === low || (s.project && s.project.toLowerCase() === low));
-    if (hit && hit.supervisorFile) {
-      const d = supervisorLib.readDescriptor(hit.supervisorFile);
-      if (d) return d;
-    }
-    const direct = supervisorLib.readDescriptor(path.join(STATE_DIR, `supervisor-${hubLib.sanitizeSessionId(sessionRef)}.json`));
-    if (direct) return direct;
-    fail(`No running tether supervisor found for session "${sessionRef}". Run: tether sessions`);
-  }
-  const withSup = list.filter((s) => s.supervisorFile);
-  if (withSup.length === 1) {
-    const d = supervisorLib.readDescriptor(withSup[0].supervisorFile);
-    if (d) return d;
-  } else if (withSup.length > 1) {
-    const here = path.resolve(process.cwd()).toLowerCase();
-    const byCwd = withSup.filter((s) => s.cwd && path.resolve(s.cwd).toLowerCase() === here);
-    if (byCwd.length === 1) {
-      const d = supervisorLib.readDescriptor(byCwd[0].supervisorFile);
-      if (d) return d;
-    }
-    const def = supervisorLib.readDescriptor(path.join(STATE_DIR, 'supervisor.json'));
-    if (def && hubLib.isPidAlive(def.pid)) return def;
-    fail(`Multiple tether sessions are open (${withSup.map((s) => s.id).join(', ')}). Pass --session <id>.`);
-  }
-  const desc = supervisorLib.readDescriptor(path.join(STATE_DIR, 'supervisor.json'));
-  if (!desc) fail('Tether is not running (or supervision is disabled with "supervisor": false). Start tether first.');
-  return desc;
-}
-
-async function runSuperviseCli(args) {
-  const [sub, ...rest] = args;
-  const usage = 'Usage: tether supervise <watch [--all] [--since <n>] | send [--stop] <text> | answer <id> <text> | pause [reason] | resume | status | reports [--since <n>] | report <id>> [--session <id>]';
-  if (!sub || sub === 'help' || sub === '--help') { console.log(usage); return; }
-  const flagSpec = { '--session': 'value', '--sender': 'value', '--since': 'value', '--all': 'bool', '--json': 'bool', '--stop': 'bool' };
-  const f = takeFlags(rest, flagSpec);
-  const desc = await resolveSupervisorDescriptor(f.session || null);
-
-  const req = async (opts) => {
-    try { return await supervisorLib.requestSupervisor(desc, opts); }
-    catch (e) { fail(`Cannot reach running tether supervisor on 127.0.0.1:${desc.port} (${e.code || e.message}). Is tether running?`); }
-  };
-
-  if (sub === 'status') {
-    const r = await req({ method: 'GET', path: '/status' });
-    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
-    if (f.json) { console.log(JSON.stringify(r.json, null, 2)); return; }
-    const s = r.json;
-    console.log(`supervisor 127.0.0.1:${s.port}  pid=${s.pid}${s.sessionId ? `  session=${s.sessionId}` : ''}  active=${s.active || '(none)'}`);
-    console.log(`pause: ${s.pause.paused ? s.pause.state : 'none'}${s.pause.ownerPaused ? ` (owner: ${s.pause.ownerReason || 'paused'})` : ''}${s.pause.supervisorPaused ? ` (supervisor: ${s.pause.supervisorReason || 'paused'})` : ''}`);
-    console.log(`unread: ${s.unread}  open questions: ${s.openQuestions.length}`);
-    for (const q of s.openQuestions) console.log(`  ${stripControl(q.id)}: ${stripControl(q.question)}`); // Gemini wrote these
-    return;
-  }
-  if (sub === 'reports') {
-    const r = await req({ method: 'GET', path: `/reports?since=${Math.max(0, Number(f.since) || 0)}` });
-    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
-    if (f.json) { console.log(JSON.stringify(r.json.reports, null, 2)); return; }
-    if (!r.json.reports.length) { console.log('No reports.'); return; }
-    for (const x of r.json.reports) {
-      // Gemini wrote these: strip control characters before printing.
-      console.log(`${stripControl(x.id)}  reply_to=${stripControl(x.replyTo || '-')}  ${new Date(x.createdAt).toISOString()}  ${x.size} chars  ${stripControl(x.first)}`);
-    }
-    return;
-  }
-  if (sub === 'report') {
-    const id = f._[0];
-    if (!id || !/^r\d+$/.test(id)) fail('Usage: tether supervise report <id> [--session <id>]  (ids look like r1)');
-    const r = await req({ method: 'GET', path: `/reports/${id}` });
-    if (r.status === 404) fail(`No report ${id}.`);
-    if (r.status !== 200 || !r.json) fail(`Supervisor returned ${r.status}: ${r.text}`);
-    if (f.json) { console.log(JSON.stringify(r.json, null, 2)); return; }
-    console.log(`${stripControl(r.json.id)}  reply_to=${stripControl(r.json.replyTo || '-')}  ${new Date(r.json.createdAt).toISOString()}  ${r.json.size} chars\n`);
-    console.log(String(r.json.text).split(/\r?\n/).map((line) => stripControl(line)).join('\n')); // line breaks kept, control characters stripped
-    return;
-  }
-  if (sub === 'send') {
-    const text = f._.join(' ').trim();
-    if (!text && !f.stop) fail('Usage: tether supervise send [--stop] <text> [--session <id>]');
-    const r = await req({ method: 'POST', path: '/message', body: { text, stop: f.stop === true, sender: f.sender || 'supervisor' } });
-    if (r.status !== 201 || !r.json) fail(`Supervisor refused send (${r.status}): ${(r.json && r.json.error) || r.text}`);
-    console.log(`Queued ${r.json.id} (${r.json.unread} unread).`);
-    return;
-  }
-  if (sub === 'answer') {
-    const [id, ...words] = f._;
-    const text = words.join(' ').trim();
-    if (!id || !text) fail('Usage: tether supervise answer <id> <text> [--session <id>]');
-    const r = await req({ method: 'POST', path: '/answer', body: { id, text, sender: f.sender || 'supervisor' } });
-    if (r.status !== 200 || !r.json) fail(`Supervisor refused answer (${r.status}): ${(r.json && r.json.error) || r.text}`);
-    console.log(`Answered ${r.json.id} (${r.json.unread} unread).`);
-    return;
-  }
-  if (sub === 'pause') {
-    const reason = f._.join(' ').trim();
-    const r = await req({ method: 'POST', path: '/pause', body: { reason } });
-    if (r.status !== 200 || !r.json) fail(`Supervisor refused pause (${r.status}): ${(r.json && r.json.error) || r.text}`);
-    console.log(`Paused (${r.json.pause.state})${reason ? `: ${reason}` : ''}.`);
-    return;
-  }
-  if (sub === 'resume') {
-    const r = await req({ method: 'POST', path: '/resume', body: {} });
-    if (r.status !== 200 || !r.json) fail(`Supervisor refused resume (${r.status}): ${(r.json && r.json.error) || r.text}`);
-    console.log(r.json.pause.paused ? `Supervisor pause cleared, but still paused by owner (${r.json.pause.ownerReason || 'paused'}).` : 'Resumed.');
-    return;
-  }
-  if (sub === 'watch') {
-    const since = Math.max(0, Number(f.since) || 0);
-    return new Promise((resolve) => {
-      const handle = supervisorLib.watchSupervisor(desc, {
-        since,
-        all: !!f.all,
-        onEvent: (ev) => { console.log(f.json ? JSON.stringify(ev) : supervisorLib.formatWatchLine(ev)); },
-        onError: (e) => { console.error(c.red(`Error: ${e.message}`)); process.exitCode = 2; resolve(); },
-        onEnd: () => resolve(),
-      });
-      process.on('SIGINT', () => { handle.close(); resolve(); });
-      process.on('SIGTERM', () => { handle.close(); resolve(); });
-    });
-  }
-  fail(usage);
 }
 
 // Answers are buffered, so lines typed or pasted before a question is shown are not lost.
@@ -754,7 +254,7 @@ async function runHubDaemon(settings) {
 async function start(argv) {
   let settings;
   try { settings = loadSettings(argv); } catch (e) { fail(e.message); }
-  if (settings.help) { console.log(HELP); return; }
+  if (settings.help) { console.log(require('./lib/cli').HELP); return; }
   if (settings.hubDaemon) { await runHubDaemon(settings); return; }
 
   // Offer a newer release before starting. Interactive terminals only; quiet when offline or unreachable.
@@ -1414,15 +914,117 @@ async function start(argv) {
       { id: 'quit', kind: 'action', label: 'Quit', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly.', keywords: ['exit', 'stop'] },
     ];
   };
+  const syncRuntimeFromConfig = (effect = 'config') => {
+    const live = readConfigFile(settings.configFile);
+    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'iconStyle', 'tunnel', 'publicUrl', 'appName']) {
+      if (live[k] !== undefined) settings[k] = live[k];
+    }
+    if (effect === 'registry' || effect === 'config') registry.refresh();
+    if (effect === 'supervisor' && supervisor && sessionState) sessionState.setPause(supervisor.pauseState());
+    refreshHome();
+  };
   const showPalette = async (state = {}) => {
     if (!io) return;
     const picked = await withOverlay('palette', () => openPalette({
       getCommands: buildPaletteCommands,
       headerModel: fsx.active() ? currentModel : null,
-      title: 'Settings', state,
+      title: 'Settings',
+      state,
+      allowCli: true,
+      getCliContext: () => ({
+        configFile: settings.configFile,
+        projects: registry.current().projects.map((p) => p.name),
+        skills: Array.isArray(readConfigFile(settings.configFile).skills) ? readConfigFile(settings.configFile).skills : [],
+      }),
+      onRunCli: async ({ commandLine, parsed }) => {
+        const cli = require('./lib/cli');
+        const targetCfg = (parsed && parsed.configFile) || settings.configFile;
+        if (parsed.requiresReview) {
+          const beforeCfg = readConfigFile(targetCfg);
+          const detail = [commandLine, ...(parsed.reviewSummary ? [parsed.reviewSummary] : [])];
+          const choice = await io.choose(parsed.reviewTitle || 'Review Command', [
+            { label: 'Cancel', detail: ['Return to Settings without running this command.'] },
+            { label: parsed.confirmLabel || 'Run Command', detail },
+          ], { cancellable: true, confirmation: true });
+          if (choice !== 1) return { cancelled: true };
+          const rechecked = cli.inspectCliLine(commandLine, { inSession: true, configFile: settings.configFile });
+          if (!rechecked.valid || rechecked.command !== parsed.command || rechecked.category !== parsed.category) {
+            return { ok: false, error: 'Command could not be revalidated. Review again.', lines: [] };
+          }
+          const res = await cli.executeCliLine(commandLine, {
+            configFile: settings.configFile,
+            theme: c,
+            mode: 'session',
+            sessionId,
+            isTTY: true,
+            expectedConfig: beforeCfg,
+          });
+          if (res.delegate) return res;
+          if (res.ok && res.changed) {
+            syncRuntimeFromConfig(res.effect || 'config');
+          }
+          if (res.ok && res.summary) notify(res.summary, { kind: 'ok' });
+          else if (!res.ok && res.error) notify(res.error, { kind: 'error' });
+          return res;
+        }
+        const res = await cli.executeCliLine(commandLine, {
+          configFile: settings.configFile,
+          theme: c,
+          mode: 'session',
+          sessionId,
+          isTTY: true,
+        });
+        if (res.delegate) return res;
+        if (res.ok && res.changed) {
+          syncRuntimeFromConfig(res.effect || 'config');
+        }
+        if (res.ok && res.summary) notify(res.summary, { kind: 'ok' });
+        else if (!res.ok && res.error) notify(res.error, { kind: 'error' });
+        return res;
+      },
       io,
     }));
     if (!picked) return;
+    if (picked.kind === 'cli-delegate' && picked.delegate) {
+      const { kind, configFile: targetFile, flags } = picked.delegate;
+      if (kind === 'add') {
+        const completed = await addFolder();
+        if (!completed) return showPalette(state);
+        return;
+      }
+      if (kind === 'add-workspace') {
+        await withOverlay('picker', async () => {
+          const cfg = readConfigFile(targetFile || settings.configFile);
+          const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
+          const folder = await chooseFolder({ title: 'Add Workspace', sharedPaths, validate: folderProblem, io, iconStyle: cfg.iconStyle });
+          if (!folder) return;
+          const cli = require('./lib/cli');
+          const msg = cli.addWorkspace(targetFile || settings.configFile, folder, flags || {});
+          syncRuntimeFromConfig('registry');
+          notify(msg, { kind: 'ok' });
+        });
+        return showPalette(state);
+      }
+      if (kind === 'skills-select') {
+        await withOverlay('skills', async () => {
+          await chooseSkills({ configFile: targetFile || settings.configFile, io });
+          syncRuntimeFromConfig('config');
+          notify('Skills updated', { kind: 'ok' });
+        });
+        return showPalette(state);
+      }
+      if (kind === 'setup') {
+        await withOverlay('setup', async () => {
+          const ok = await runSetup({ configFile: targetFile || settings.configFile, io });
+          if (ok) {
+            syncRuntimeFromConfig('registry');
+            notify('Setup updated', { kind: 'ok' });
+          }
+        });
+        return showPalette(state);
+      }
+      return showPalette(state);
+    }
     if (['add', 'switch', 'connect'].includes(picked.id)) {
       const completed = await ({ add: addFolder, switch: switchProject, connect: showConnect })[picked.id]();
       if (!completed) return showPalette(state);
@@ -1905,12 +1507,7 @@ async function start(argv) {
 }
 
 const argv = process.argv.slice(2);
-if (argv[0] === '--help' || argv[0] === '-h') console.log(HELP);
+if (argv[0] === '--help' || argv[0] === '-h') console.log(require('./lib/cli').HELP);
 else if (argv.length && !argv[0].startsWith('-')) {
-  // Subcommands accept --config <file> anywhere.
-  const rest = argv.slice(1);
-  const i = rest.indexOf('--config');
-  const file = i >= 0 && rest[i + 1] ? path.resolve(rest[i + 1]) : DEFAULT_CONFIG_FILE;
-  if (i >= 0) rest.splice(i, 2);
-  Promise.resolve(commands(argv[0], rest, file)).catch((e) => fail(e && e.message ? e.message : String(e)));
+  Promise.resolve(runExternalCli(argv[0], argv.slice(1), DEFAULT_CONFIG_FILE)).catch((e) => fail(e && e.message ? e.message : String(e)));
 } else start(argv).catch((e) => { console.error(e); process.exit(1); });

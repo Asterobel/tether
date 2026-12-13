@@ -268,3 +268,124 @@ test('renderHeaderPanel styles Tether bold and version meta dim in normal, compa
     assert.ok(!topLine.includes(colorTheme.bold('Tether (0.19.1)')), 'version is not bolded inside title');
   }
 });
+
+test('shared fullscreen geometry: Home, Settings, Projects, File Browser, Help, Connect, Setup, and Skills occupy identical outer dimensions across all 9 target sizes', async () => {
+  const { buildFixtures, createRenderers } = require('../scripts/preview-tui');
+  const fx = buildFixtures();
+  const renderers = createRenderers(fx);
+  const allSizes = [
+    [30, 7], [40, 10], [60, 24], [80, 24], [90, 8],
+    [120, 18], [135, 18], [160, 40], [200, 48],
+  ];
+  const primaryScreens = ['home', 'palette', 'projects', 'picker', 'help', 'connect', 'setup-review', 'skills'];
+  for (const [cols, rows] of allSizes) {
+    const expectedW = frame.outerWidth(cols);
+    for (const name of primaryScreens) {
+      const lines = await renderers[name](cols, rows, t, false);
+      assert.strictEqual(lines.length, rows, `${name} at ${cols}x${rows}: height ${lines.length} === ${rows}`);
+      for (let i = 0; i < lines.length; i++) {
+        const w = frame.cellWidth(lines[i]);
+        assert.ok(w <= cols, `${name} at ${cols}x${rows} row ${i}: width ${w} <= ${cols}`);
+        if (rows >= 10 && i < lines.length - 1) {
+          assert.strictEqual(w, expectedW, `${name} at ${cols}x${rows} row ${i}: outer width ${w} === ${expectedW}`);
+        }
+      }
+      // Controls stay anchored at the bottom of the viewport.
+      const bottomBand = plain(lines.slice(-3).join('\n'));
+      assert.ok(
+        /Controls|Esc|Quit|Navigate|Select|Back|Close|Enter/.test(bottomBand),
+        `${name} at ${cols}x${rows}: controls anchored at bottom`,
+      );
+    }
+  }
+});
+
+test('Settings Commands reserves rows from main body without moving Controls, and preserves selection/scroll across resize', async () => {
+  const { PassThrough } = require('node:stream');
+  const palette = require('../lib/palette');
+  const { VScreen } = require('./helpers/vscreen');
+  const cmds = Array.from({ length: 20 }, (_, i) => ({
+    id: `item-${i}`, kind: 'action', label: `Option ${String(i + 1).padStart(2, '0')}`,
+    category: 'Settings', description: `Description for option ${i + 1}.`,
+  }));
+  const input = new PassThrough();
+  const output = new PassThrough();
+  output.columns = 120;
+  output.rows = 24;
+  output.tetherFullscreen = true;
+  let vs = new VScreen({ rows: 24, columns: 120 });
+  output.on('data', (d) => vs.write(d.toString()));
+
+  const p = palette.openPalette({ commands: cmds, title: 'Settings', input, output, color: false });
+  await new Promise((r) => setTimeout(r, 25));
+
+  const baseFrame = vs.visible();
+  assert.strictEqual(baseFrame.length, 24);
+  const ctrlRowBefore = baseFrame.findIndex((l) => l.includes('╭─ Controls'));
+  assert.strictEqual(ctrlRowBefore, 21, 'Controls starts at row 21 of 24');
+  const expectedW = frame.outerWidth(120);
+  assert.strictEqual(frame.cellWidth(baseFrame[0].trimEnd()), expectedW);
+  assert.strictEqual(frame.cellWidth(baseFrame[23].trimEnd()), expectedW);
+
+  // Move selection down to item 12 so scrolling activates on smaller height.
+  for (let i = 0; i < 12; i++) input.write('\x1b[B');
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Open Commands: Controls MUST stay at row 21 while Commands appears right above it (rows 18..20).
+  input.write('/');
+  await new Promise((r) => setTimeout(r, 25));
+  const cmdFrame = vs.visible();
+  assert.strictEqual(cmdFrame.findIndex((l) => l.includes('╭─ Controls')), 21, 'Controls stays anchored at row 21 with Commands open');
+  assert.strictEqual(cmdFrame.findIndex((l) => l.includes('╭─ Commands')), 18, 'Commands sits directly above Controls');
+
+  // Close Commands with Esc: Controls stays at row 21 and full body height is restored.
+  input.write('\x1b');
+  await new Promise((r) => setTimeout(r, 70));
+  const afterClose = vs.visible();
+  assert.strictEqual(afterClose.findIndex((l) => l.includes('╭─ Controls')), 21, 'Controls stays anchored at row 21 after Commands closes');
+  assert.strictEqual(afterClose.findIndex((l) => l.includes('╭─ Commands')), -1);
+
+  // Resize taller (160x40): expands to 40 rows, preserves selected Option 13.
+  output.columns = 160;
+  output.rows = 40;
+  output.tetherFrame = [];
+  vs = new VScreen({ rows: 40, columns: 160 });
+  output.emit('tether-resize');
+  await new Promise((r) => setTimeout(r, 25));
+  const tallFrame = vs.visible();
+  assert.strictEqual(tallFrame.findIndex((l) => l.includes('╭─ Controls')), 37, 'Controls re-anchors to bottom of 40-row viewport');
+  assert.strictEqual(frame.cellWidth(tallFrame[0].trimEnd()), frame.outerWidth(160));
+  assert.match(tallFrame.join('\n'), /Description for option 13\./, 'Selection preserved across resize');
+
+  // Resize shorter (80x12): bounded scrolling keeps Option 13 selected and visible.
+  output.columns = 80;
+  output.rows = 12;
+  output.tetherFrame = [];
+  vs = new VScreen({ rows: 12, columns: 80 });
+  output.emit('tether-resize');
+  await new Promise((r) => setTimeout(r, 25));
+  const shortFrame = vs.visible();
+  assert.strictEqual(shortFrame.findIndex((l) => l.includes('╭─ Controls')), 9, 'Controls anchored at bottom of 12-row viewport');
+  assert.match(shortFrame.join('\n'), /Option 13/, 'Highlighted entry remains visible on shrink');
+  assert.match(shortFrame.join('\n'), /Description for option 13\./, 'Details stay synced on shrink');
+
+  input.write('\x1b');
+  await new Promise((r) => setTimeout(r, 70));
+  assert.strictEqual(await p, null);
+});
+
+test('compact confirmation dialogs stay content-sized while primary Setup screens expand to full viewport', () => {
+  const { choiceFrame } = require('../lib/prompt');
+  const confirmLines = choiceFrame({
+    title: 'Disable Windows Sandbox?',
+    items: [{ label: 'Cancel' }, { label: 'Disable Sandbox' }],
+    index: 0, rows: 40, cols: 160, theme: t, confirmation: true,
+  });
+  const setupLines = choiceFrame({
+    title: 'Review Setup',
+    items: [{ label: 'Folders' }, { label: 'Finish Setup' }],
+    index: 0, rows: 40, cols: 160, theme: t, setup: true,
+  });
+  assert.ok(confirmLines.length <= 12, `compact confirmation stays content-sized (${confirmLines.length} rows)`);
+  assert.strictEqual(setupLines.length, 40, 'primary Setup screen expands to fill 40-row viewport');
+});
