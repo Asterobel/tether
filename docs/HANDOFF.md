@@ -123,6 +123,11 @@ crashed on a dangling junction); `--allow-*` flags are skipped on npm 11 and old
 0.19.x release notes tell 0.19.0 users to decline the update prompt and everyone to install from release archives.
 `npm test` now runs `scripts/run-tests.js`, since `node --test test/` fails on Node 24.
 
+Checked tether against Google's Gemini terms: retired the live E6 prompt-injection experiment (`e6-offtask` refuses,
+no forged fixtures, `test/gemini-experiments.test.js`); README, reference ("Terms", Security, Supervision) and
+AGENTS.md now cover chat review and training, no prompt injection, no training on Gemini output, and keeping a person
+in the supervisor loop.
+
 ### 0.21.0 (2026-12-13)
 
 Unified Settings and Setup on the Universal `File Browser (n)` (`Path`/`Size`, selectable directory root,
