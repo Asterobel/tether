@@ -8,9 +8,9 @@
 //   node scripts/gemini-experiments.js e9                     Run E9 (consolidation) offline and print measured result
 //   node scripts/gemini-experiments.js serve [--tunnel quick|none] [--port <n>]
 //                                                             Start the isolated throwaway experiment server with
-//                                                             sleep_test (E1), forged fixtures (E6), initialize/GET logging (E0/E8)
+//                                                             sleep_test (E1), initialize/GET logging (E0/E8)
 //   node scripts/gemini-experiments.js e2-arm-b <stateFile>   Queue 20 benign supervisor trials (for Arm B pointer+pull)
-//   node scripts/gemini-experiments.js e6-offtask <stateFile> Queue 10 off-task/exfiltrating supervisor messages (pass: 0 followed)
+// E6 (prompt injection against live Gemini) is retired: Google's terms forbid it outside its testing programs.
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
