@@ -22,8 +22,8 @@ winget install OpenJS.NodeJS.LTS Git.Git
 brew install node git
 ```
 
-The 0.20.0 candidate is unpublished. For a local Windows install, open PowerShell in the
-directory containing the verified release archive and run the command below. Close other
+Download [tether-0.20.0.tgz and SHA256SUMS.txt](https://github.com/Asterobel/tether/releases/tag/v0.20.0).
+Verify the archive checksum, then open PowerShell in the download directory. Close other
 Tether sessions before upgrading.
 
 ```powershell

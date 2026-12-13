@@ -28,7 +28,7 @@ const { createRegistry, createWorkspace } = require('./lib/workspace');
 const { createMcp } = require('./lib/mcp');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
-const { runSetup } = require('./lib/setup');
+const { runSetup, chooseSkills } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { createFullscreen } = require('./lib/fullscreen');
 const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir, inspectInstallation } = require('./lib/update');
@@ -65,7 +65,7 @@ const HELP = `Tether (${VERSION}): share your project folders with Gemini (web) 
   tether use <name>               Make a project the active one: the only project Gemini can change; the rest are read-only
   tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                        Supervise a running tether session over loopback (never tunneled)
-  tether skills [list|enable <name>|disable <name>]
+  tether skills [list|select|enable <name|--all>|disable <name|--all>]
                                        Choose which skills (SKILL.md folders) Gemini may load; none are enabled by default
   tether tunnel <kind> [url]      quick | tailscale | ngrok [https://static-domain] | named <url> | none   (own domain: use setup)
   tether mode <ask|auto>          ask: confirm builds, commits, pushes and merges here (default); auto: never ask
@@ -310,11 +310,28 @@ function commands(cmd, args, file) {
         if (!found.length) console.log('No skills found. A skill is a folder with a SKILL.md, inside one of:\n  ' + sources.join('\n  '));
         for (const sk of found) console.log(`${on.has(sk.name.toLowerCase()) ? c.green('enabled ') : c.dim('        ')} ${c.bold(sk.name.padEnd(28))} ${c.dim(sk.description.slice(0, 80))}`);
         for (const n of on) if (!found.some((sk) => sk.name.toLowerCase() === n)) console.log(c.yellow(`enabled  ${n}  (folder not found)`));
-        if (found.length) console.log(c.dim('Gemini can load only the enabled ones. Change with: tether skills enable|disable <name>'));
+        if (found.length) console.log(c.dim('Gemini can load only the enabled ones. Change with: tether skills select | enable|disable <name|--all>'));
         return;
       }
-      if ((sub !== 'enable' && sub !== 'disable') || !name || args.length !== 2) fail('Usage: tether skills [list] | tether skills enable <name> | tether skills disable <name>');
+      if (sub === 'select' && args.length === 1) {
+        if (process.stdin.isTTY) {
+          const tio = createTerminalIO();
+          return chooseSkills({ configFile: file, io: tio }).catch((e) => fail(e.message)).finally(() => tio.close());
+        }
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+        const io = { ask: (q) => ask(rl, q), say: (t) => console.log(t) };
+        return chooseSkills({ configFile: file, io }).catch((e) => fail(e.message)).finally(() => rl.close());
+      }
+      if ((sub !== 'enable' && sub !== 'disable') || !name || args.length !== 2) fail('Usage: tether skills [list|select] | tether skills enable <name|--all> | tether skills disable <name|--all>');
       try {
+        if (name === '--all') {
+          const r = skillsLib.setAllEnabled(file, sub === 'enable', sources);
+          if (sub === 'enable' && !r.total) { console.log('No skills found.'); return; }
+          console.log(r.changed
+            ? (sub === 'enable' ? `Enabled all ${r.count} skill${r.count === 1 ? '' : 's'}. A running tether uses them right away.` : 'Disabled all skills. A running tether uses it right away.')
+            : (sub === 'enable' ? `All ${r.count} skill${r.count === 1 ? '' : 's'} were already enabled.` : 'All skills were already disabled.'));
+          return;
+        }
         const r = skillsLib.setEnabled(file, name, sub === 'enable', sources);
         console.log(r.changed ? `Skill "${r.name}" ${sub}d. A running tether uses it right away.` : `Skill "${r.name}" was already ${sub}d.`);
       } catch (e) { fail(e.message); }

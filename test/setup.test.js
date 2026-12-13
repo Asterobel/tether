@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { provisionCloudflare, chooseSubdomain, runSetup, detectDomain } = require('../lib/setup');
+const { provisionCloudflare, chooseSubdomain, runSetup, detectDomain, chooseCapabilities, chooseSkills } = require('../lib/setup');
 const { cloudflareConfigYaml } = require('../lib/tunnel');
 const { loadSettings } = require('../lib/config');
 
@@ -224,4 +224,142 @@ test('terminal setup starts at the current folder and waits for Finish Setup to 
   term.close();
   const projects = JSON.parse(fs.readFileSync(cfgFile, 'utf8')).projects;
   assert.deepStrictEqual(Object.values(projects).map((p) => path.resolve(p.path)), [path.resolve(process.cwd())]);
+});
+
+test('chooseCapabilities (terminal): Select All, Deselect All, and individual toggles persist cleanly to config.json', async () => {
+  const { PassThrough } = require('stream');
+  const { createTerminalIO } = require('../lib/prompt');
+  const tick = () => new Promise((r) => setTimeout(r, 25));
+
+  // Select all permissions and features.
+  const cfg1 = path.join(tmp(), 'config.json');
+  fs.writeFileSync(cfg1, JSON.stringify({ mode: 'ask' }));
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.columns = 120; output.rows = 24;
+    const io = createTerminalIO({ input, output, color: false });
+    const p = chooseCapabilities({ configFile: cfg1, io });
+    await tick();
+    input.write('a'); await tick();
+    input.write('\r');
+    await p;
+    io.close();
+  }
+  const saved1 = JSON.parse(fs.readFileSync(cfg1, 'utf8'));
+  assert.strictEqual(saved1.mode, 'auto');
+  assert.strictEqual(saved1.approvals, undefined);
+  assert.strictEqual(saved1.t3code, undefined);
+
+  // 2. Deselect All ('n' then Enter) sets every permission to ask and disables features & integrations
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.columns = 120; output.rows = 24;
+    const io = createTerminalIO({ input, output, color: false });
+    const p = chooseCapabilities({ configFile: cfg1, io });
+    await tick();
+    input.write('n'); await tick();
+    input.write('\r');
+    await p;
+    io.close();
+  }
+  const saved2 = JSON.parse(fs.readFileSync(cfg1, 'utf8'));
+  assert.strictEqual(saved2.autoTasks, false);
+  assert.strictEqual(saved2.hub, false);
+  assert.strictEqual(saved2.supervisor, false);
+  assert.strictEqual(saved2.activity, false);
+  assert.strictEqual(saved2.updateCheck, false);
+  assert.strictEqual(saved2.t3code, undefined);
+  const { resolvePolicy } = require('../lib/policy');
+  const pol2 = resolvePolicy({ mode: saved2.mode, approvals: saved2.approvals });
+  for (const k of Object.keys(pol2)) assert.strictEqual(pol2[k], 'ask', `${k} should be ask`);
+
+  // 3. Preserves explicit 'deny' overrides when untouched and toggles individual items accurately
+  const cfg3 = path.join(tmp(), 'config.json');
+  fs.writeFileSync(cfg3, JSON.stringify({ mode: 'ask', approvals: { push: 'deny' } }));
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.columns = 120; output.rows = 24;
+    const io = createTerminalIO({ input, output, color: false });
+    const p = chooseCapabilities({ configFile: cfg3, io });
+    await tick();
+    // Row 0=Select all, 1=Permissions group, 2=edit, 3=branch, 4=commit -> enable commit
+    input.write('jjjj'); await tick();
+    input.write(' '); await tick();
+    input.write('\r');
+    await p;
+    io.close();
+  }
+  const saved3 = JSON.parse(fs.readFileSync(cfg3, 'utf8'));
+  assert.strictEqual(saved3.mode, 'ask');
+  assert.strictEqual(saved3.approvals.commit, 'auto');
+  assert.strictEqual(saved3.approvals.push, 'deny');
+});
+
+test('chooseCapabilities (piped): supports "all", "none", comma-separated indices, and Enter to confirm', async () => {
+  const cfgFile = path.join(tmp(), 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'ask' }));
+  await chooseCapabilities({ configFile: cfgFile, io: { say: () => {}, ask: answers('all', '') } });
+  let saved = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  assert.strictEqual(saved.mode, 'auto');
+  assert.strictEqual(saved.t3code, undefined);
+
+  await chooseCapabilities({ configFile: cfgFile, io: { say: () => {}, ask: answers('none', '1,12', '') } });
+  saved = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  assert.strictEqual(saved.t3code, undefined);
+  assert.strictEqual(saved.hub, false);
+  const { resolvePolicy } = require('../lib/policy');
+  const pol = resolvePolicy({ mode: saved.mode, approvals: saved.approvals });
+  assert.strictEqual(pol.edit, 'auto');
+  assert.strictEqual(pol.commit, 'ask');
+});
+
+test('chooseSkills (terminal): supports >30 skills, Select All, Deselect All, search, and persists exact names', async () => {
+  const { PassThrough } = require('stream');
+  const { createTerminalIO } = require('../lib/prompt');
+  const tick = () => new Promise((r) => setTimeout(r, 25));
+
+  const src = tmp();
+  for (let i = 1; i <= 35; i++) {
+    const name = `skill-${String(i).padStart(2, '0')}`;
+    fs.mkdirSync(path.join(src, name));
+    fs.writeFileSync(path.join(src, name, 'SKILL.md'), `---\nname: ${name}\ndescription: Desc for ${name}\n---\nbody\n`);
+  }
+  const cfgFile = path.join(tmp(), 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ skillSources: [src] }));
+
+  // Select All -> all 35 skills saved (no 30-item truncation!)
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.columns = 120; output.rows = 24;
+    const io = createTerminalIO({ input, output, color: false });
+    const p = chooseSkills({ configFile: cfgFile, io });
+    await tick();
+    input.write('a'); await tick();
+    input.write('\r');
+    await p;
+    io.close();
+  }
+  assert.strictEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).skills.length, 35);
+
+  // Deselect All ('n'), search 'skill-35', select it ('a'), Enter -> only skill-35 saved
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.columns = 120; output.rows = 24;
+    const io = createTerminalIO({ input, output, color: false });
+    const p = chooseSkills({ configFile: cfgFile, io });
+    await tick();
+    input.write('n'); await tick();
+    input.write('/'); input.write('skill-35'); await tick();
+    input.write('\r'); await tick();
+    input.write('a'); await tick();
+    input.write('\r');
+    await p;
+    io.close();
+  }
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).skills, ['skill-35']);
 });

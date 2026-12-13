@@ -1,8 +1,13 @@
-# Candidate verification, 0.20.0
+# Release verification, 0.20.0
 
-R3. Unpublished candidate based on 37c4575.
+## Merged results
 
-## Current results
+[M] Windows with Node 26.8.1 after integrating b3e6fce. The full suite ran 472 tests
+in 67.21 seconds with 469 passes, zero failures and three skips. Sandbox verification
+and the color preview matrix passed. The owner approved the visual review.
+The 49-file release archive adds `lib/multiselect.js` to the earlier inventory below.
+
+## Pre-merge host results
 
 [M] Owner-provided Windows 10.0.26300.10251 host transcript, 2026-12-13.
 `npm.cmd test` completed 459 tests in 66.44 seconds with 456 passes, zero failures
@@ -30,7 +35,7 @@ at CreateRestrictedToken with error 87. The historical CSPRNG and proc=ERR5 symp
 were not established here. [I] Shared failures suggest host constraints or existing
 defects. The owner host run above reproduced none of those failures.
 
-## Package
+## Pre-merge package checks
 
 [M] The two candidate archives were identical, 236533 bytes each. The local
 v0.19.1 tag repack was 263694 bytes. SHA-256 for the candidate is

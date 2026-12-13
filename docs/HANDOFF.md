@@ -3,11 +3,11 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated 2026-12-13. Version 0.20.0 candidate based on main at 37c4575, unpublished.
+Last updated 2026-12-13. Version 0.20.0.
 
-## Integrated candidate checkpoint
+## Release checkpoint
 
-R3, multi-session. Preserve this working tree. No tag or publication before visual approval.
+Owner approved the visual review. Merged remote main b3e6fce with the local candidate 7dd4b25.
 See [verification](verification.md), [measurements](benchmark-0.20.md),
 [rendered review](design/preview-0.20.md) and [reference](reference.md).
 
@@ -16,18 +16,8 @@ projects, setup draft, prompt, Hub, config and CLI. Skills now supports Select A
 Clear All, preserves focus after toggles and saves reviewed choices at Finish Setup.
 Fixed compact Last Active clipping and emoji/keycap widths. 61 review frames refreshed. Package and updater checks cover new modules.
 
-[M] Owner's Windows host passed sandbox check and npm test (456 passed, 0 failed,
-3 skipped of 459 in 66.44 seconds). Earlier restricted agent runs follow.
-[M] Node 26.8.1 with isolated profile. 117 focused passes. Full npm test 431 passed,
-25 failed and 3 skipped of 459. The same 25 names failed across two baseline runs on
-37c4575. Sandbox check failed at CreateRestrictedToken (87). No waiver.
-npm 11 and 12 local and redirect installs passed. npm 12 replacement and rollback passed.
-Next verify live terminal behavior and remaining setup paths before publication.
-Do not treat earlier history as candidate verification.
-[M] Final artifact and logs are under %TEMP%/tether-review-87db, with archives in final/.
-Policy blocked temp cleanup, including the separate tether-base-a00392b7-7718-4145-87db-0af3775a069e baseline.
-An earlier nonisolated test session (92593) still reported running at last poll.
-Check ownership before terminating processes.
+[M] Merged Windows run passed sandbox verification and npm test (469 passed, zero failed,
+three skipped). See verification.md for earlier candidate runs.
 
 ## What tether is
 
@@ -86,6 +76,11 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+### 0.20.0 (2026-12-13)
+
+Added reviewed setup, workspace discovery, searchable Skills selection, bulk commands,
+terminal rendering improvements and archive recovery. Removed the T3 Code integration.
 
 ### 0.19.1 (2026-12-13, installation packaging & self-update reliability hotfix)
 
@@ -274,8 +269,7 @@ global `tether` is `npm link`ed to the checkout.
 
 ## Open items
 
-- Re-run the [Windows gate](verification.md#host-reproduction) outside the managed agent before release.
-  Resolve any remaining command termination, T3 revocation, startup and sandbox failures. Keep sandbox enforcement intact.
+- Exercise provider editor re-entry and live DNS reconciliation on a dedicated test account.
 - npm 12+ blocks lifecycle scripts by default, so a global install must pass `--allow-scripts` (tarballs: the absolute
   path) or the PowerShell shim must be removed manually. A blocked install cannot repair its own first run; keep the
   README, reference and troubleshooting current.

@@ -11,6 +11,7 @@ const { PassThrough } = require('node:stream');
 const screen = require('../lib/screen');
 const picker = require('../lib/picker');
 const palette = require('../lib/palette');
+const multiselect = require('../lib/multiselect');
 const { createTerminalIO } = require('../lib/prompt');
 const { createTheme, plain } = require('../lib/ui');
 const { VScreen } = require('./helpers/vscreen');
@@ -164,5 +165,31 @@ for (const cols of [60, 80, 120]) {
     check('picker', cols, lines);
     tt.input.write('q'); await p;
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test(`golden ${cols}: setup multiselect`, async () => {
+    const items = [
+      { key: 'edit', label: 'File edits', group: 'Permissions', kind: 'permission', glyph: 'exec', color: 'yellow', stateOn: 'auto', stateOff: 'ask', description: 'Write, edit, or delete files in the active project without asking.', selected: true },
+      { key: 'branch', label: 'Git branches', group: 'Permissions', kind: 'permission', glyph: 'exec', color: 'yellow', stateOn: 'auto', stateOff: 'ask', description: 'Create or switch local git branches without asking.', selected: true },
+      { key: 'commit', label: 'Git commits', group: 'Permissions', kind: 'permission', glyph: 'exec', color: 'yellow', stateOn: 'auto', stateOff: 'ask', description: 'Commit staged changes on the active branch without asking.', selected: false },
+      { key: 'hub', label: 'Multi-terminal hub', group: 'Tools & Features', kind: 'feature', glyph: 'code', color: 'cyan', stateOn: 'enabled', stateOff: 'off', description: 'Share one port and tunnel across multiple open tether terminals.', selected: true },
+      { key: 't3code', label: 'T3 Code compatibility', group: 'Integrations', kind: 'integration', glyph: 'link', color: 'magenta', stateOn: 'enabled', stateOff: 'off', description: 'Optional local MCP stdio bridge and ACP control for T3 Code agents.', selected: false },
+    ];
+    const tt = term(24, cols);
+    tt.output.tetherFullscreen = true;
+    const p = multiselect.chooseMulti({
+      title: 'Permissions, Tools & Integrations',
+      subtitle: 'Space toggles \u00b7 a selects/deselects all',
+      items,
+      input: tt.input,
+      output: tt.output,
+      color: false,
+      cancellable: true,
+      collapse: false,
+    });
+    await tick();
+    tt.input.write('jj'); await tick();
+    check('multiselect', cols, trimmed(tt.vs));
+    tt.input.write('\x1b'); await p;
   });
 }
