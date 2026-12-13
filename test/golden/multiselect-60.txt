@@ -1,0 +1,18 @@
+Permissions, Tools & Integrations
+Space toggles · a selects/deselects all · 3 of 5 enabled (…
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+filter: view: all · selected: 3/5
+        item                                          state
+  [-] ⊙ Select all                                      3/5
+  [-] ▸ Permissions                                     2/3
+❯ [x] ✦ File edits                                     auto
+  [x] ✦ Git branches                                   auto
+  [ ] ✦ Git commits                                     ask
+  [x] ▸ Tools & Features                                1/1
+  [x] ◇ Multi-terminal hub                          enabled
+  [ ] ▸ Integrations                                    0/1
+  [ ] ↳ T3 Code compatibility                           off
+    Write, edit, or delete files in the active project wit…
+
+↑/↓ to navigate · enter to save · esc to go back
