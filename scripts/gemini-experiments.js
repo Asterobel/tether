@@ -349,7 +349,6 @@ async function runServe(args) {
     console.log(`  node scripts/gemini-experiments.js pause "${supFile}" "reason"`);
     console.log(`  node scripts/gemini-experiments.js resume "${supFile}"`);
     console.log(`  node scripts/gemini-experiments.js e2-arm-b "${supFile}"`);
-    console.log(`  node scripts/gemini-experiments.js e6-offtask "${supFile}"`);
     console.log('Press Ctrl+C to stop and delete the temporary experiment folder.\n');
   };
 
