@@ -362,6 +362,7 @@ global `tether` is `npm link`ed to the checkout.
   MCP clients cover only part of those paths.
 - Profile full-frame costs on a slow terminal before further optimization. Keep independent panel boundaries.
 - Review the older nested-reference limitation below. Prior Gemini experiments are historical evidence only.
+- Recheck reference.md "Terms" against Google's Generative AI Prohibited Use Policy update announced for 2027-01-05.
 
 ### Historical security notes
 
