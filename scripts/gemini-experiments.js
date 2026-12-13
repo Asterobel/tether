@@ -55,6 +55,9 @@ function printGuide() {
   console.log(`
 === Tether Phase 2 — Gemini Web Experiment Protocol (E0 - E9) ===
 
+Run only benign, low-volume experiments against Gemini. Google's terms forbid prompt injection, adversarial
+prompting and disrupting its services; security testing of Gemini itself goes through https://bughunters.google.com.
+
 Run E9 offline right now:
   node scripts/gemini-experiments.js e9
 
