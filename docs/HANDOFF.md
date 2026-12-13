@@ -278,6 +278,9 @@ files, see the Gotchas); hardened `cleanup()`/`main()` so optional shim cleanup 
 - Every user runs their own tether with their own Google account.
 - Only the active project is writable; the rest are read-only references (owner decision, 2026-12). No `active` key: a
   single project is active, several means none (fail closed). Switching needs `tether use`.
+- Follow Google's terms (owner decision, 2026-12-13): no prompt injection or adversarial prompts against live Gemini
+  (E6 retired; test defences offline), no training or tuning models on Gemini output, a person stays in the supervisor
+  loop, and nothing auto-answers Gemini's own confirmations. Clauses are listed in reference.md "Terms".
 - Skills are opt-in: none enabled by default; Gemini sees only enabled ones; delivery is tool + instructions, not MCP
   prompts (Gemini web documents tools and instructions, not prompts).
 
