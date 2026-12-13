@@ -1,0 +1,22 @@
+Permissions, Tools & Integrations
+Space toggles · a selects/deselects all · 3 of 5 enabled (partial)
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+filter: view: all · selected: 3/5
+  idx           item                                         state  type         │ Selection (3/5)
+  -2  0 [-]   ⊙ Select all                                     3/5  bulk         │ File edits
+  -1  1 [-]   ▸ Permissions                                    2/3  group        │ permission · auto
+❯  0  2 [x] ├ ✦ File edits                                    auto  permission   │ Write, edit, or delete files in the
+   1  3 [x] ├ ✦ Git branches                                  auto  permission   │ active project without asking.
+   2  4 [ ] └ ✦ Git commits                                    ask  permission   │
+   3  5 [x]   ▸ Tools & Features                               1/1  group        │ Active: partial
+   4  6 [x] └ ◇ Multi-terminal hub                         enabled  feature      │ ✓ File edits, Git branches +1 more
+   5  7 [ ]   ▸ Integrations                                   0/1  group        │
+   6  8 [ ] └ ↳ T3 Code compatibility                          off  integration  │ Keys
+                                                                                 │ space  toggle item / group
+                                                                                 │ a / ^A select / deselect all
+                                                                                 │ n      deselect all
+                                                                                 │ /      search
+                                                                                 │ f      filter (all/on/off)
+
+↑/↓ to navigate · space to toggle · a to select all · / to search · enter to save · esc to go back

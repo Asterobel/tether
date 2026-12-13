@@ -173,6 +173,20 @@ test('setEnabled refuses a skill that does not exist and keeps the list unique',
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skills, ['alpha']);
 });
 
+test('setAllEnabled enables and disables every discovered skill in one call', () => {
+  const { file, src } = setup([]);
+  const on = skillsLib.setAllEnabled(file, true, [src]);
+  assert.strictEqual(on.changed, true);
+  assert.strictEqual(on.count, 3);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skills.sort(), ['alpha', 'beta', 'folder-name-only']);
+  const again = skillsLib.setAllEnabled(file, true, [src]);
+  assert.strictEqual(again.changed, false);
+  const off = skillsLib.setAllEnabled(file, false, [src]);
+  assert.strictEqual(off.changed, true);
+  assert.strictEqual(off.count, 0);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skills, []);
+});
+
 test('the instructions block is capped even with many long skills', () => {
   const src = tmp();
   for (let i = 0; i < 300; i++) skill(src, `skill-number-${i}`, `name: skill-number-${i}\ndescription: ${'long description '.repeat(20)}`);
