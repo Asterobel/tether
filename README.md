@@ -14,8 +14,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 tether.cmd --version
 ```
 
-**Stuck on 0.19.1 with “Installation directory is missing”?** This command
-bypasses the old updater. For checksum verification, custom prefixes, macOS or
+**On 0.19.0, decline the in-app update.** Use the command above instead.
+It also repairs 0.19.1 after “Installation directory is missing”. For checksum verification, custom prefixes, macOS or
 Linux, see [installation and recovery](docs/reference.md#installation-updates-and-development).
 
 ## Connect Gemini

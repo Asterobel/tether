@@ -183,7 +183,9 @@ checks. Git checkouts use Git for updates.
 
 ### Recovery
 
-If an old updater fails, close all Tether sessions. Keep your settings and
+On 0.19.0, decline the update prompt. On 0.19.1, use these steps if npm
+reports success but the installation directory is missing. Old Git installs
+can leave a link to a deleted temporary clone. Close all Tether sessions. Keep your settings and
 any recovery folder reported by `tether doctor`. Download **SHA256SUMS.txt**
 and the **versioned .tgz** from the same release into an empty directory.
 Open PowerShell there. This also works for a fresh Windows installation.

@@ -10,8 +10,7 @@
   },
   "scripts": {
     "start": "node tether.js",
-    "test": "node --test test/",
-    "postinstall": "node -e \"process.platform==='win32'&&require('fs').existsSync('./lib/remove-ps1-shim.js')&&require('./lib/remove-ps1-shim.js').cleanup()\""
+    "test": "node scripts/run-tests.js"
   },
   "engines": {
     "node": ">=20"

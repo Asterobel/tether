@@ -12,6 +12,8 @@ const {
   extractCompleteRelease,
   installCommand,
   localInstallCommand,
+  parseNpmMajor,
+  needsAllowFlags,
   stagedPackageDir,
   validateInstallDir,
   validateLaunchers,
@@ -89,6 +91,9 @@ test('canonical install commands use release tarballs, allow-remote=root, and np
   const vUrl = versionTarballUrl('0.20.0');
   assert.strictEqual(winVer, `npm.cmd install -g --allow-remote=root --allow-scripts=${vUrl} ${vUrl}`);
   assert.match(localInstallCommand('C:\\tmp\\tether-0.20.0.tgz', { prefix: 'C:\\tmp\\stage', platform: 'win32' }), /--allow-file=root --allow-scripts="[^"]+tether-0\.20\.0\.tgz"/);
+  // A github: spec breaks global installs of a package with a postinstall (0.19.x shipped empty installs).
+  for (const cmd of [winLatest, linLatest, winVer, installCommand('0.20.0', 'linux')]) assert.doesNotMatch(cmd, /github:|--allow-git/);
+  assert.strictEqual(require('../lib/update').gitInstallCommand, undefined);
 });
 test('Windows npm success with a missing global stage retries locally and validates before replacement', async t => {
   for (const present of [false, true]) {
@@ -119,6 +124,80 @@ test('Windows npm success with a missing global stage retries locally and valida
   }
 });
 
+
+
+test('npm 12 allow flags are passed only when npm is 12+ or its version is unknown', () => {
+  assert.strictEqual(parseNpmMajor('11.6.0\n'), 11);
+  assert.strictEqual(parseNpmMajor('12.0.1'), 12);
+  assert.strictEqual(parseNpmMajor('garbage'), null);
+  assert.strictEqual(parseNpmMajor(''), null);
+  assert.strictEqual(needsAllowFlags(11), false);
+  assert.strictEqual(needsAllowFlags(10), false);
+  assert.strictEqual(needsAllowFlags(12), true);
+  assert.strictEqual(needsAllowFlags(13), true);
+  assert.strictEqual(needsAllowFlags(null), true);
+});
+
+function linkDir(target, at) {
+  fs.symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+test('a staged install that npm turned into a link is rejected before the live install is touched', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-stlink-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { pkgDir } = createFakePrefix(base, '0.19.1');
+  const { downloadAsset } = makeFakeDownloader('0.20.0');
+  const phases = [];
+  const run = (_cmd, info) => {
+    phases.push(info.phase);
+    // What a github: install of a package with a postinstall does: a link to a (still valid) temp clone.
+    const clone = path.join(base, 'git-clone');
+    createFakeInstall(clone, '0.20.0');
+    const staged = stagedPackageDir(info.stagePrefix, 'win32');
+    fs.mkdirSync(path.dirname(staged), { recursive: true });
+    try { linkDir(clone, staged); } catch { return null; }
+    return { status: 0 };
+  };
+  const res = await safeInstallRelease('0.20.0', {
+    currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32', downloadAsset, run, tmpRoot: base,
+  });
+  if (phases.length && res.stage === 'stage') { t.skip('cannot create links here'); return; }
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.stage, 'validate-stage');
+  assert.match(res.reason, /linked/);
+  assert.deepStrictEqual(phases, ['stage']);
+  assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
+});
+
+for (const dangling of [true, false]) {
+  test(`a live install that leaves the package folder as a ${dangling ? 'dangling' : 'working'} link rolls back to a real folder`, async (t) => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-upd-lvlink-'));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const { prefix, pkgDir } = createFakePrefix(base, '0.19.1');
+    const { downloadAsset } = makeFakeDownloader('0.20.0');
+    const clone = path.join(base, 'git-clone');
+    let linked = true;
+    const run = (_cmd, info) => {
+      if (info.phase === 'stage') { createFakeInstall(stagedPackageDir(info.stagePrefix, 'win32'), '0.20.0'); return { status: 0 }; }
+      createFakeInstall(clone, '0.20.0');
+      fs.rmSync(pkgDir, { recursive: true, force: true });
+      try { linkDir(clone, pkgDir); } catch { linked = false; return { status: 1 }; }
+      if (dangling) fs.rmSync(clone, { recursive: true, force: true });
+      return { status: 0 };
+    };
+    const res = await safeInstallRelease('0.20.0', {
+      currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32', downloadAsset, run, tmpRoot: base,
+    });
+    if (!linked) { t.skip('cannot create links here'); return; }
+    assert.strictEqual(res.ok, false);
+    assert.strictEqual(res.restored, true);
+    assert.strictEqual(res.installedIntact, true);
+    assert.strictEqual(fs.lstatSync(pkgDir).isSymbolicLink(), false, 'package folder is a real folder again');
+    assert.strictEqual(validateInstallDir(pkgDir, '0.19.1').ok, true);
+    assert.strictEqual(validateLaunchers(prefix, 'win32').ok, true);
+    if (!dangling) assert.strictEqual(validateInstallDir(clone, '0.20.0').ok, true, 'rollback removed the link, not its target');
+  });
+}
 test('a staged CLI that fails its startup probe cannot replace the live package', async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-probe-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -206,10 +285,16 @@ test('release discovery never advertises incomplete releases, drafts, or prerele
   assert.match(notices[0], /checkout/i);
 });
 
-test('repository package.json resilient postinstall and full REQUIRED_RUNTIME_FILES pass validation', () => {
+test('repository package.json has no install scripts (github: installs) and full REQUIRED_RUNTIME_FILES pass validation', () => {
   const repoRoot = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.postinstall, /remove-ps1-shim\.js/);
+  // Any of these makes npm run a nested global install of the git clone, which leaves the 0.19.x updaters an empty install.
+  for (const s of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'build']) {
+    assert.strictEqual(pkg.scripts[s], undefined, `package.json must not define scripts.${s}`);
+  }
+  // The release archive carries the postinstall instead, and it still passes validation there.
+  const { POSTINSTALL } = require('../lib/remove-ps1-shim');
+  assert.match(POSTINSTALL, /remove-ps1-shim\.js/);
   assert.ok(pkg.files.includes('lib/'), 'lib/ must be included in package files');
   assert.strictEqual(validateInstallDir(repoRoot, pkg.version).ok, true);
   assert.strictEqual(inspectInstallation({ root: repoRoot }).filesOk, true);

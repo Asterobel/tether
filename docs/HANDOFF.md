@@ -16,11 +16,15 @@ for measurements and [release notes](releases/v0.21.0.md) for user changes.
 - Live Gemini batching, confirmations and physical terminal behavior remain untested.
   Older Gemini tests did not expose initialization instructions. Preserve essential
   operational guidance in tool descriptions.
-- The 0.19.1 installer cannot repair itself if its own staging step fails.
-  Use [manual recovery](reference.md#recovery). The original machine’s npm
-  configuration is unknown.
+- For 0.19.x, see [manual recovery](reference.md#recovery) and the
+  [Git install diagnosis](bug-git-install-0.19.md). Keep install scripts out of
+  the source package. The packer adds the Windows hook to release archives only.
 
 ## History
+
+- Merged upstream through `40c2bbd`. Updater and launcher tests passed 28/28.
+  Reject linked stages, including dangling junctions. Only retry absent folders.
+
 
 - **0.21.0** adds batching and revisions, retained output, local usage counters,
   the shared file browser, scoped notifications and optional icon fallback.
