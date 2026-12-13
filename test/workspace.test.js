@@ -138,6 +138,27 @@ test('detected tasks: package.json scripts appear and need approval; configured 
   assert.match((await off.call('list_tasks', {})).text, /No tasks found/);
 });
 
+test('CLI and share read-only restrictions survive every active project transition', (t) => {
+  const parent = folder({ 'alpha/file': '', 'beta/file': '' });
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  for (const source of ['projects', 'workspaces']) {
+    for (const readOnly of [false, true]) {
+      for (const cli of [false, true]) {
+        for (const active of ['alpha', 'beta']) {
+          const cfg = source === 'projects'
+            ? { active, projects: { alpha: { path: path.join(parent, 'alpha'), readOnly }, beta: path.join(parent, 'beta') } }
+            : { active, workspaces: [{ path: parent, readOnly }] };
+          const { registry } = workspace(cfg, { flags: cli ? ['--read-only'] : [] });
+          const p = registry.current().projects.find(x => x.name === 'alpha');
+          assert.strictEqual(p.explicitReadOnly, cli || readOnly);
+          assert.strictEqual(p.inactive, active !== 'alpha');
+          assert.strictEqual(p.readOnly, cli || readOnly || active !== 'alpha');
+        }
+      }
+    }
+  }
+});
+
 test('tasks share one job queue across projects', async () => {
   const cfg = { active: 'a', projects: { a: { path: folder(), tasks: { hi: 'node -e "console.log(\'A-ran\')"' } }, b: folder() } };
   const { ws, registry, file } = workspace(cfg);

@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated 2026-12-13. Version 0.21.0.
+Last updated 2026-12-13. Version 0.21.0 (unpublished candidate).
 
 ## Release checkpoint
 
@@ -29,7 +29,8 @@ Nerd Fonts integration (`lib/fonts.js`), zero-inflation MCP efficiency extension
   - `[M]` Broad non-spawning suite (33 test files: UI, golden, glyphs, picker, fonts, notify/mouse, CLI, server, skills, efficiency/usage, etc.): **270 passed, 0 failed, 2 expected Windows file-symlink skips** (`13.76s`), plus `8/8` non-spawning `test/workspace.test.js` tests passing.
   - `[M]` Production preview matrix (`scripts/preview-tui.js --all --matrix --verify`): **639/639 plain** and **639/639 ANSI color** renders passed (`71` states × `9` sizes, zero overflows).
   - `[M]` Single-worker runtime benchmark: `renderPerFrameMs: 0.0700 ms`, `warmUs: 4.70 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`.
-  - `[U]` **Pending standalone host execution (outside Restricted Token sandbox):** full `npm.cmd test`, `node tether.js sandbox check`, 5-run alternating `node scripts/bench-mcp.js --base d6f2f12 --runs 5 --json-out ...`, 5-run `node scripts/bench-tui.js --compare d6f2f12`, `scripts/pack-release.js`, `scripts/verify-release.js`, tagging `v0.21.0`, and GitHub release publication.
+  - Superseding run on a clean local clone from `3a2af9e` with the saved fixes and canonical root checks. See [verification](verification.md) for full tables. Runtime `9547b35`, corrected benchmark `708c0fe`, identical production code. Five alternating runs against `d6f2f12` measured 47 → 21 requests and 100,836 → 39,033 bytes including startup. No live Gemini test.
+  - The focused run passed 91/91 including a 16-case access matrix. Both preview matrices passed 639/639. Trial distribution and installed rollback checks passed. The full run before the matrix had 474 passes, 25 failures and 3 skips. Sandbox check failed with Windows error 87. Standalone verification is still required.
 
 ### v0.20.1 Geometry & Settings Commands
 
@@ -113,6 +114,11 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 ## History (by version)
 
 ### 0.21.0 (2026-12-13)
+
+Restored supervisor reporting and continuation guidance and tested setup through final review.
+Retained output follows the originating session, project name and canonical root. Switching
+active projects preserves prior results while explicit restrictions still apply. Protocol
+comparisons now reuse earlier responses and include startup and missing-line retrieval.
 
 Unified Settings and Setup on the Universal `File Browser (n)` (`Path`/`Size`, selectable directory root,
 connected rounded tree hierarchy, `Apply` vs `Continue →`, prioritized `Tab → Enter` confirmation,
@@ -320,6 +326,11 @@ newest tag to installed copies. A git checkout (the owner's) skips the check and
 global `tether` is `npm link`ed to the checkout.
 
 ## Open items
+
+- Keep v0.21.0 unpublished until standalone tests and sandbox checks pass. The primary
+  checkout cannot write its Git index here and GitHub is unreachable. Import the verified
+  local candidate, check remote state and release availability, then verify the exact
+  release archive before tagging. Live Gemini adoption remains unmeasured.
 
 - Exercise provider editor re-entry and live DNS reconciliation on a dedicated test account.
 - npm 12+ blocks lifecycle scripts by default, so a global install must pass `--allow-scripts` (tarballs: the absolute

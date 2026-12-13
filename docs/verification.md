@@ -1,25 +1,79 @@
 # Release verification, 0.21.0
 
-## Completed in-environment verification (2026-12-13)
+## Candidate measurements, 2026-12-13
 
-- [M] **Broad non-spawning unit, UI, font, notification/mouse, golden, CLI, server, skills, and efficiency/usage sweep** (33 test files, 272 tests): **270 passed, 0 failed, 2 expected Windows file-symlink skips** (`13.76s`).
-- [M] **Workspace schema & isolation regression verification** (`test/workspace.test.js`): **8/8 non-spawning tests passed**, plus `2` child-process task tests (`workspace.test.js:126,141`) hitting Restricted Token `spawn EPERM` pending host verification. Confirmed `load_skill` wording, `read_file(path)` / `read_file(files)` mutual exclusion, empty-batch rejection, per-item jail/deny isolation, Gemini-compatible schema (no `oneOf`/`anyOf`), and preserved `required` schemas on `write_file`/`delete_file`/`task_status`.
-- [M] **Production preview matrix (`scripts/preview-tui.js`)**:
-  - Plain (`--all --matrix --verify`): **639/639 renders passed** (`71` states × `9` sizes `30x7` through `200x48`, `13.4s`, zero width/height overflows).
-  - ANSI color (`--all --matrix --verify --color`): **639/639 renders passed** (`13.4s`, zero overflows).
-  - Verified rendered 120×18 frames for `picker`, `picker-continue`, `picker-disabled`, `picker-overflow`, `picker-unsaved`, `setup-folders`, `setup-continue`, `font-install`, `palette-notice`, and `palette-usage-output`.
-- [M] **Single-worker runtime benchmark (`node scripts/bench-tui.js --worker .`)**: `moduleLoadMs: 28.49 ms`, `renderPerFrameMs: 0.0700 ms`, `warmUs: 4.70 us`, `diffRedrawBytes: 61 B`, `noopRedrawBytes: 0 B`, `mcpLatencyMs: 1.14 ms`, `mcpThroughputRps: 877.7 req/s`, `idleHandleDelta: 0`, `idleTimerDelta: 0`, `idleCpuMs: 0`, `rssBytes: 80.66 MB`.
-- [M] **Runtime package inventory (`lib/update.js` `REQUIRED_RUNTIME_FILES`, `scripts/pack-release.js`, `scripts/verify-release.js`)**: Updated to include `lib/fonts.js`, `lib/output.js`, `lib/usage.js`, and `lib/notify.js` (48 runtime files + 5 package metadata/doc files = 53 canonical archive entries). `scripts/verify-release.js` extended to verify installed batched `read_file`/`edit_file`, `if_rev`, `outline`, `summarizeExecution`, `task_status` output retrieval, `tether usage --json`, Settings Commands classification, isolated font detection, and notification scope isolation.
+Five alternating runs against v0.20.1 (`d6f2f12`) on Windows with Node 26.8.1 measured
+47 → 21 MCP requests (−55.3%) and 45 → 19 tool calls (−57.8%). Total serialized payload fell
+from 100,836 to 39,033 bytes (−61.3%), including initialization, tool discovery and a retained
+output lookup. Estimated payload tokens fell from 26,536 to 10,272 using bytes / 3.8.
+These scripted results do not measure Gemini adoption, provider billing, hidden reasoning or quota.
 
-## Pending standalone host verification (outside Restricted Token sandbox)
+The MCP comparison used clean candidate `708c0fe`. All workload checks passed on both sides.
+Request bytes fell from 6,881 to 3,996 (−41.9%), response bytes from 93,955 to 35,037 (−62.7%).
+The same 23 tools required 18,964 → 17,806 bytes for tools/list (−6.1%). Instructions used
+1,838 → 1,120 bytes (−39.1%). Median summed handler time fell from 1,311.80 ms
+(1,296.19–1,360.74) to 1,177.49 ms (1,175.47–1,247.46), down 10.2%.
 
-The following operations spawn child `node`, `git`, `npm`, or sandbox launcher processes blocked by the Restricted Token sandbox (`spawn EPERM`) and must complete on the Windows host before tagging/publishing `v0.21.0`:
+The harness assigns 45 logical operations per side. It does not trace internal filesystem operations.
+The rows below exclude the two startup requests included in the totals. Each side reuses the
+first read and the original passing test response. Only the candidate needs another request
+for test case 213. Test logs are synthetic. Git review checks the summary, branch and commit,
+not full patch equivalence. Latency excludes network and human confirmation time.
 
-- [U] Full `npm.cmd test` (including `test/active.test.js`, `test/tools.test.js`, `test/hub.test.js`, `test/hub-security.test.js`, `test/workspace.test.js` task runs, `test/process-protect.test.js`, `test/non-interactive.test.js`, `test/tui-small.test.js`, `test/hotkeys.test.js`, `test/header-bug.test.js`).
-- [U] `node tether.js sandbox check`.
-- [U] 5-run alternating MCP efficiency benchmark (`node scripts/bench-mcp.js --base d6f2f12 --runs 5 --json-out ...`) establishing measured before/after requests, payload bytes, estimated payload tokens, schema overhead, and latency against published `v0.20.1` (`d6f2f12`).
-- [U] 5-run alternating TUI/runtime benchmark (`node scripts/bench-tui.js --compare d6f2f12`).
-- [U] Canonical archive packing (`node scripts/pack-release.js`), checksum verification, and installed-artifact + rollback verification (`node scripts/verify-release.js`).
+| Workload | Calls | Bytes | Estimated tokens | Median ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1. Read 6 source files | 6 → 1 | 9150 → 8245 | 2408 → 2170 | 4.68 → 5.15 |
+| 2. Read 4 targeted ranges | 4 → 1 | 3077 → 2540 | 810 → 669 | 2.82 → 3.04 |
+| 3. Multi-file bug investigation | 5 → 2 | 5247 → 1710 | 1381 → 450 | 78.58 → 41.79 |
+| 4. Apply 4 edits across 3 files | 4 → 1 | 1337 → 763 | 352 → 201 | 7.17 → 11.4 |
+| 5. Re-read unchanged + 1-line changed file | 2 → 1 | 5898 → 626 | 1553 → 165 | 1.79 → 1.43 |
+| 6. Search 4 symbols across repo | 4 → 1 | 1373 → 450 | 362 → 119 | 149.96 → 38.76 |
+| 7. List 4 directories | 4 → 1 | 1151 → 509 | 303 → 134 | 1.84 → 2 |
+| 8. Review Git state (status/diff/branches/log) | 4 → 1 | 2653 → 624 | 699 → 165 | 163.48 → 161.88 |
+| 9. Run passing 486-test suite | 1 → 1 | 34401 → 505 | 9053 → 133 | 384.57 → 388.9 |
+| 10. Run failing 201-test suite | 1 → 1 | 8520 → 559 | 2243 → 148 | 382.19 → 386.54 |
+| 11. Inspect specific line in retained output | 0 → 1 | 0 → 413 | 0 → 109 | 0 → 0.16 |
+| 12. Resume interrupted task | 6 → 3 | 5489 → 1388 | 1445 → 366 | 104.95 → 104.56 |
+| 13. Single-op baseline (read + search + edit + list_dir) | 4 → 4 | 1385 → 1422 | 365 → 375 | 35.02 → 37.35 |
+
+The ordinary workload added 37 bytes (+2.7%). Its latency change was inside baseline variation.
+Four related edits took 4.23 ms longer locally. The batch validates revisions and paths again
+before writing and keeps rollback information. Removing those checks would weaken consistency.
+Rollback is best effort and cannot guarantee atomicity across files.
+
+## Runtime
+
+Five alternating runs compared `d6f2f12` with clean `9547b35` (same runtime as `708c0fe`).
+Values show minimum / median / maximum. Treat gaps within the larger of 5% or the baseline
+range as inconclusive. RSS includes the Node runtime. Idle samples cover the benchmark window only.
+
+| Metric | Baseline | Candidate | Median change |
+| --- | ---: | ---: | ---: |
+| warmUs | 3.0885 / 3.1448 / 3.2815 | 3.051 / 3.1981 / 4.5353 | 1.7% |
+| browserUs | 83.3915 / 83.955 / 93.331 | 89.1025 / 90.85 / 100.093 | 8.2% |
+| moduleLoadMs | 27.5435 / 28.7977 / 29.4791 | 27.3582 / 27.8356 / 29.7192 | -3.3% |
+| renderPerFrameMs | 0.0536 / 0.056 / 0.0582 | 0.0543 / 0.0564 / 0.0573 | 0.8% |
+| fullRedrawBytes | 3019 / 3019 / 3019 | 3019 / 3019 / 3019 | 0.0% |
+| diffRedrawBytes | 45 / 45 / 45 | 45 / 45 / 45 | 0.0% |
+| noopRedrawBytes | 0 / 0 / 0 | 0 / 0 / 0 | unchanged |
+| idleHandleDelta | 0 / 0 / 0 | 0 / 0 / 0 | unchanged |
+| idleTimerDelta | 0 / 0 / 0 | 0 / 0 / 0 | unchanged |
+| mcpLatencyMs | 1.0761 / 1.1085 / 1.1573 | 1.0213 / 1.0511 / 1.1337 | -5.2% |
+| mcpThroughputRps | 864.0653 / 902.1102 / 929.2868 | 882.1034 / 951.3589 / 979.1807 | 5.5% |
+| idleCpuMs | 0 / 0 / 0 | 0 / 0 / 0 | unchanged |
+| rssBytes | 78913536 / 79560704 / 79663104 | 79392768 / 79958016 / 80359424 | 0.5% |
+| helpMs | 84.7533 / 89.5878 / 105.687 | 89.8788 / 92.4383 / 93.4788 | 3.2% |
+
+## Verification gates
+
+The seven affected suites passed 91/91 with an isolated Windows profile. Plain and ANSI
+production previews each passed 639/639 (71 states across nine sizes). Trial packaging
+included 53 entries and installed verification passed, including replacement and induced rollback.
+
+Before the final 16-case access matrix, the full npm run had 474 passes, 25 failures and 3 skips out of 502.
+Windows sandbox check failed at CreateRestrictedToken (87). A clean standalone npm run and
+sandbox check remain mandatory before publication. GitHub synchronization, tag and release
+availability and published asset hashes require network access.
 
 ---
 

@@ -145,7 +145,7 @@ async function verify(dir, cli) {
       });
       assert.equal(Boolean(eBatch.isError), false);
       assert.equal(eBatch.meta.ops, 2);
-      const stored = shared.outputs.put('line1\nWARN: check\nline3', { scope: 'local:fx', label: 'test', originAction: 'diff', readOnlyAllowed: true });
+      const stored = shared.outputs.put('line1\nWARN: check\nline3', { scope: JSON.stringify(['local', 'fx', fs.realpathSync.native(fxDir)]), label: 'test', originAction: 'diff', readOnlyAllowed: true });
       const slice = await tools.call('task_status', { job_id: stored.id, query: 'WARN' });
       assert.equal(Boolean(slice.isError), false);
       assert.ok(slice.text.includes('WARN: check'));
