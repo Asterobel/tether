@@ -395,6 +395,22 @@ This uses Gemini's own custom-app feature. Gemini signs in to tether, not the ot
 credentials are touched. Each person runs their own copy with their own account. Not legal advice; Google's terms
 win.
 
+Clauses from Google's terms that matter when you work on tether or run it
+([Terms of Service](https://policies.google.com/terms),
+[Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)):
+
+- No "jailbreaking, adversarial prompting, or prompt injection, except as part of our safety and bug testing
+  programs". Don't aim prompt injection at live Gemini, even to test tether; test tether's defences offline, and report
+  Gemini issues through [Google's bug hunters program](https://bughunters.google.com).
+- No "using AI-generated content from our services to develop machine learning models or related AI technology".
+  Don't train or tune models on Gemini's output or tether's logs of it.
+- No reverse engineering Gemini's models, and no abusing, interfering with or disrupting the service. Keep experiments
+  (such as timeout measurements) benign and low-volume.
+- Logging your own tool calls locally (`requests.log`, `audit.log`, `metrics.json`) isn't restricted. Those files are
+  yours to secure.
+
+Google's Prohibited Use Policy has an update announced for 2027-01-05; recheck this list against it.
+
 ## Troubleshooting
 
 - Gemini stuck on "Connecting…" with no new line in the tether window: Gemini's side. Start a new chat.
