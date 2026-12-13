@@ -1,0 +1,24 @@
+╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Session  tether                                                                      ● ready · last active just now │
+│ Project  tether  D:\code\tether  +3 read-only                                                                       │
+│ Mode     ask · sandbox on                                                                                           │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands & Settings ──────────────────────────────────────────────────────╮ ╭─ Details ────────────────────────────╮
+│ ⌕ Type to filter commands…                                                 │ │ Approval mode                        │
+│                                                                            │ │                                      │
+│   Add folder                                                         h > a │ │ Ask confirms commits, pushes,        │
+│   Switch project                                                         u │ │ merges, tasks, and commands; auto    │
+│ ❯ Approval mode                                                        ask │ │ approves inside the sandbox.         │
+│   T3 Code compatibility                                                off │ │                                      │
+│                                                                            │ │ Current    ask                       │
+│                                                                            │ │ Default    ask                       │
+│                                                                            │ │ Scope      global                    │
+│                                                                            │ │                                      │
+│                                                                            │ │ Enter or Left/Right to switch ask /  │
+│                                                                            │ │ auto                                 │
+│                                                                            │ │                                      │
+│                                                                            │ │                                      │
+╰────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ↑/↓ navigate   enter toggle   ←/→ adjust   esc close                                                                │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

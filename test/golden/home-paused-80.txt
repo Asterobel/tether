@@ -1,10 +1,24 @@
-tether 0.16.0  session tether
-url      https://tether.example.com/mcp
-code     ABCDE-FGHIJ
-project  tether  D:\code\tether  +3 read-only
-mode     ask · sandbox on
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-○ paused
-
-h for help · r to resume · : for commands · ctrl+c to quit
+╭─ Tether (0.16.0) ───────────────────────────────────────────────────────────╮
+│ URL      https://tether.example.com/mcp                                     │
+│ Code     ABCDE-FGHIJ                                                        │
+│ Session  tether                                                    ○ paused │
+│ Project  tether  D:\code\tether  +3 read-only                               │
+│ Mode     ask · sandbox on                                                   │
+╰─────────────────────────────────────────────────────────────────────────────╯
+╭─ Activity (0) ──────────────────────────────────────────────────────────────╮
+│ Waiting for an app to connect…                                              │
+│ Gemini: Connected Apps → Custom app, then paste URL & code above.           │
+│ Press / for commands & settings, or h then c for Connect.                   │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+│                                                                             │
+╰─────────────────────────────────────────────────────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────────────────────────╮
+│ / commands   u switch project   r resume   h help   ctrl+c quit             │
+╰─────────────────────────────────────────────────────────────────────────────╯

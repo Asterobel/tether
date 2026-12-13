@@ -45,13 +45,12 @@ test('openPalette: live search narrows results, Esc clears query first and close
   const t = fake();
   const p = palette.openPalette({ commands: SAMPLE, input: t.input, output: t.output, color: false });
   await tick();
-  assert.match(t.text(), /Commands/);
-  assert.match(t.text(), /6 commands/);
+  assert.match(t.text(), /Commands & Settings/);
   t.input.write('t3'); await tick();
-  assert.match(t.text(), /1 of 6 commands/);
+  assert.match(t.text(), /\(1\/6\)/);
   assert.match(t.text(), /T3 Code \(ACP\) setup/);
   t.input.write('\x1b'); await new Promise((r) => setTimeout(r, 70)); // first Esc clears query
-  assert.match(t.text(), /6 commands/);
+  assert.match(t.text(), /Add folder/);
   t.input.write('\x1b'); await new Promise((r) => setTimeout(r, 70)); // second Esc closes
   assert.strictEqual(await p, null);
 });
@@ -91,8 +90,52 @@ test('openPalette: bracketed paste populates the search box instead of firing st
   const p = palette.openPalette({ commands: SAMPLE, input: t.input, output: t.output, color: false });
   await tick();
   t.input.write('\x1b[200~neon\x1b[201~'); await tick();
-  assert.match(t.text(), /1 of 6 commands/);
+  assert.match(t.text(), /\(1\/6\)/);
   t.input.write('\r');
   const chosen = await p;
   assert.strictEqual(chosen && chosen.id, 't3code');
+});
+
+test('openPalette: inline settings show live values, toggle in place with Enter/Right without closing, and update Details pane', async () => {
+  let mode = 'ask';
+  const t = fake(120, 20, true);
+  const p = palette.openPalette({
+    getCommands: () => [
+      {
+        id: 'setting-mode',
+        kind: 'setting',
+        label: 'Approval mode',
+        category: 'Settings',
+        value: mode,
+        defaultValue: 'ask',
+        scope: 'global',
+        description: 'Switch between ask and auto.',
+        onToggle: () => { mode = mode === 'ask' ? 'auto' : 'ask'; return `Approval mode set to ${mode}`; },
+      },
+      { id: 'quit', kind: 'action', label: 'Quit tether', category: 'Session', shortcut: 'ctrl+c' },
+    ],
+    input: t.input,
+    output: t.output,
+    color: false,
+  });
+  await tick();
+  assert.match(t.text(), /Approval mode\s+ask/);
+  assert.match(t.text(), /Details/);
+  assert.match(t.text(), /Current\s+ask/);
+  assert.match(t.text(), /Default\s+ask/);
+  assert.match(t.text(), /Scope\s+global/);
+
+  // Enter toggles in place without closing palette
+  t.input.write('\r'); await tick();
+  assert.strictEqual(mode, 'auto');
+  assert.match(t.text(), /Approval mode\s+auto/);
+  assert.match(t.text(), /Approval mode set to auto/);
+
+  // Right arrow toggles again in place
+  t.input.write('\x1b[C'); await tick();
+  assert.strictEqual(mode, 'ask');
+
+  // Esc closes cleanly
+  t.input.write('\x1b'); await new Promise((r) => setTimeout(r, 70));
+  assert.strictEqual(await p, null);
 });

@@ -9,6 +9,9 @@ const k = (str, extra = {}) => ({ str, name: str.toLowerCase(), ...extra });
 
 test('empty stack: home hotkeys fire; h/u/palette open their screen; bare a/c, paste and right-click do not', () => {
   assert.deepStrictEqual(route([], k('h'), ctx), { to: 'home', action: { action: 'help' }, stack: ['help'] });
+  assert.deepStrictEqual(route([], k('/'), ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
+  assert.deepStrictEqual(route([], { str: '', name: 'escape' }, { ...ctx, hasNotification: true }), { to: 'home', action: { action: 'dismiss' }, stack: [] });
+  assert.deepStrictEqual(route([], { str: '', name: 'escape' }, { ...ctx, hasNotification: false }), { to: 'home', action: null, stack: [] });
   assert.deepStrictEqual(route([], k('a'), ctx), { to: 'home', action: null, stack: [] }, 'bare a does not add a project on home');
   assert.deepStrictEqual(route([], k(':'), ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });
   assert.deepStrictEqual(route([], { str: '', name: 'p', ctrl: true }, ctx), { to: 'home', action: { action: 'palette' }, stack: ['palette'] });

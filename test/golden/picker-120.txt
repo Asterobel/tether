@@ -1,21 +1,24 @@
-Add folder
-<dir> (6)
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-sort: dirs↑ · name↑
-  idx         path                         attr            size  type              │ Selection
-  -1  0   ├ ▸ .                            writable     current  inode/directory   │ alpha/
-❯  0  1   ├ ▸ alpha/                       writable              inode/directory   │ inode/directory · folder
-   1  2 ✓ ├ ▸ beta/                        writable      shared  inode/directory   │ attr writable (DOS bit)
-   2  3   ├ ▸ delta/                       writable              inode/directory   │
-   3  4   ├ ▸ gamma/                       writable              inode/directory   │ Keys
-   4  5   ├ ⊙ config.toml                  writable        13 B  text/x-toml       │ .      show hidden
-   5  6   └ ≡ README.md                    writable        12 B  text/markdown     │ /      search
-                                                                                   │ o / O  sort / reverse
-                                                                                   │ d      drives
-                                                                                   │ g / G  top / bottom
-                                                                                   │ space  select folder
-                                                                                   │ enter  open dir
-                                                                                   │ ←      parent dir
-
-↑/↓ to navigate · → to open · space to select · / to search · esc to go back
+╭─ Add folder [dirs↑ · name↑] ────────────────────────────────────────────────────────────────────────────────────────╮
+│ <dir>                                                                                                               │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ <dir> (6) ────────────────────────────────────────────────────────────────╮ ╭─ Selection ──────────────────────────╮
+│   Idx         Path                                 Size  Type              │ │ alpha/                               │
+│   -1  0   ├ ▸ .                                 current  inode/directory   │ │ Kind    inode/directory              │
+│ ❯  0  1   ├ ▸ alpha/                                     inode/directory   │ │ Attr    writable (DOS)               │
+│    1  2 ✓ ├ ▸ beta/                              shared  inode/directory   │ │                                      │
+│    2  3   ├ ▸ delta/                                     inode/directory   │ │                                      │
+│    3  4   ├ ▸ gamma/                                     inode/directory   │ │                                      │
+│    4  5   ├ ⊙ config.toml                          13 B  text/x-toml       │ │                                      │
+│    5  6   └ ≡ README.md                            12 B  text/markdown     │ │                                      │
+│                                                                            │ ╰──────────────────────────────────────╯
+│                                                                            │ ╭─ Keys [browser] ─────────────────────╮
+│                                                                            │ │ .      show hidden                   │
+│                                                                            │ │ /      search                        │
+│                                                                            │ │ o / O  sort / reverse                │
+│                                                                            │ │ d      drives                        │
+│                                                                            │ │ space  select folder                 │
+│                                                                            │ │ enter  open dir                      │
+╰────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ↑/↓ navigate   → open   space select   / search   . hidden   o sort   esc go back                                   │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

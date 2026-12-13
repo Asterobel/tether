@@ -41,7 +41,7 @@ async function session(cols = COLS, rows = ROWS) {
     key: async (k, wait = 60) => { child.stdin.write(k); await sleep(wait); },
     stop: async () => { child.kill('SIGKILL'); await sleep(200); fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); },
   };
-  await s.until(() => /\bmode\s+\S/.test(vs.all().join('\n')), 'home header');
+  await s.until(() => /\bMode\s+\S/.test(vs.all().join('\n')), 'home header');
   await sleep(200);
   return s;
 }
@@ -102,7 +102,7 @@ test('picker (h -> a): home hotkeys are silent inside it, Esc restores home', as
 test('approval: home hotkeys are silent, Esc denies and the prompt is replaced by one result line', async () => {
   const s = await session(120, 24); // the prompt is ~15 rows: it replaces the home block only when it fits
   try {
-    const code = /\bcode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.text())[1];
+    const code = /\bCode\s+([A-Z0-9]{5}-[A-Z0-9]{5})/.exec(s.text())[1];
     const base = `http://${LOOPBACK}:${s.port}`;
     const req = async (p, o = {}) => { const h = { ...(o.headers || {}) }; let body; if (o.form) { body = new URLSearchParams(o.form).toString(); h['Content-Type'] = 'application/x-www-form-urlencoded'; } if (o.json) { body = JSON.stringify(o.json); h['Content-Type'] = 'application/json'; } const r = await fetch(base + p, { method: o.method || 'GET', headers: h, body, redirect: 'manual' }); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {} return { status: r.status, headers: r.headers, json: j }; };
     const REDIRECT = 'https://client.example/cb';
@@ -119,8 +119,8 @@ test('approval: home hotkeys are silent, Esc denies and the prompt is replaced b
     await s.until(() => blocks(s, 'Run command') === 1, 'approval prompt');
     for (const k of ['h', 'u', 'c']) await s.key(k);
     assert.strictEqual(blocks(s, 'Run command'), 1, 'hotkeys did not touch the prompt');
-    assert.ok(!/tether \d+\.\d+\.\d+ .*session |ctrl\+c to quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
-    assert.ok(!/Switch project|Session|url\s/.test(s.vs.visible().join('\n').split('Run command')[1] || ''));
+    assert.ok(!/Tether \(\d+\.\d+\.\d+\) .*Session |ctrl\+c to quit/.test(s.vs.visible().join('\n')), 'the home block is replaced while the prompt is open');
+    assert.ok(!/Switch project|Session|URL\s/.test(s.vs.visible().join('\n').split('Run command')[1] || ''));
     await s.key('\x1b', 250);
     const res = await call;
     assert.match(JSON.stringify(res.json), /declined/);
@@ -133,7 +133,7 @@ test('approval: home hotkeys are silent, Esc denies and the prompt is replaced b
   } finally { await s.stop(); }
 });
 
-const HOME_HEADER = /tether \d+\.\d+\.\d+ .*session /;
+const HOME_HEADER = /Tether \(\d+\.\d+\.\d+\) .*Session /;
 const HOME_KEYS = /ctrl\+c to quit/;
 
 test('an open screen replaces the home block; the home block returns only when it closes', async () => {
@@ -141,14 +141,14 @@ test('an open screen replaces the home block; the home block returns only when i
   try {
     const home = s.lines();
     assert.match(home.join('\n'), HOME_HEADER);
-    const open = [[['h'], 'Session'], [['u'], 'Switch project'], [[':'], 'Commands'], [['h', 'a'], 'Add folder']];
+    const open = [[['h'], 'Keys'], [['u'], 'Switch project'], [[':'], 'Commands'], [['h', 'a'], 'Add folder']];
     for (const [keys, title] of open) {
       for (const k of keys) await s.key(k, 120);
       await s.until(() => s.vs.visible().join('\n').includes(title), title);
       const screen = s.vs.visible().join('\n');
       assert.ok(!HOME_HEADER.test(screen), `home header is gone while ${title} is open:\n${screen}`);
       assert.ok(!HOME_KEYS.test(screen), `home keybar is gone while ${title} is open`);
-      assert.ok(!/\bproject\s+proj-00\s/.test(screen) || title === 'Add folder' || title === 'Switch project');
+      assert.ok(!/\bProject\s+proj-00\s/.test(screen) || title === 'Add folder' || title === 'Switch project');
       await s.key('\x1b', 250);
       const back = s.vs.visible().join('\n');
       assert.match(back, HOME_HEADER, `home block is back after ${title}`);

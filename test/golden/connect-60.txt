@@ -1,10 +1,8 @@
-Connect
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+Connect ───────────────────────────────────────────────────
 Add this as a custom app:
 
   │ https://tether.example.com/mcp
-  │ dedicated  https://tether.example.com/s/tether/mcp
+  │ Dedicated  https://tether.example.com/s/tether/mcp
   │
   │ Code   ABCDE-FGHIJ
 

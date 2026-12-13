@@ -28,7 +28,7 @@ async function screenFor(mode) {
   child.stderr.on('data', (d) => { out += d; });
   try {
     const end = Date.now() + 25_000;
-    while (Date.now() < end && !/\bcode\s+[A-Z0-9-]{4,}|Ready\./.test(strip(out))) await sleep(100);
+    while (Date.now() < end && !/\bCode\s+[A-Z0-9-]{4,}|Ready\./.test(strip(out))) await sleep(100);
     await sleep(300);
     return strip(out);
   } finally {
@@ -40,8 +40,8 @@ async function screenFor(mode) {
 test('auto mode never claims builds need approval; ask mode says ask', async () => {
   const auto = await screenFor('auto');
   assert.doesNotMatch(auto, /needs your approval/, auto);
-  assert.match(auto, /mode\s+auto/, auto);
+  assert.match(auto, /Mode\s+auto/, auto);
   const ask = await screenFor('ask');
   assert.doesNotMatch(ask, /needs your approval/, ask);
-  assert.match(ask, /mode\s+ask/, ask);
+  assert.match(ask, /Mode\s+ask/, ask);
 });

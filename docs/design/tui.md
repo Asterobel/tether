@@ -1,263 +1,124 @@
-# tether TUI design
+# Tether terminal design
 
-Short version: copy the calm of Claude Code. Little colour, lots of whitespace discipline, one
-obvious thing selected at a time, and a dim hint line that always tells you what the keys do.
+This is the interaction and layout reference for Home, Commands & Settings, Help, Connect,
+the project chooser, File Browser, approvals, T3 Code setup and updates.
 
-## 1. Principles
+## Composition
 
-- One screen, one job. Each screen has a title, a body and a hint line. If you need a second
-  job, it is a second screen.
-- Dim is the default for anything that is not the thing you act on. Bold is for names and titles only.
-- Colour never carries meaning alone. Every colour is paired with a glyph or a word (`✓ ready`, not just green).
-- Esc always goes back exactly one level. The hint line says so every time.
-- Never wrap a list row. Truncate with `…` so rows stay one line and columns stay aligned.
-- Content flows from the top. No vertical centring, no top padding, no boxes around the whole screen.
-- Everything works with `NO_COLOR`, `TERM=dumb` and a 60-column window. Fancy is a bonus, not a dependency.
+`lib/frame.js` computes the dashboard metrics before callers choose which content fits.
+Use the same metrics for viewports, hit testing and painting. Compose independent panels with
+`renderPanel`, `hstack`, `vstack` and `renderDashboard`. Each top edge carries the title and
+optional count or metadata. Each panel owns all four edges. Adjacent panels share no rules.
+Use one cell between columns, no extra rows between panels, one cell inside each vertical
+edge and no vertical padding. Align labels to the widest visible label in their group.
 
-## 2. Tokens
+Reserve the last terminal column to avoid wrapping. At 84 usable columns and six body rows,
+a screen with a side panel can split. The side gets 34% rounded down, bounded to 28–40 cells.
+The main panel gets the remainder after the gutter. Enclose Header and Controls separately.
+At 9–12 rows compact the header. At eight or fewer use a single borderless line. Controls can
+collapse to one row to keep the decision or selection visible. Below 30×7 fullscreen shows
+the resize message. Inline operation (`TETHER_ALTSCREEN=0`) shares the actions and uses
+flowing text and erasable lists.
 
-### Glyphs
+## Tokens and type
 
-Width notes are from Unicode East Asian Width classes plus how terminals treat them; "ok" means
-single cell in a non-CJK locale on Windows Terminal, VS Code and mintty. Check on real
-terminals before release. Ambiguous (A) characters are narrow everywhere we target; only a CJK
-locale widens them, and we do not support that.
+Use `lib/ui.js` for glyphs and theme roles. Thin rounded corners are `╭ ╮ ╰ ╯` with `─ │`
+edges. ASCII uses `+ - |` (`TETHER_ASCII=1` or `TERM=dumb`). Use subdued borders, cyan
+for emphasis, green for success, yellow for warnings and red for errors. Preserve meaning
+without colour. Measure and clip terminal cells with frame helpers, ignoring ANSI escapes,
+accounting for wide and combining characters, and preserving styling. Avoid JS string length
+for display geometry.
 
-| Glyph | Use | Width | ASCII fallback |
-|---|---|---|---|
-| ❯ | selection pointer, prompt | ok (neutral) | `>` |
-| ✓ | done, ready, approved | ok (neutral) | `+` |
-| ✗ | failed, declined | ok (neutral) | `x` |
-| ● | live / connected | ok (A, narrow) | `*` |
-| ○ | idle / off | ok (A, narrow) | `o` |
-| ↑ ↓ | scroll, "more" | ok (A, narrow) | `^` `v` |
-| ← → | switch tab | ok (A, narrow) | `<` `>` |
-| ⎿ | result under an entry | ok (neutral), font-dependent | `\` |
-| ▔ | full-width rule, top-aligned (U+2594) | ok (A, narrow) | `-` |
-| ╌ | dashed rule | ok, rarer font coverage | `-` |
-| │ | quote/code gutter | ok (A, narrow) | `\|` |
-| · | hint separator | ok (A, narrow) | `-` |
-| … | truncation | ok (A, narrow) | `...` |
-| ⌕ | search row | patchy font coverage (Consolas) | `/` |
-| ⏸ | do not use | emoji-capable, can render 2 cells | the word `paused` |
+Write `Tether (version)`, capitalize field labels such as Session, Project and Mode, and
+preserve acronyms such as URL and ID. Keep shortcuts and commands lowercase. Preserve the
+spelling of user data. Show session, project, path, reference count, approval mode, sandbox
+and live status. Before connection, show the URL and code where space permits.
 
-Never use anything with emoji presentation (⏸ ⚠ ✅ ❌ 🔌 and friends) or a U+FE0F selector:
-the app counts one cell, the terminal draws two, and every column to the right shifts. Spell
-state with words (`paused`) instead. Ambiguous-width disagreement is the same bug class, which
-is why we stay inside the table above.
+## Interaction
 
-Fallback switch: use ASCII when `TERM=dumb`, when `TETHER_ASCII=1`, or when the locale is not
-UTF-8. `NO_COLOR` alone removes colour only; it does not change glyphs.
+Home orders `/ commands`, `u switch project`, `p pause`, `h help`, optional `esc dismiss`
+and `ctrl+c quit`. Substitute `r resume` while paused. Omit unavailable actions. Drop
+dismiss, help, pause and switch in that order as width shrinks. Keep the remaining order.
 
-### Colour roles (16-colour ANSI only, no 256 or truecolor)
+The palette searches actions and individual preferences. Details shows the current value,
+default, scope and guidance when space permits. Enter changes a preference in place.
+Esc clears a query before closing. In the File Browser, / searches the directory.
+See [preferences and session status](../reference.md#preferences-and-session-status).
 
-| Role | Code | Used for |
-|---|---|---|
-| accent | cyan (36) | pointer, selected tab text, URLs |
-| success | green (32) | ✓ |
-| warning | yellow (33) | approvals waiting, paused |
-| error | red (31) | ✗, error text |
-| dim | SGR 2 (faint), not grey | metadata, hints, rules |
-| selected bg | inverse (SGR 7) | active tab, highlighted transcript row |
+Keep the rejection or cancellation choice visible on decision screens. Reduce explanatory
+text first. On an approval, Enter and Esc deny. An update needs confirmation and exclusive
+request admission after confirmation. A busy session must refuse installation.
 
-Use faint and inverse, not hard-coded greys, so light and dark themes both work. Bold (SGR 1)
-for titles and item names. No underline, no italics, no blink.
+## Activity and notifications
 
-With `NO_COLOR` (any non-empty value), `TERM=dumb`, or output that is not a TTY: no colour, no
-faint. Keep bold and inverse (they are not colour), unless `TERM=dumb`, which gets plain text.
-This follows clig.dev and no-color.org.
+`lib/session-state.js` tracks calls by handle per session. Paused takes precedence over
+awaiting approval, working, ready and disconnected. Display concurrent counts and refresh
+relative time at its next boundary. A passive supervisor wait does not keep the session
+working. Hiding the feed leaves status tracking active. Use verified transport identity
+for attribution. OAuth activity timestamps are coalesced and flushed on shutdown.
 
-## 3. Layout grammar
+`lib/notify.js` owns one expiring message. Repeats increase its count. Routine messages
+last 3 seconds, warnings and errors 7, and updates 8. Dismiss on Home with Esc. With enough
+space, split Connections vertically without moving Header, Activity or Controls. Restore the
+whole side on dismissal or expiry. In one column stack the notice below Activity if it fits.
+A very short layout can omit the panel. There is no permanent notice area or idle expiry timer.
 
-Screen anatomy, top to bottom, with exactly one blank line between blocks:
+## Rendering and verification
 
-1. Header: small mark and bold `tether` plus dim version on line one; a dim context line
-   (account · host); a dim path. Then one blank line and a full-width `▔` rule; the rule sits at the top of its cell, so the cell itself is the gap below it and no blank line follows.
-2. Body: title (bold) with a dim count line under it, then content.
-3. Hint line: last line, dim, always present.
+`lib/fullscreen.js` paints Home and `lib/listview.js` paints interactive blocks. Compare
+fitted rows with the previous frame. Position and clear only changed rows. Identical
+fullscreen frames emit nothing. A resize clears the screen and invalidates both caches,
+including when the final dimensions are unchanged. Restore raw mode, cursor and the
+original buffer on exit.
 
-Rules:
+Run `node scripts/preview-tui.js --matrix --all --verify` for fixture bounds and
+`node scripts/preview-tui.js --screen home-notification,approval --size 100x18` to inspect
+the examples below. Run `node scripts/bench-tui.js --compare-head` for five fresh-process
+pairs against a Git archive of HEAD. [Measurements and limits](../verification.md)
+separate Home from block rendering. Review goldens and exercise input separately.
 
-- No blank line at the very top and none above the header. Content starts on row 1.
-- Section headers are bold, followed directly by their rows, with one blank line between sections.
-- A rule is full terminal width, dim. Use it under the header, and around the prompt/approval
-  block. Do not draw rules between list rows.
-- A list row is `pointer · status · name · metadata`, left to right:
-  - pointer column: 2 cells, `❯ ` on the selected row, spaces otherwise;
-  - status column: 2 cells, one glyph and a space, or blank;
-  - name column: bold, padded to the longest name in view (max 28), then truncated with `…`;
-  - metadata column: dim, starts at a fixed column so all rows line up, truncated first.
-- Detail line: dim, indented to the name column, directly under the selected item only.
-- Overflow: show a dim `↓ N more` under the last visible row (and `↑ N more` above when scrolled).
-  Add a right-edge scrollbar (`↑`, track `│`, thumb `┃`, `↓`) only when the list is longer than
-  twice the visible rows; otherwise the "more" line is enough.
-- Width: measure by terminal cells, not string length. Truncate from the right, and on narrow
-  terminals drop the metadata column before shortening names. Below 60 columns, drop the
-  scrollbar and detail lines.
-- Height: lists use the rows left after header and footer. Never scroll the whole screen; scroll
-  the list. Redraw by diffing lines so nothing flickers.
-- Redraw on resize. Respect the alternate screen: restore the cursor and the main screen on
-  every exit path, including crashes.
+## Renderer examples
 
-## 4. Patterns (80 columns)
+These deterministic fixtures use the production renderers with colour disabled.
 
-### Home
+```text
+=== HOME-NOTIFICATION (100x18) OK ===
+╭─ Tether (0.19.0) ───────────────────────────────────────────────────────────────────────────────╮
+│ Session  tether                                                  ● ready · last active just now │
+│ Project  tether  D:\code\tether            +22 read-only                                      │
+│ Mode     auto · sandbox on                                                                      │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Activity (4) ────────────────────────────────────────────────╮ ╭─ Connections (1) ─────────────╮
+│ 22:01:12  ✓ read_file  lib/frame.js  4ms                      │ │ Google      connected         │
+│ 22:01:14  ✓ edit_file  lib/screen.js  11ms                    │ │ Tunnel      cloudflare        │
+│ 22:01:15  ✓ read_file ×3                                      │ │ Supervisor  enabled           │
+│ 22:01:18  ✓ run_command  node --test  420ms                   │ │ T3 Code     off               │
+│                                                               │ │ Skills      2 enabled         │
+│                                                               │ ╰───────────────────────────────╯
+│                                                               │ ╭─ Notification ────────────────╮
+│                                                               │ │ ✓ Approval mode set to auto   │
+╰───────────────────────────────────────────────────────────────╯ ╰───────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────╮
+│ / commands   u switch project   p pause   h help   esc dismiss   ctrl+c quit                    │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
+=== APPROVAL (100x18) OK ===
+╭─ Tether (0.19.0) ───────────────────────────────────────────────────────────────────────────────╮
+│ Session  tether                                               ● awaiting approval · run_command │
+│ Project  tether  D:\code\tether            +22 read-only                                      │
+│ Mode     auto · sandbox on                                                                      │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Run command [tether] ────────────────────────────────────────╮ ╭─ Details ─────────────────────╮
+│ Asks to run a command in D:\code\tether                     │ │ Project   tether              │
+│   │ npm test                                                  │ │ CWD       D:\code\tether      │
+│ Allow this?                                                   │ │ Exact     npm test            │
+│   y  Yes, run once                                            │ │ Prefix    npm *               │
+│   a  Yes, and always allow "npm test"                         │ │                               │
+│   p  Yes, and always allow "npm *"                            │ │                               │
+│ ❯ n  No                                                       │ │                               │
+│                                                               │ │                               │
+╰───────────────────────────────────────────────────────────────╯ ╰───────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────────────────────────────────────────────╮
+│ y run once   a always allow   p allow prefix   n / esc decline                                  │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
-tether 0.17.0  session germanium
-project  germanium  D:\computer-science\minecraft-server-core  +23 read-only
-mode     auto · sandbox on
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-● ready · last active 15 min ago
-
-14:44:51  ✓ Google approved
-14:46:47  ● supervisor  m1 Loop test 1/3: read .java-version in the active pro…
-14:48:43  ✓ read_file  .java-version                                       6ms
-
-h for help · p to pause · a to add a folder · u to switch project · ctrl+c to quit
-```
-
-Top-anchored: header, one blank line, rule, status, one blank line, the feed, one blank line, the hint line
-directly after the content. The hint line only reaches the last row once the feed fills the
-screen; then the feed scrolls above it. There is no text input on Home: tether is driven by
-single keys. Keys are the existing ones (h, p/r, a, u, ctrl+c); connect lives inside help (c).
-The feed is newest at the bottom; repeated identical lines collapse into one line with ×N.
-
-### Project chooser
-
-```
-tether 0.9.2
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-
-Switch project
-3 projects
-
- ⌕ Search projects…
-
-  Recent
-❯ ✓ minecraft-server-core   D:\computer-science\minecraft-server-core   2m ago
-    last: build finished
-  ✓ limbus-news-pipeline    D:\computer-science\limbus-news-pipeline    9m ago
-  ● tether                  D:\computer-science\tether                  running
-
-  Other
-  ○ old-experiments         D:\scratch\old-experiments                  3w ago
-  ↓ 4 more
-
-↑/↓ to navigate · enter to select · / to search · esc to go back
-```
-
-### Help
-
-```
-Help
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-
-Navigate
-  ↑/↓        move
-  enter      select
-  esc        go back one level
-
-Anywhere
-  ?          this help
-  p          switch project
-  c          connect another device
-  ctrl+c     quit
-
-esc to close
-```
-
-Help is a screen, not a floating box. It replaces the body and returns to where you were.
-
-### Connect
-
-```
-Connect
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-
-Open this on the other device:
-
-  │ https://tether.example/c
-  │
-  │ Code   4F7K-92QD
-
-Waiting for it to connect…  expires in 9:41
-
-esc to go back · r for a new code · enter when done
-```
-
-The code is bold accent. When connected the waiting line becomes `✓ connected` in green and
-the footer becomes `enter to continue · esc to go back`.
-
-### Approval prompt
-
-```
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-Run command · from project tether
-Asks to run a shell command in D:\computer-science\tether
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-  │ npm run build && npm test
-
-Allow this?
-❯ 1. Yes
-  2. Yes, and don't ask again for npm run
-  3. No
-
-esc to decline
-```
-
-Tasks use the same block with the task summary in the quote area. y, n and the digits work as
-shortcuts, enter picks the highlighted option. The safe choice (No) is never the default for
-anything destructive; for everything else the first option is highlighted. An unanswered
-approval stays on screen; it never times out into a yes.
-
-### Tabs
-
-tether does not need tabs. Home, projects, connect and help are separate screens with a clear
-way back, and there are fewer than five of them. Add tabs only if a single screen grows peer
-sections the user flips between constantly (for example Activity / Devices / Log). If it
-happens: tab labels in one line, active one inverse, `←/→ to switch` in the hint line.
-
-## 5. Key-hint wording
-
-Format: `key to verb`, joined by ` · `, dim, one line, at most five hints, most important first.
-
-- `↑/↓ to navigate · enter to select · esc to go back`
-- Use `esc to close` for overlays and `esc to decline` for approvals. Never `esc to cancel`.
-- Say `to` always; do not abbreviate to `Esc:Back`.
-- Lowercase key names, `ctrl+c` not `Ctrl-C`. Arrows as ↑/↓/←/→.
-
-Keys mean the same everywhere:
-
-- esc goes back exactly one level. On Home it does nothing except clear the prompt.
-- enter confirms the highlighted thing.
-- ↑/↓ move, ←/→ switch tabs or move the cursor in text.
-- `?` opens help from anywhere except while typing.
-- q never quits silently. Where a screen has no text input, q may mean "back" but never "exit".
-- ctrl+c quits from anywhere, immediately, after restoring the terminal. If something is
-  mid-cleanup, say what a second ctrl+c does (clig.dev).
-- Anything destructive asks first. No key deletes or disconnects in one press.
-
-Non-TTY: no TUI at all. Print plain lines, fail with the flag that supplies the missing input
-(clig.dev), and respect `--no-input`.
-
-## 6. What not to do
-
-- Do not use emoji or emoji-presentation symbols. Words beat icons when a glyph is risky.
-- Do not draw a box border around the screen or around lists. One rule under the header is enough.
-- Do not rely on colour alone, and do not use 256-colour or truecolor values or hard greys.
-- Do not animate beyond a single spinner, and do not animate at all when not a TTY. Print something
-  within 100 ms so it never looks hung.
-- Do not shift layout when state changes. A `✓` replaces a `●` in the same column; nothing reflows.
-
-## Sources
-
-- clig.dev, Command Line Interface Guidelines: https://clig.dev/
-- NO_COLOR convention: https://no-color.org/
-- Unicode East Asian Width (UAX 11): https://www.unicode.org/reports/tr11/tr11-38.html
-- Emoji width in terminals (Unicode L2/16-027): https://www.unicode.org/L2/L2016/16027-emoji-terminals-eaw.pdf
-- Windows Terminal ambiguous-width discussion: https://github.com/microsoft/terminal/issues/2066
-- Owner's screenshots of Claude Code's TUI (layout, glyphs, hint wording).
-
-Not consulted this round: Bubble Tea, Textual, Ink and Codex write-ups. Worth a pass if the spec
-needs more backing.

@@ -22,7 +22,7 @@ const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { createFullscreen } = require('./lib/fullscreen');
-const { checkForUpdate, installRelease } = require('./lib/update');
+const { checkForUpdate, installRelease, installCommand } = require('./lib/update');
 const cmdRules = require('./lib/commands');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
 const { defaultSandbox } = require('./lib/sandbox');
@@ -38,8 +38,10 @@ const screen = require('./lib/screen');
 const modal = require('./lib/modal');
 const { chooseFolder } = require('./lib/picker');
 const { openPalette } = require('./lib/palette');
+const { createSessionState, createAdmissionGate } = require('./lib/session-state');
+const { createNotifier } = require('./lib/notify');
 
-const HELP = `tether ${VERSION}: share your project folders with Gemini (web) as a custom MCP app.
+const HELP = `Tether (${VERSION}): share your project folders with Gemini (web) as a custom MCP app.
 
   tether                          Start sharing (the first run opens setup)
   tether setup                    Guided setup: what to share, and how Gemini reaches your PC (compares the options)
@@ -248,10 +250,10 @@ function commands(cmd, args, file) {
         const probed = await hubLib.probeHub(path.join(STATE_DIR, 'hub.json'));
         const sessions = probed && probed.health && Array.isArray(probed.health.sessions) ? probed.health.sessions : [];
         const rows = [
-          ['hub', probed ? `127.0.0.1:${probed.desc.mainPort}  pid ${probed.desc.pid}` : `${GLYPHS.ring} not running`],
-          ['sessions', probed ? sessions.map((x) => x.id).join(', ') || 'none' : ''],
-          ['config', file],
-          ['audit', path.join(STATE_DIR, 'audit.log')],
+          ['Hub', probed ? `127.0.0.1:${probed.desc.mainPort}  pid ${probed.desc.pid}` : `${GLYPHS.ring} not running`],
+          ['Sessions', probed ? sessions.map((x) => x.id).join(', ') || 'none' : ''],
+          ['Config', file],
+          ['Audit', path.join(STATE_DIR, 'audit.log')],
         ];
         for (const line of kv(rows, { theme: c })) console.log(line);
       })();
@@ -432,7 +434,7 @@ function commands(cmd, args, file) {
         });
       }
       if (sub === 'doctor') {
-        if (!ctrl.isEnabled()) fail('T3 Code compatibility is disabled. Enable it first with `tether t3code enable` (or Command Palette -> Settings).');
+        if (!ctrl.isEnabled()) fail('T3 Code compatibility is disabled. Enable it first with `tether t3code enable` (or press / -> T3 Code compatibility).');
         const diag = t3.detectEnvironment();
         console.log(t3.renderT3CodeSetup({ enabled: true, diag, cols: process.stdout.columns || 80 }, c).join('\n'));
         return;
@@ -442,7 +444,7 @@ function commands(cmd, args, file) {
     }
     case 'acp': {
       if (!readT3CodeEnabled(file)) {
-        fail('T3 Code compatibility is disabled. Enable it in Tether Settings (Command Palette -> Settings) or run `tether t3code enable`.');
+        fail('T3 Code compatibility is disabled. Enable it in Command Palette (/) -> T3 Code compatibility or run `tether t3code enable`.');
       }
       const f = takeFlags(args, { '--session': 'value' });
       const acpLib = require('./lib/acp');
@@ -459,7 +461,7 @@ function commands(cmd, args, file) {
     }
     case 'mcp-stdio': {
       if (!readT3CodeEnabled(file)) {
-        fail('T3 Code compatibility is disabled. Enable it in Tether Settings (Command Palette -> Settings) or run `tether t3code enable`.');
+        fail('T3 Code compatibility is disabled. Enable it in Command Palette (/) -> T3 Code compatibility or run `tether t3code enable`.');
       }
       const f = takeFlags(args, { '--session': 'value', '--cwd': 'value' });
       const mcpStdio = require('./lib/mcp-stdio');
@@ -677,6 +679,7 @@ async function runHubDaemon(settings) {
     if (stopping) return;
     stopping = true;
     audit({ kind: 'hub', what: 'daemon stopping', detail: `code=${code}` });
+    if (oauth) { try { oauth.flush(); } catch {} }
     if (tunnel) { try { tunnel.stop(); } catch {} }
     registry.stop();
     await hub.close();
@@ -777,7 +780,7 @@ async function start(argv) {
     const update = await checkForUpdate({ version: VERSION, root: __dirname });
     if (update) {
       const io = createTerminalIO();
-      const answer = (await io.ask(`tether ${update.latest} is available (you have ${update.current}). Update now? [Y/n] `)).trim().toLowerCase();
+      const answer = (await io.ask(`Tether (${update.latest}) is available (you have ${update.current}). Update now? [Y/n] `)).trim().toLowerCase();
       io.close();
       if (answer !== 'n' && answer !== 'no') {
         if (installRelease(update.latest)) {
@@ -844,11 +847,26 @@ async function start(argv) {
     if (homeRows() > termRows() - 1) home.trimmed = true;
   };
   // Full screen: events are kept in a list and the whole frame is repainted (changed rows only) through fsx.
+  const admissionGate = createAdmissionGate();
+  let sessionState = null;
+  let notifier = null;
+  let availableUpdate = null;
   const paintHome = () => {
     if (!fsx.active() || !home.live) return;
     if (listview.tooSmall(process.stdout)) { fsx.paint(listview.tooSmallFrame(termRows(), cols())); return; }
     const events = home.open ? [...home.events, home.open] : home.events;
-    fsx.paint(screen.layoutHome({ ...home.parts, events, rows: termRows(), cols: cols() }));
+    if (home.ready) {
+      fsx.paint(screen.layoutHome({
+        model: currentModel(),
+        events,
+        notification: notifier ? notifier.get() : null,
+        rows: termRows(),
+        cols: cols(),
+        theme: c,
+      }));
+      return;
+    }
+    fsx.paint(screen.layoutHome({ ...home.parts, events, notification: notifier ? notifier.get() : null, rows: termRows(), cols: cols(), theme: c }));
   };
   // Identical consecutive event lines (ignoring the clock) become one line with a count.
   const evKey = (l) => String(l).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/^\s*\d\d:\d\d:\d\d\s+/, '');
@@ -913,7 +931,9 @@ async function start(argv) {
   attachTerminal(activity, { write: out, isTTY: !!process.stdout.isTTY, format: lineFor, filter: (e) => {
     // Pause state lives in the header; audit and supervisor subscribers still receive every event.
     if (e.kind === 'log' && e.logKind === 'super' && /^(pause|resume) /.test(e.name) && (io || /^(pause owner pause|resume owner resume)(:|$)/.test(e.name))) return false;
-    return settings.activity !== false || e.kind === 'log' || e.kind === 'error';
+    const liveActivity = readConfigFile(settings.configFile).activity;
+    const showActivity = liveActivity !== undefined ? liveActivity !== false : settings.activity !== false;
+    return showActivity || e.kind === 'log' || e.kind === 'error';
   } });
   // Any other console output closes the open summary line first, so nothing is printed on top of it.
   const rawLog = console.log.bind(console);
@@ -940,16 +960,18 @@ async function start(argv) {
   const askNext = () => {
     if (asking || stack.length || !queue.length) return;
     asking = queue.shift();
+    if (sessionState) sessionState.setAwaitingApproval({ tool: asking.cmd ? 'run_command' : 'approve', command: asking.cmd ? asking.cmd.command : '' });
     const prompt = asking.cmd
-      ? screen.renderApproval(asking.cmd, { theme: c, clean, cols: cols() })
-      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String, cols: cols() });
-    const shown = flow(prompt);
+      ? screen.renderApproval(asking.cmd, { theme: c, clean, cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null })
+      : screen.renderApprovalText(String(asking.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '?'), { theme: c, clean: String, cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null });
+    const shown = fsx.active() ? prompt : flow(prompt);
     if (!fsx.active()) shown.push('');
     // On a terminal the prompt replaces the home block and is erased once answered (a one-line result replaces it);
     // other output waits meanwhile. Never truncated: a prompt with a line that would wrap stays in the scrollback.
     const fits = !!io && (fsx.active() || (shown.every((l) => screen.plainLength(l) < cols()) && shown.length < termRows()));
     if (fits) eraseHome();
-    say(shown);
+    if (fsx.active()) fsx.paint(shown);
+    else say(shown);
     asking.shown = shown;
     stack = modal.open(stack, 'approval');
     asking.erase = fits ? shown.length : 0;
@@ -958,6 +980,7 @@ async function start(argv) {
   };
   const done = (result) => {
     const a = asking; asking = null; clearTimeout(a.timer);
+    if (sessionState) sessionState.setAwaitingApproval(null);
     stack = modal.close(stack, 'approval');
     if (a.erase) { if (!fsx.active()) process.stdout.write(`\x1b[${a.erase}A\x1b[0J`); restoreHome(); }
     holding = false;
@@ -987,21 +1010,42 @@ async function start(argv) {
     const active = cur.projects.find((p) => !p.inactive);
     const live = readConfigFile(settings.configFile);
     const sb = defaultSandbox();
+    const liveSandbox = { ...settings, sandbox: live.sandbox !== undefined ? live.sandbox : settings.sandbox };
     const cn = conn();
     const ps = supervisorEnabled ? supervisor.pauseState() : { paused: false };
+    const snap = sessionState ? sessionState.snapshot() : null;
     const warnings = cur.errors.map((e) => `skipped ${e}`);
     if (!active && cur.projects.length) warnings.push('no active project: tether use <name>');
+    const knownConns = snap && snap.connections.length ? snap.connections : (cn.known || []);
+    const connected = (snap && snap.connected) || linked || !cn.first || !banner.needsFullSteps(knownConns);
+    const lastActive = (snap && snap.lastActive) || (knownConns.length ? banner.ago(banner.newest(knownConns)) : '');
+    const enabledSkills = Array.isArray(live.skills) ? live.skills.length : (Array.isArray(settings.skills) ? settings.skills.length : 0);
     return {
       version: VERSION, sessionId,
       project: active ? { name: active.name, path: active.path, readOnly: active.readOnly } : null,
       others: cur.projects.length - (active ? 1 : 0),
-      modeText: screen.modeValue(active, { mode: live.mode || 'ask', sandboxActive: sb.active(settings), sandboxSupported: sb.supported() }),
+      modeText: screen.modeValue(active, { mode: live.mode || 'ask', sandboxActive: sb.active(liveSandbox), sandboxSupported: sb.supported() }),
       paused: !!ps.paused, pausedNote: ps.ownerReason || ps.supervisorReason || '',
-      connected: linked || !cn.first || !banner.needsFullSteps(cn.known),
-      url: cn.url, code: cn.code, lastActive: cn.known.length ? banner.ago(banner.newest(cn.known)) : '',
+      phase: snap ? snap.phase : (ps.paused ? 'paused' : (connected ? 'ready' : 'disconnected')),
+      activeCount: snap ? snap.activeCount : 0,
+      currentTool: snap ? snap.currentTool : '',
+      connected,
+      connections: knownConns,
+      tunnel: settings.tunnel,
+      skillsCount: enabledSkills,
+      t3codeEnabled: normalizeT3CodeEnabled(live.t3code),
+      updateAvailable: availableUpdate ? availableUpdate.latest : '',
+      url: cn.url, code: cn.code, lastActive,
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive, cols: cols(),
     };
   };
+  sessionState = createSessionState({
+    onChange: () => { if (started) refreshHome(); },
+  });
+  notifier = createNotifier({
+    onChange: () => { if (started && fsx.active() && home.live) paintHome(); },
+  });
+  const notify = (text, opts = {}) => { if (notifier) notifier.show(text, opts); };
   const headerLines = () => {
     let lines = screen.renderHeader(currentModel(), c);
     if (io) {
@@ -1065,18 +1109,23 @@ async function start(argv) {
   const helpModel = () => ({
     sessionId, hub: hubText, supervisor: supervisorEnabled ? `127.0.0.1:${supervisor.port}` : '', configFile: settings.configFile, auditFile,
     t3codeEnabled: readT3CodeEnabled(settings.configFile),
+    cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null,
   });
   const connectModel = () => {
     const current = conn();
+    const cm = currentModel();
     return {
       url: current.url || `http://127.0.0.1:${settings.port}/mcp`,
       dedicatedUrl: current.dedicatedUrl || '',
       code: current.code || '',
       tunnel: settings.tunnel,
       cols: cols(),
+      rows: termRows(),
+      fullscreen: fsx.active(),
+      headerModel: fsx.active() ? cm : null,
       known: current.known || [],
-      connected: currentModel().connected,
-      canRotate: canRotate() && !currentModel().connected, // once an app is connected (the header's own signal) a new code is pointless
+      connected: cm.connected,
+      canRotate: canRotate() && !cm.connected,
     };
   };
   const withOverlay = async (kind, fn) => {
@@ -1088,10 +1137,16 @@ async function start(argv) {
   const addFolder = () => withOverlay('picker', async () => {
     const cfg = readConfigFile(settings.configFile);
     const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
-    const picked = await chooseFolder({ title: 'Add folder', sharedPaths, validate: folderProblem, io });
+    const picked = await chooseFolder({ title: 'Add folder', sharedPaths, validate: folderProblem, headerModel: fsx.active() ? currentModel : null, io });
     if (!picked) return;
-    try { note(c.green(GLYPHS.ok), addProject(settings.configFile, picked, {})); } // addProject re-runs the same folder check
-    catch (e) { note(c.yellow(GLYPHS.err), e.message); }
+    try {
+      const msg = addProject(settings.configFile, picked, {});
+      note(c.green(GLYPHS.ok), msg);
+      notify(msg, { kind: 'ok' });
+    } catch (e) {
+      note(c.yellow(GLYPHS.err), e.message);
+      notify(e.message, { kind: 'error' });
+    }
   });
   const switchProject = () => withOverlay('switch', async () => {
     const projects = registry.current().projects;
@@ -1100,12 +1155,19 @@ async function start(argv) {
     const i = await io.choose('Switch project', items, {
       initial: Math.max(0, projects.findIndex((p) => !p.inactive)), cancellable: true, collapse: false,
       sub: `${projects.length} project${projects.length === 1 ? '' : 's'}`,
+      headerModel: fsx.active() ? currentModel : null,
     });
     if (i < 0) return;
-    try { setActive(settings.configFile, projects[i].name); } catch (e) { note(c.yellow(GLYPHS.err), e.message); }
+    try {
+      const name = setActive(settings.configFile, projects[i].name);
+      notify(`Switched active project to ${name}`, { kind: 'ok' });
+    } catch (e) {
+      note(c.yellow(GLYPHS.err), e.message);
+      notify(e.message, { kind: 'error' });
+    }
   });
   const showConnect = async () => {
-    const draw = () => flow(screen.renderConnect(connectModel(), c));
+    const draw = () => (fsx.active() ? screen.renderConnect(connectModel(), c) : flow(screen.renderConnect(connectModel(), c)));
     if (!io) { say(draw()); return false; }
     let back = false;
     let rotating = false;
@@ -1133,7 +1195,10 @@ async function start(argv) {
     if (!readT3CodeEnabled(settings.configFile)) return false;
     const { t3 } = getT3Code();
     const diag = t3.detectEnvironment();
-    const draw = () => flow(t3.renderT3CodeSetup({ enabled: true, sessionId, diag, cols: cols() }, c));
+    const draw = () => {
+      const lines = t3.renderT3CodeSetup({ enabled: true, sessionId, diag, cols: cols(), rows: termRows(), fullscreen: fsx.active(), headerModel: fsx.active() ? currentModel() : null }, c);
+      return fsx.active() ? lines : flow(lines);
+    };
     if (!io) { say(draw()); return false; }
     let back = false;
     await withOverlay('t3code', () => io.showOverlay(draw, {
@@ -1142,61 +1207,211 @@ async function start(argv) {
     }));
     return back;
   };
-  const showSettings = async () => {
-    if (!io) return;
-    const { t3, ctrl } = getT3Code();
-    const res = await withOverlay('settings', () => t3.openSettings({ controller: ctrl, io }));
-    if (res && res.action === 'setup' && ctrl.isEnabled()) {
-      await showT3Code();
+  const runManualUpdateCheck = async () => {
+    notify('Checking for updates...', { kind: 'info', ttlMs: 3000 });
+    let unavailable;
+    const update = await checkForUpdate({ version: VERSION, root: __dirname, env: { ...process.env, TETHER_NO_UPDATE_CHECK: '' },
+      onUnavailable: message => { unavailable = message; } });
+    if (unavailable) {
+      notify(unavailable, { kind: 'warn' });
+      return;
     }
+    availableUpdate = update;
+    if (update) {
+      notify(`Update v${update.latest} available (open / to install)`, { kind: 'update' });
+      refreshHome();
+    } else {
+      notify(`Tether (${VERSION}) is up to date`, { kind: 'ok' });
+    }
+  };
+  const runGuidedUpdate = async () => {
+    if (!availableUpdate) return;
+    const isBusy = () => !!asking || queue.length > 0 || (sessionState && sessionState.snapshot().activeCount > 0);
+    if (admissionGate.inflight > 0 || isBusy()) {
+      notify('Finish active requests or approvals before updating', { kind: 'warn' });
+      return;
+    }
+    const target = availableUpdate.latest;
+    const confirmed = await withOverlay('update', async () => {
+      const i = await io.choose(`Install Tether (${target})`, [
+        { label: `Install v${target} now`, status: 'ok', meta: 'runs npm install -g and restarts tether' },
+        { label: 'Cancel', status: '', meta: 'stay on current version' },
+      ], { initial: 1, cancellable: true, collapse: false, sub: `current v${VERSION}`, headerModel: fsx.active() ? currentModel : null });
+      return i === 0;
+    });
+    if (!confirmed) return;
+    // Authoritative synchronous request-admission barrier (works whether or not Supervisor is enabled).
+    // If any request entered while the confirmation dialog was open, refuse atomically without altering pause state.
+    const lock = admissionGate.beginExclusive({ isBusy });
+    if (!lock.ok) {
+      notify('Update cancelled: active request or approval in progress', { kind: 'warn' });
+      return;
+    }
+    try {
+      closeInput();
+      console.log(c.dim(`\n  Installing Tether (${target})${GLYPHS.ellipsis}`));
+      if (installRelease(target)) {
+        console.log(c.green(`Updated to ${target}. Restart tether to use the new version.`));
+        process.exit(0);
+      }
+      lock.restore();
+      console.error(c.red(`Update to v${target} did not finish. Restart tether or run: ${installCommand(target)}`));
+      process.exit(1);
+    } catch (e) {
+      lock.restore();
+      throw e;
+    }
+  };
+  const buildPaletteCommands = () => {
+    const m = currentModel();
+    const cm = connectModel();
+    const live = readConfigFile(settings.configFile);
+    const sb = defaultSandbox();
+    const curMode = live.mode || settings.mode || 'ask';
+    const curSandbox = live.sandbox !== undefined ? live.sandbox : settings.sandbox;
+    const curActivity = live.activity !== undefined ? live.activity !== false : settings.activity !== false;
+    const curAutoTasks = live.autoTasks !== undefined ? live.autoTasks !== false : settings.autoTasks !== false;
+    const curUpdateCheck = live.updateCheck !== undefined ? live.updateCheck !== false : settings.updateCheck !== false;
+    const t3Enabled = normalizeT3CodeEnabled(live.t3code);
+
+    const saveSetting = (key, value, labelText) => {
+      editConfig(settings.configFile, (cfg) => { cfg[key] = value; });
+      settings[key] = value;
+      registry.refresh();
+      refreshHome();
+      notify(labelText, { kind: 'ok' });
+      return labelText;
+    };
+
+    return [
+      { id: 'add', kind: 'action', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder.', keywords: ['project', 'folder', 'browse', 'file', 'share'] },
+      { id: 'switch', kind: 'action', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable.', keywords: ['use', 'active', 'project'] },
+      { id: 'connect', kind: 'action', label: 'Connect an app', category: 'Apps', shortcut: 'h > c', description: 'Show the MCP connection URL and approval code.', keywords: ['gemini', 'mcp', 'oauth', 'url', 'code'] },
+      ...(cm.canRotate ? [{ id: 'rotate', kind: 'action', label: 'Refresh approval code', category: 'Apps', shortcut: 'r', description: 'Generate a new one-time OAuth approval code.', keywords: ['rotate', 'new code'] }] : []),
+      ...(supervisorEnabled
+        ? [m.paused
+          ? { id: 'resume', kind: 'action', label: 'Resume session', category: 'Supervisor', shortcut: 'r', description: 'Resume owner pause so tools can run again.', keywords: ['unpause', 'supervisor'] }
+          : { id: 'pause', kind: 'action', label: 'Pause session', category: 'Supervisor', shortcut: 'p', description: 'Pause tool execution immediately.', keywords: ['stop', 'supervisor'] }]
+        : []),
+      ...(t3Enabled ? [{ id: 't3code-setup', kind: 'action', label: 'T3 Code setup & diagnostics', category: 'Integrations', shortcut: 'h > t', description: 'View T3 Code MCP Gateway / ACP setup and detected local tools.', keywords: ['t3', 't3code', 'acp', 'mcp', 'doctor', 'diagnostics'] }] : []),
+      {
+        id: 'setting-mode', kind: 'setting', label: 'Approval mode', category: 'Settings',
+        value: curMode, valueTone: curMode === 'auto' ? 'accent' : 'dim', defaultValue: 'ask', scope: 'global',
+        actionHint: 'Enter or Left/Right to switch ask / auto',
+        description: 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.',
+        keywords: ['settings', 'preferences', 'mode', 'ask', 'auto', 'approvals'],
+        onToggle: () => {
+          const next = curMode === 'auto' ? 'ask' : 'auto';
+          return saveSetting('mode', next, `Approval mode set to ${next}`);
+        },
+      },
+      ...(sb.supported() || curSandbox === 'off' ? [{
+        id: 'setting-sandbox', kind: 'setting', label: 'Windows sandbox', category: 'Settings',
+        value: curSandbox === 'off' ? 'off' : 'on', valueTone: curSandbox === 'off' ? 'warning' : 'success', defaultValue: 'auto (on)', scope: 'global',
+        description: 'Run commands inside the Windows capability-SID sandbox (writes restricted to active project).',
+        keywords: ['settings', 'preferences', 'sandbox', 'windows', 'security'],
+        onToggle: () => {
+          const next = curSandbox === 'off' ? 'auto' : 'off';
+          return saveSetting('sandbox', next, `Windows sandbox set to ${next === 'off' ? 'off' : 'on'}`);
+        },
+      }] : []),
+      {
+        id: 'setting-activity', kind: 'setting', label: 'Activity feed', category: 'Settings',
+        value: curActivity ? 'on' : 'off', valueTone: curActivity ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
+        description: 'Show tool call lines in the Activity panel (internal session activity tracking stays on).',
+        keywords: ['settings', 'preferences', 'activity', 'feed', 'logs'],
+        onToggle: () => {
+          const next = !curActivity;
+          return saveSetting('activity', next, `Activity feed turned ${next ? 'on' : 'off'}`);
+        },
+      },
+      {
+        id: 'setting-autotasks', kind: 'setting', label: 'Auto-detect tasks', category: 'Settings',
+        value: curAutoTasks ? 'on' : 'off', valueTone: curAutoTasks ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
+        description: 'Detect build and test tasks from package.json, Maven, Gradle, Cargo, Go, .NET, pytest, and Make.',
+        keywords: ['settings', 'preferences', 'tasks', 'detect', 'build'],
+        onToggle: () => {
+          const next = !curAutoTasks;
+          return saveSetting('autoTasks', next, `Auto-detect tasks turned ${next ? 'on' : 'off'}`);
+        },
+      },
+      {
+        id: 'setting-t3code', kind: 'setting', label: 'T3 Code compatibility', category: 'Integrations',
+        value: t3Enabled ? 'on' : 'off', valueTone: t3Enabled ? 'success' : 'dim', defaultValue: 'off', scope: 'global',
+        description: 'Enable optional T3 Code integration (local MCP Gateway & ACP control). Disabled by default with zero overhead.',
+        keywords: ['settings', 'preferences', 't3', 't3code', 'compatibility', 'toggle', 'mcp', 'acp'],
+        onToggle: async () => {
+          // Strictly lazy-loaded: lib/t3code.js is only imported when the owner actively toggles this setting.
+          const { ctrl } = getT3Code();
+          if (ctrl.isEnabled()) {
+            const res = await ctrl.disable();
+            refreshHome();
+            const msg = `T3 Code compatibility disabled${res.hubRevoked ? ` (${res.hubRevoked} revoked)` : ''}`;
+            notify(msg, { kind: 'ok' });
+            return msg;
+          }
+          await ctrl.enable();
+          refreshHome();
+          const msg = 'T3 Code compatibility enabled';
+          notify(msg, { kind: 'ok' });
+          return msg;
+        },
+      },
+      {
+        id: 'setting-updatecheck', kind: 'setting', label: 'Automatic update checks', category: 'Settings',
+        value: curUpdateCheck ? 'on' : 'off', valueTone: curUpdateCheck ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
+        description: 'Check for newer Tether release tags on startup (skipped for git checkouts).',
+        keywords: ['settings', 'preferences', 'update', 'releases', 'startup'],
+        onToggle: () => {
+          const next = !curUpdateCheck;
+          return saveSetting('updateCheck', next, `Automatic update checks turned ${next ? 'on' : 'off'}`);
+        },
+      },
+      ...(availableUpdate ? [{
+        id: 'install-update', kind: 'action', label: `Install update v${availableUpdate.latest}`, category: 'Updates', shortcut: '',
+        description: `Upgrade from v${VERSION} to v${availableUpdate.latest} after confirmation. Finish active requests first.`,
+        keywords: ['update', 'upgrade', 'release', 'version'],
+      }] : []),
+      { id: 'check-updates', kind: 'action', label: 'Check for updates', category: 'Updates', shortcut: '', description: 'Check GitHub tags for a newer Tether release.', keywords: ['update', 'upgrade', 'version', 'release'] },
+      { id: 'help', kind: 'action', label: 'Help & session info', category: 'Help', shortcut: 'h', description: 'View keyboard shortcuts, hub/supervisor ports, and file paths.', keywords: ['keys', 'paths', 'config', 'audit'] },
+      { id: 'quit', kind: 'action', label: 'Quit tether', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly.', keywords: ['exit', 'stop'] },
+    ];
   };
   const showPalette = async () => {
     if (!io) return;
-    const m = currentModel();
-    const cm = connectModel();
-    const t3Enabled = readT3CodeEnabled(settings.configFile);
-    const cmds = [
-      { id: 'add', label: 'Add folder', category: 'Projects', shortcut: 'h > a', description: 'Open the file browser to share a project folder', keywords: ['project', 'folder', 'browse', 'file', 'share'] },
-      { id: 'switch', label: 'Switch project', category: 'Projects', shortcut: 'u', description: 'Choose which shared project is active and writable', keywords: ['use', 'active', 'project'] },
-      { id: 'connect', label: 'Connect an app', category: 'Apps', shortcut: 'h > c', description: 'Show the MCP connection URL and approval code', keywords: ['gemini', 'mcp', 'oauth', 'url', 'code'] },
-      ...(cm.canRotate ? [{ id: 'rotate', label: 'Refresh approval code', category: 'Apps', shortcut: 'r', description: 'Generate a new one-time OAuth approval code', keywords: ['rotate', 'new code'] }] : []),
-      ...(supervisorEnabled
-        ? [m.paused
-          ? { id: 'resume', label: 'Resume session', category: 'Supervisor', shortcut: 'r', description: 'Resume owner pause so Neon can run tools again', keywords: ['unpause', 'supervisor'] }
-          : { id: 'pause', label: 'Pause session', category: 'Supervisor', shortcut: 'p', description: 'Pause tool execution immediately', keywords: ['stop', 'supervisor'] }]
-        : []),
-      { id: 'settings', label: 'Settings', category: 'Preferences', shortcut: '', description: `Configure optional integrations (T3 Code Compatibility: ${t3Enabled ? 'on' : 'off'})`, keywords: ['settings', 'preferences', 't3', 't3code', 'compatibility', 'toggle', 'options'] },
-      ...(t3Enabled ? [{ id: 't3code', label: 'T3 Code setup & diagnostics', category: 'Integrations', shortcut: 'h > t', description: 'View T3 Code MCP Gateway / ACP setup and detected local tools', keywords: ['t3', 't3code', 'acp', 'mcp', 'doctor', 'diagnostics'] }] : []),
-      { id: 'help', label: 'Help & session info', category: 'Help', shortcut: 'h', description: 'View keyboard shortcuts, hub/supervisor ports and paths', keywords: ['keys', 'paths', 'config', 'audit'] },
-      { id: 'quit', label: 'Quit tether', category: 'Session', shortcut: 'ctrl+c', description: 'Stop sharing and exit cleanly', keywords: ['exit', 'stop'] },
-    ];
-    const picked = await withOverlay('palette', () => openPalette({ commands: cmds, title: 'Commands', io }));
+    const picked = await withOverlay('palette', () => openPalette({
+      getCommands: buildPaletteCommands,
+      headerModel: fsx.active() ? currentModel : null,
+      title: 'Commands & Settings',
+      io,
+    }));
     if (!picked) return;
     if (picked.id === 'add') return addFolder();
     if (picked.id === 'switch') return switchProject();
     if (picked.id === 'connect') return showConnect();
-    if (picked.id === 'rotate') { try { await rotateCode(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); } return; }
+    if (picked.id === 'rotate') { try { await rotateCode(); } catch (e) { note(c.yellow(GLYPHS.err), `code not refreshed: ${e.message}`); notify(`Code refresh failed: ${e.message}`, { kind: 'error' }); } return; }
     if (picked.id === 'pause') return onAction({ action: 'pause', reason: '' });
     if (picked.id === 'resume') return onAction({ action: 'resume' });
-    if (picked.id === 'settings') return showSettings();
-    if (picked.id === 't3code') return showT3Code();
+    if (picked.id === 't3code-setup') return showT3Code();
+    if (picked.id === 'install-update') return runGuidedUpdate();
+    if (picked.id === 'check-updates') return runManualUpdateCheck();
     if (picked.id === 'help') return showHelp();
     if (picked.id === 'quit') return onAction({ action: 'quit' });
   };
   const showHelp = async () => {
-    const lines = () => flow(screen.renderHelp({ ...helpModel(), cols: cols() }, c));
+    const lines = () => (fsx.active() ? screen.renderHelp(helpModel(), c) : flow(screen.renderHelp(helpModel(), c)));
     if (!io) { say(lines()); return; }
     for (;;) {
       let next = null;
       const t3Enabled = readT3CodeEnabled(settings.configFile);
       await withOverlay('help', () => io.showOverlay(lines, {
-        closeKeys: ['escape', 'enter', 'q', 'h', 'c', 'a', ...(t3Enabled ? ['t'] : []), ':', 'ctrl+p', 'ctrl+k'],
+        closeKeys: ['escape', 'enter', 'q', 'h', 'c', 'a', ...(t3Enabled ? ['t'] : []), '/', ':', 'ctrl+p', 'ctrl+k'],
         onKey: (str, key = {}) => {
           const k = (key.ctrl && key.name ? `ctrl+${key.name}` : (key.name || str || '')).toLowerCase();
           if (k === 'c') next = 'connect';
           else if (k === 'a') next = 'add';
           else if (k === 't' && t3Enabled) next = 't3code';
-          else if (k === ':' || k === 'ctrl+p' || k === 'ctrl+k') next = 'palette';
+          else if (k === '/' || k === ':' || k === 'ctrl+p' || k === 'ctrl+k') next = 'palette';
         },
       }));
       if (!next) break;
@@ -1209,22 +1424,25 @@ async function start(argv) {
   };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
+    if (action === 'dismiss') { if (notifier) notifier.dismiss(); return; }
     if (action === 'help') return showHelp();
     if (action === 'palette') return showPalette();
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
     if (action === 'pause') {
-      supervisor.ownerPause(reason || '');
+      const st = supervisor.ownerPause(reason || '');
+      if (sessionState) sessionState.setPause(st);
       if (!io) note(c.yellow(GLYPHS.ring), `paused${reason ? ` ${GLYPHS.sep} ${reason}` : ''}`);
     } else if (action === 'resume') {
       const st = supervisor.ownerResume();
+      if (sessionState) sessionState.setPause(st);
       if (!io) {
         if (st.paused) note(c.yellow(GLYPHS.ring), `still paused by supervisor${st.supervisorReason ? ` ${GLYPHS.sep} ${st.supervisorReason}` : ''}`);
         else note(c.green(GLYPHS.dot), 'resumed');
       }
     }
   };
-  const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive });
+  const hotkeyState = () => ({ asking: !!asking, hasSupervisor: !!supervisor && supervisorEnabled, interactive, hasNotification: !!(notifier && notifier.active) });
   if (io) {
     // Screens (help, palette, chooser, picker) own the keys while open (io handler stack); this root handler sees keys only when
     // none is open, and routes them through the pure state machine in lib/modal.js.
@@ -1285,7 +1503,10 @@ async function start(argv) {
     onAction: (action, detail, fullText) => {
       audit({ kind: 'super', action, what: `${action} ${detail}`, text: fullText });
       logEvent('super', `${action} ${detail}`, fullText && fullText.length > 160 ? fullText.slice(0, 160) + GLYPHS.ellipsis : (fullText || ''));
-      if (action === 'pause' || action === 'resume') refreshHome();
+      if (action === 'pause' || action === 'resume') {
+        if (sessionState) sessionState.setPause(supervisor.pauseState());
+        refreshHome();
+      }
     },
   });
 
@@ -1361,9 +1582,16 @@ async function start(argv) {
     const mcp = createMcp({ tools, serverInfo, supervisor });
     const workerServer = hubLib.createWorkerServer({
       mcp,
-      onCall: ({ name, project, target, ms, error }) => {
+      admissionGate,
+      onCallStart: ({ name, project, clientName, background }) => {
+        linked = true;
+        return sessionState.startCall({ name, project, clientName, background });
+      },
+      onCall: ({ callId, name, project, target, clientName, ms, error }) => {
+        const isIdle = idleWait(name);
+        sessionState.finishCall(callId, { name, clientName, idle: isIdle });
         if (project) recordProjectUsage(project, usageFile);
-        activity.publish({ name, project, target, ms, error, idle: idleWait(name) });
+        activity.publish({ name, project, target, ms, error, idle: isIdle });
       },
     });
     const wInfo = await workerServer.listen();
@@ -1399,13 +1627,14 @@ async function start(argv) {
       approvalCode: reg.approvalCode || (curHub.health && curHub.health.approvalCode) || '',
       connections: Array.isArray(reg.connections) ? reg.connections : (curHub.health && curHub.health.connections) || [],
     };
+    sessionState.syncConnections(hubState.connections, { isConnected: !isFirstSession || !banner.needsFullSteps(hubState.connections) });
     conn = () => ({ url: `${hubState.publicUrl || `http://127.0.0.1:${curHub.desc.mainPort}`}/mcp`, dedicatedUrl: reg.sessionUrl || '', code: hubState.approvalCode, known: hubState.connections, first: isFirstSession });
     const hubCaps = Array.isArray(curHub.health && curHub.health.capabilities) ? curHub.health.capabilities : [];
     canRotate = () => hubCaps.includes('rotate-code');
     // The hub owns the code: ask it for a new one; the answer (and the hub's event) update this copy.
     rotateCode = async () => { hubState.approvalCode = await hubLib.rotateApprovalCode(curHub.desc); refreshHome(); };
     hubText = `127.0.0.1:${curHub.desc.mainPort}  pid ${curHub.desc.pid}`;
-    if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'chat url' : 'dedicated', reg.sessionUrl]];
+    if (!isFirstSession && reg.sessionUrl) extraRows = [[settings.isolated ? 'Chat URL' : 'Dedicated', reg.sessionUrl]];
 
     if (movedSettings) console.log(c.dim(`  (neon-bridge is now tether: settings moved to ${movedSettings})`));
     showProjects(registry.current().projects, registry.current().errors);
@@ -1436,13 +1665,13 @@ async function start(argv) {
           if (ev.type === 'snapshot') {
             if (ev.publicUrl) hubState.publicUrl = ev.publicUrl;
             if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
-            if (Array.isArray(ev.connections)) hubState.connections = ev.connections;
+            if (Array.isArray(ev.connections)) { hubState.connections = ev.connections; sessionState.syncConnections(ev.connections); }
             if (Array.isArray(ev.sessions)) liveSessions = ev.sessions;
             if (ev.ready) { hubState.ready = true; printReady(); }
           } else if (ev.type === 'ready') {
             if (ev.publicUrl) hubState.publicUrl = ev.publicUrl;
             if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
-            if (Array.isArray(ev.connections)) hubState.connections = ev.connections;
+            if (Array.isArray(ev.connections)) { hubState.connections = ev.connections; sessionState.syncConnections(ev.connections); }
             hubState.ready = true;
             printReady();
           } else if (ev.type === 'sessions' && Array.isArray(ev.sessions)) {
@@ -1450,17 +1679,22 @@ async function start(argv) {
           } else if (ev.type === 'approved') {
             if (ev.nextCode) hubState.approvalCode = ev.nextCode;
             linked = true;
+            sessionState.touchActivity({ clientName: stripControl(ev.clientName || 'App') });
             note(c.green(GLYPHS.ok), `${stripControl(ev.clientName || 'App')} approved`);
+            notify(`${stripControl(ev.clientName || 'App')} connected`, { kind: 'ok' });
             refreshHome();
           } else if (ev.type === 'code-rotated') {
             if (ev.approvalCode) hubState.approvalCode = ev.approvalCode;
             note(c.green(GLYPHS.ok), 'code refreshed');
+            notify('Approval code refreshed', { kind: 'ok' });
             refreshHome();
           } else if (ev.type === 'active') {
             linked = true;
+            sessionState.touchActivity({ clientName: stripControl(ev.clientName || 'App') });
             note(c.green(GLYPHS.dot), `${stripControl(ev.clientName || 'App')} connected`);
           } else if (ev.type === 'signed-out') {
             note(c.yellow(GLYPHS.ring), `${stripControl(ev.clientName || 'App')} signed out`);
+            notify(`${stripControl(ev.clientName || 'App')} signed out`, { kind: 'warn' });
           } else if (ev.type === 'tunnel-info' && ev.text) {
             console.log(c.yellow(`  ${stripControl(ev.text)}`));
           } else if (ev.type === 'tunnel-exit') {
@@ -1506,6 +1740,8 @@ async function start(argv) {
       if (stopping) return;
       stopping = true;
       console.log(c.dim(`\n  Stopping session "${sessionId}"${GLYPHS.ellipsis}`));
+      if (sessionState) sessionState.close();
+      if (notifier) notifier.close();
       if (t3codeCtrl) t3codeCtrl.dispose();
       if (eventSub) eventSub.close();
       await hubLib.unregisterFromHub(curHub.desc, sessionId);
@@ -1525,19 +1761,41 @@ async function start(argv) {
   const hub = null;
 
   const { server, oauth, tools: toolRegistry } = createServer({
-    config: settings, registry, log, approve, approveCommand, supervisor, hub,
+    config: settings, registry, log, approve, approveCommand, supervisor, hub, admissionGate,
     onUsage: (proj) => recordProjectUsage(proj, usageFile),
     stateFile: path.join(STATE_DIR, 'oauth.json'),
     requestLog: path.join(STATE_DIR, 'requests.log'),
     approvalCode: () => approvalCode,
     getBase: () => publicUrl || `http://127.0.0.1:${settings.port}`,
     allowLoopbackRedirects: settings.tunnel === 'none',
-    onApproved: (name) => { approvalCode = newApprovalCode(); linked = true; note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved`); refreshHome(); },
-    onSignedOut: (name) => note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`),
+    onApproved: (name) => {
+      approvalCode = newApprovalCode();
+      linked = true;
+      sessionState.touchActivity({ clientName: stripControl(name || 'App') });
+      note(c.green(GLYPHS.ok), `${stripControl(name || 'App')} approved`);
+      notify(`${stripControl(name || 'App')} connected`, { kind: 'ok' });
+      refreshHome();
+    },
+    onSignedOut: (name) => {
+      note(c.yellow(GLYPHS.ring), `${stripControl(name)} signed out`);
+      notify(`${stripControl(name)} signed out`, { kind: 'warn' });
+    },
+    onCallStart: ({ name, project, clientName, background }) => {
+      linked = true;
+      return sessionState.startCall({ name, project, clientName, background });
+    },
     // One line per action, so a stall can be read off this window: silence while Gemini says "Connecting" means
-    // Gemini sent nothing. Turn off with "activity": false in the config.
-    onCall: ({ name, project, target, ms, error }) => activity.publish({ name, project, target, ms, error, idle: idleWait(name) }),
-    onActive: (name) => { linked = true; note(c.green(GLYPHS.dot), `${stripControl(name)} connected`); },
+    // Gemini sent nothing. Turn off with "activity": false in the config (internal session tracking stays active).
+    onCall: ({ callId, name, project, target, clientName, ms, error }) => {
+      const isIdle = idleWait(name);
+      sessionState.finishCall(callId, { name, clientName, idle: isIdle });
+      activity.publish({ name, project, target, ms, error, idle: isIdle });
+    },
+    onActive: (name) => {
+      linked = true;
+      sessionState.touchActivity({ clientName: stripControl(name) });
+      note(c.green(GLYPHS.dot), `${stripControl(name)} connected`);
+    },
   });
 
   accessOf = toolRegistry.accessOf;
@@ -1552,10 +1810,11 @@ async function start(argv) {
   if (!settings.only) registry.watch();
 
   conn = () => ({ url: `${publicUrl || `http://127.0.0.1:${settings.port}`}/mcp`, dedicatedUrl: '', code: approvalCode, known: oauth.connections(), first: true });
-  rotateCode = async () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); note(c.green(GLYPHS.ok), 'code refreshed'); refreshHome(); };
+  rotateCode = async () => { approvalCode = newApprovalCode(); audit({ kind: 'auth', what: 'code refreshed' }); note(c.green(GLYPHS.ok), 'code refreshed'); notify('Approval code refreshed', { kind: 'ok' }); refreshHome(); };
   function ready(url) {
     publicUrl = url;
     oauth.useIssuer(publicUrl);
+    sessionState.syncConnections(oauth.connections(), { isConnected: !banner.needsFullSteps(oauth.connections()) });
     if (hub) hub.writeDescriptor();
     printHeader();
   }
@@ -1566,7 +1825,10 @@ async function start(argv) {
     if (stopping) return;
     stopping = true;
     console.log(c.dim(`\n  Stopping${GLYPHS.ellipsis}`));
+    if (sessionState) sessionState.close();
+    if (notifier) notifier.close();
     if (t3codeCtrl) t3codeCtrl.dispose();
+    if (oauth) { try { oauth.flush(); } catch {} }
     if (tunnel) tunnel.stop();
     registry.stop();
     if (hub) await hub.close();

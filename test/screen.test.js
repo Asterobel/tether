@@ -12,17 +12,17 @@ const base = {
   modeText: 'auto \u00b7 sandbox on', paused: false, connected: true, url: 'https://tether.example.com/mcp', code: 'ABCDE-FGHIJ',
   hasSupervisor: true, interactive: true, cols: 80,
 };
-const RULE80 = '\u2594'.repeat(79);
+const RULE80 = '\u2500'.repeat(79);
 
 test('running header: title, aligned rows, full-width rule, status; the hint line is separate', () => {
   const { top, hint } = screen.renderHeaderParts(base, t);
-  assert.strictEqual(top[0], 'tether 0.14.0  session tether', 'no blank row above the title');
-  assert.strictEqual(top[1], 'project  tether  D:\\code\\tether  +23 read-only');
-  assert.strictEqual(top[2], 'mode     auto \u00b7 sandbox on');
+  assert.strictEqual(top[0], 'Tether (0.14.0)  Session tether', 'no blank row above the title');
+  assert.strictEqual(top[1], 'Project  tether  D:\\code\\tether  +23 read-only');
+  assert.strictEqual(top[2], 'Mode     auto \u00b7 sandbox on');
   assert.strictEqual(top[3], '', 'one blank line above the rule');
-  assert.strictEqual(top[4], RULE80, 'a dim top-aligned rule across the width');
+  assert.strictEqual(top[4], RULE80, 'a dim hairline rule across the width');
   assert.strictEqual(top[5], '\u25cf ready', 'no blank line under the rule: its cell is the gap');
-  assert.strictEqual(hint, 'h for help \u00b7 p to pause \u00b7 : for commands \u00b7 u to switch project \u00b7 ctrl+c to quit');
+  assert.strictEqual(hint, '/ for commands \u00b7 u to switch project \u00b7 p to pause \u00b7 h for help \u00b7 ctrl+c to quit');
   assert.ok(hint.length <= 80, 'the whole hint line fits an 80-column window');
   assert.doesNotMatch(top.join('\n'), /127\.0\.0\.1|pid|config\.json|audit/, 'plumbing lives in help, not the header');
   assert.doesNotMatch(hint, /resume/);
@@ -31,9 +31,9 @@ test('running header: title, aligned rows, full-width rule, status; the hint lin
 test('inline header (piped or plain): blank, top block, blank, hint', () => {
   const lines = screen.renderHeader(base, t);
   assert.strictEqual(lines[0], '');
-  assert.strictEqual(lines[1], 'tether 0.14.0  session tether');
+  assert.strictEqual(lines[1], 'Tether (0.14.0)  Session tether');
   assert.strictEqual(lines[lines.length - 2], '');
-  assert.match(lines[lines.length - 1], /^h for help/);
+  assert.match(lines[lines.length - 1], /^\/ for commands/);
 });
 
 test('paused header: the word "paused", no emoji-width glyph, and the hint offers resume', () => {
@@ -48,9 +48,9 @@ test('paused header: the word "paused", no emoji-width glyph, and the hint offer
 test('not-connected header shows url, code, project, mode and the short hint line', () => {
   const { top, hint } = screen.renderHeaderParts({ ...base, connected: false }, t);
   const text = top.join('\n');
-  assert.match(text, /^url {6}https:\/\/tether\.example\.com\/mcp$/m);
-  assert.match(text, /^code {5}ABCDE-FGHIJ$/m);
-  assert.strictEqual(hint, 'h for help \u00b7 : for commands \u00b7 ctrl+c to quit');
+  assert.match(text, /^URL {6}https:\/\/tether\.example\.com\/mcp$/m);
+  assert.match(text, /^Code {5}ABCDE-FGHIJ$/m);
+  assert.strictEqual(hint, '/ for commands \u00b7 u to switch project \u00b7 p to pause \u00b7 h for help \u00b7 ctrl+c to quit');
   assert.doesNotMatch(text, /ready/);
 });
 
@@ -65,22 +65,20 @@ test('without a terminal the header offers only keys that work', () => {
   assert.doesNotMatch(hint, /add folder|switch project/);
 });
 
-test('the hint line drops hints from the right on a narrow terminal but keeps ctrl+c', () => {
+test('the hint line drops hints from the right on a narrow terminal but keeps / commands and ctrl+c', () => {
   const { hint } = screen.renderHeaderParts({ ...base, cols: 40 }, t);
   assert.ok(hint.length <= 40, hint);
-  assert.match(hint, /h for help/);
+  assert.match(hint, /\/ for commands/);
   assert.match(hint, /ctrl\+c to quit$/);
 });
 
-test('help lists keys and session details under a rule, ending with the hint', () => {
+test('help lists keys and session details under a section rule, ending with the hint', () => {
   const lines = screen.renderHelp({ sessionId: 'tether', hub: '127.0.0.1:8787  pid 42', supervisor: '127.0.0.1:9001', configFile: '/h/config.json', auditFile: '/h/audit.log', cols: 80 }, t);
   const text = lines.join('\n');
-  assert.strictEqual(lines[0], 'Help');
-  assert.strictEqual(lines[1], '');
-  assert.strictEqual(lines[2], RULE80);
-  assert.strictEqual(lines[3], 'Keys', 'no blank line under the rule');
-  for (const re of [/^Keys$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect an app$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /hub {9}127\.0\.0\.1:8787 {2}pid 42/, /supervisor {2}127\.0\.0\.1:9001/, /config {6}\/h\/config\.json/, /audit {7}\/h\/audit\.log/]) assert.match(text, re);
-  assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 a to add folder \u00b7 c to connect \u00b7 : for commands');
+  assert.match(lines[0], /^Help \u2500+$/);
+  assert.strictEqual(lines[1], 'Keys');
+  for (const re of [/^Keys$/m, /^ {2}\/ {10,}command palette & settings$/m, /^ {2}h {5,}help$/m, /^ {2}c {5,}connect an app$/m, /^ {2}ctrl\+c {3,}quit$/m, /^Session$/m, /Hub {9,}127\.0\.0\.1:8787 {2}pid 42/, /Supervisor {2,}127\.0\.0\.1:9001/, /Config {6,}\/h\/config\.json/, /Audit {7,}\/h\/audit\.log/]) assert.match(text, re);
+  assert.strictEqual(lines[lines.length - 1], 'esc to close \u00b7 / for commands \u00b7 a to add folder \u00b7 c to connect');
   assert.strictEqual(lines[lines.length - 2], '');
   assert.doesNotMatch(text, /T3 Code/, 'T3 Code key hidden in Help when compatibility is disabled');
 });
@@ -97,12 +95,10 @@ test('connect: the address and code in a quote gutter, esc first, r hidden when 
   const model = { url: 'https://tether.example.com/mcp', dedicatedUrl: 'https://tether.example.com/s/tether/mcp', code: 'ABCDE-FGHIJ', cols: 80, canRotate: true };
   const lines = screen.renderConnect(model, t);
   const text = lines.join('\n');
-  assert.strictEqual(lines[0], 'Connect');
-  assert.strictEqual(lines[1], '');
-  assert.strictEqual(lines[2], RULE80);
-  assert.notStrictEqual(lines[3], '', 'no blank line under the rule');
+  assert.match(lines[0], /^Connect \u2500+$/);
+  assert.notStrictEqual(lines[1], '', 'no blank line under the section rule');
   assert.match(text, /^ {2}\u2502 https:\/\/tether\.example\.com\/mcp$/m);
-  assert.match(text, /^ {2}\u2502 dedicated {2}https:\/\/tether\.example\.com\/s\/tether\/mcp$/m);
+  assert.match(text, /^ {2}\u2502 Dedicated {2}https:\/\/tether\.example\.com\/s\/tether\/mcp$/m);
   assert.match(text, /^ {2}\u2502 Code {3}ABCDE-FGHIJ$/m);
   assert.match(text, /^Waiting for it to connect\u2026$/m);
   assert.doesNotMatch(text, /\x1b/);
@@ -121,7 +117,7 @@ test('connect shows the quick-tunnel hint and revoke only when they apply, and n
   const first = plainOf({ ...base, tunnel: 'cloudflare', known: [] });
   assert.doesNotMatch(first, /tether revoke/, 'revoke is only shown once an app is known');
   assert.doesNotMatch(first, /temporary/);
-  assert.doesNotMatch(first, /dedicated/);
+  assert.doesNotMatch(first, /Dedicated/);
   const quick = plainOf({ ...base, tunnel: 'quick', known: [{}] });
   assert.match(quick, /temporary .* tether setup/);
   assert.match(quick, /tether revoke/);
@@ -138,14 +134,13 @@ test('mode text comes from the active project policy and shows only non-default 
   assert.strictEqual(screen.modeValue(perProject, { mode: 'ask', sandboxActive: false, sandboxSupported: true }), 'ask (task:auto) \u00b7 sandbox off');
 });
 
-test('approval prompt: rule, what and where, the command in a gutter, the same choices as before, the pointer on No', () => {
+test('approval prompt: section rule, what and where, the command in a gutter, the same choices as before, the pointer on No', () => {
   const o = { project: 'tether', command: 'npm test', cwd: 'D:\\code\\tether', exact: 'npm test', allowPrefix: 'npm *' };
   const lines = screen.renderApproval(o, { theme: t, cols: 80 });
   const text = lines.join('\n');
-  assert.strictEqual(lines[0], RULE80);
-  assert.strictEqual(lines[1], 'Run command \u00b7 from project tether');
-  assert.strictEqual(lines[2], 'Asks to run a shell command in D:\\code\\tether');
-  assert.strictEqual(lines[3], '\u254c'.repeat(79));
+  assert.match(lines[0], /^Run command \[tether\] \u2500+$/);
+  assert.strictEqual(lines[1], 'Asks to run a shell command in D:\\code\\tether');
+  assert.strictEqual(lines[2], '\u254c'.repeat(79));
   assert.match(text, /^ {2}\u2502 npm test$/m);
   assert.match(text, /^Allow this\?$/m);
   assert.match(text, /^ {2}y {2}Yes, run once$/m);
@@ -186,9 +181,10 @@ test('approval answers: only y/a/p/n answer; Enter and Esc deny; stray keys neve
   assert.strictEqual(line('x', null), false);
 });
 
-test('hotkeys dispatch as a pure function: h opens help, bare a/c do nothing, palette opens via ctrl+p/ctrl+k/:, paste/mouse ignored, ctrl+c quits', () => {
-  const st = { asking: false, hasSupervisor: true, interactive: true };
+test('hotkeys dispatch as a pure function: / opens palette, h opens help, bare a/c do nothing, esc dismisses notification only when active, paste/mouse ignored, ctrl+c quits', () => {
+  const st = { asking: false, hasSupervisor: true, interactive: true, hasNotification: false };
   const k = (str, extra = {}, s = st) => screen.hotkeyAction({ str, ...extra }, s);
+  assert.deepStrictEqual(k('/'), { action: 'palette' });
   assert.deepStrictEqual(k('h'), { action: 'help' });
   assert.deepStrictEqual(k('H'), { action: 'help' });
   assert.strictEqual(k('c'), null);
@@ -196,7 +192,11 @@ test('hotkeys dispatch as a pure function: h opens help, bare a/c do nothing, pa
   assert.deepStrictEqual(k(':'), { action: 'palette' });
   assert.deepStrictEqual(k('', { ctrl: true, name: 'p' }), { action: 'palette' });
   assert.deepStrictEqual(k('', { ctrl: true, name: 'k' }), { action: 'palette' });
+  assert.strictEqual(k('/', {}, { ...st, interactive: false }), null);
   assert.strictEqual(k(':', {}, { ...st, interactive: false }), null);
+  assert.strictEqual(k('', { name: 'escape' }), null, 'Esc on Home does nothing when no notification is active');
+  assert.deepStrictEqual(k('', { name: 'escape' }, { ...st, hasNotification: true }), { action: 'dismiss' });
+  assert.strictEqual(k('', { name: 'escape' }, { ...st, hasNotification: true, asking: true }), null, 'Esc never dismisses over an approval prompt');
   assert.strictEqual(k('h', { pasted: true }), null, 'pasted keys never fire hotkeys');
   assert.strictEqual(k('add', { name: 'paste', pasted: true }), null);
   assert.strictEqual(k('', { name: 'mouse', action: 'down', button: 2 }), null);
@@ -259,18 +259,115 @@ test('event lines share one layout: HH:MM:SS, two spaces, one glyph, one space, 
   for (const l of [f({ name: 'a', at, ms: 1 }), f({ kind: 'log', logKind: 'auth', name: 'x' })]) assert.match(l, /^\d\d:\d\d:\d\d {2}\S /);
 });
 
-test('home layout: header block, one blank, feed, one blank, hint line, each right after the other', () => {
+test('home layout: independently enclosed Header, Activity, and Controls panels that stay within rows and cols', () => {
   const { top, hint } = screen.renderHeaderParts(base, t);
   const ev = ['14:44:51  \u2713 Google approved', '14:48:43  \u2713 read_file  .java-version  6ms'];
-  const lines = screen.layoutHome({ top, footer: [hint], events: ev, rows: 24, cols: 80 });
-  assert.strictEqual(lines[0], top[0]);
-  assert.deepStrictEqual(lines.slice(top.length, top.length + 5), ['', ev[0], ev[1], '', hint]);
-  assert.strictEqual(lines.length, top.length + 5);
-  const none = screen.layoutHome({ top, footer: [hint], events: [], rows: 24, cols: 80 });
-  assert.deepStrictEqual(none.slice(top.length), ['', hint], 'no feed: one blank, then the hint');
-  const many = screen.layoutHome({ top, footer: [hint], events: Array.from({ length: 99 }, (_, i) => `e${i}`), rows: 12, cols: 80 });
+  const lines = screen.layoutHome({ top, footer: [hint], events: ev, rows: 24, cols: 90, theme: t });
+  assert.strictEqual(lines.length, 24);
+  assert.ok(lines[0].startsWith('\u256d') && lines[0].endsWith('\u256e'), 'Header panel has rounded top border');
+  assert.ok(lines.some((l) => l.includes('Activity (2)')), 'Activity panel embeds event count');
+  assert.ok(lines.some((l) => l.includes(ev[0])) && lines.some((l) => l.includes(ev[1])));
+  assert.ok(lines[lines.length - 2].includes(hint), 'Controls panel contains hint line');
+  assert.ok(lines[lines.length - 1].startsWith('\u2570') && lines[lines.length - 1].endsWith('\u256f'));
+
+  const none = screen.layoutHome({ top, footer: [hint], events: [], rows: 24, cols: 90, theme: t });
+  assert.ok(none.some((l) => l.includes('Waiting for activity')));
+
+  const many = screen.layoutHome({ top, footer: [hint], events: Array.from({ length: 99 }, (_, i) => `e${i}`), rows: 12, cols: 90, theme: t });
   assert.strictEqual(many.length, 12);
-  assert.strictEqual(many[11], hint, 'once the feed fills the window the hint sits on the last row');
-  assert.strictEqual(many[10], '');
-  assert.strictEqual(many[9], 'e98');
+  assert.ok(many.some((l) => l.includes('e98')), 'latest events stay visible when feed overflows');
+  assert.ok(many[many.length - 1].includes(hint) || many[many.length - 2].includes(hint), 'Controls remain anchored intact at bottom');
+});
+
+test('colored VScreen capture preserves semantic SGR colors and 135x18 cell width without cursor overlap', async () => {
+  const { PassThrough } = require('node:stream');
+  const { createBlock } = require('../lib/listview');
+  const { createTheme } = require('../lib/ui');
+  const { cellWidth } = require('../lib/frame');
+  const { VScreen } = require('./helpers/vscreen');
+  const cTheme = createTheme(true);
+  const cols = 135;
+  const rows = 18;
+  const out = new PassThrough();
+  out.columns = cols;
+  out.rows = rows;
+  out.tetherFullscreen = true;
+  const vsColor = new VScreen({ rows, columns: cols });
+  const sgrAt = Array.from({ length: rows }, () => new Map());
+  let activeSgr = '';
+  out.on('data', (d) => {
+    const chunk = d.toString();
+    const tokenRe = /\x1b\[[0-9;]*m|\x1b\[(?:\?[0-9;]*[a-zA-Z]|[0-9;]*[ -/]*[@-~])|\r|\n|\x08/g;
+    let last = 0;
+    let match;
+    const pushPlain = (txt) => {
+      if (!txt) return;
+      const startCol = vsColor.c;
+      for (let k = 0; k < txt.length; k++) {
+        if (activeSgr && sgrAt[vsColor.r]) sgrAt[vsColor.r].set(startCol + k, activeSgr);
+      }
+      vsColor.write(txt);
+    };
+    while ((match = tokenRe.exec(chunk)) !== null) {
+      pushPlain(chunk.slice(last, match.index));
+      const tok = match[0];
+      if (/^\x1b\[[0-9;]*m$/.test(tok)) activeSgr = (tok === '\x1b[0m' || tok === '\x1b[m') ? '' : tok;
+      else if (tok === '\r' || tok === '\n' || tok === '\b' || tok.startsWith('\x1b[')) vsColor.write(tok);
+      last = match.index + tok.length;
+    }
+    pushPlain(chunk.slice(last));
+  });
+  const block = createBlock(out);
+  const lines = screen.layoutHome({
+    model: { ...base, connected: true, phase: 'ready', lastActive: 'just now' },
+    events: ['22:01:12  \u2713 read_file  lib/frame.js  4ms'],
+    notification: null,
+    rows,
+    cols,
+    theme: cTheme,
+  });
+  block.draw(lines);
+  block.draw(lines);
+  const coloredLines = vsColor.visible().map((rowText, rIdx) => {
+    const colMap = sgrAt[rIdx] || new Map();
+    let outRow = '';
+    let cur = '';
+    for (let c = 0; c < rowText.length; c++) {
+      const st = colMap.get(c) || '';
+      if (st !== cur) {
+        if (cur) outRow += '\x1b[0m';
+        if (st) outRow += st;
+        cur = st;
+      }
+      outRow += rowText[c];
+    }
+    if (cur) outRow += '\x1b[0m';
+    return outRow.replace(/\s+$/, '');
+  });
+  assert.ok(coloredLines.length <= rows);
+  for (const l of coloredLines) assert.ok(cellWidth(l) <= cols, `width <= ${cols}: ${cellWidth(l)}`);
+  assert.ok(coloredLines.some((l) => l.includes('\x1b[32m')), 'preserves green semantic SGR styling');
+});
+
+test('security-sensitive approval prompts never silently hide decisions or rejection across constrained sizes', () => {
+  const hdr = { ...base, phase: 'awaiting_approval', currentTool: 'run_command' };
+  for (const [cols, rows] of [[40, 10], [90, 8], [80, 24], [120, 18]]) {
+    const cmdLines = screen.renderApproval(
+      { project: 'tether', command: 'npm test', cwd: 'D:\\code\\tether', exact: 'npm test', allowPrefix: 'npm *' },
+      { theme: t, cols, rows, fullscreen: true, headerModel: hdr },
+    );
+    const cmdText = cmdLines.map((l) => plain(l)).join('\n');
+    assert.strictEqual(cmdLines.length, rows, `approval height matches ${cols}x${rows}`);
+    assert.ok(cmdText.includes('npm test'), `command visible at ${cols}x${rows}`);
+    assert.match(cmdText, /\bn\b|n\/esc/, `rejection option visible at ${cols}x${rows}:\n${cmdText}`);
+    assert.match(cmdText, /\by\b|y\/a/, `approve-once option visible at ${cols}x${rows}`);
+    assert.match(cmdText, /\ba\b|y\/a/, `always-allow option visible at ${cols}x${rows}`);
+    assert.match(cmdText, /\bp\b|y\/a\/p/, `prefix-allow option visible at ${cols}x${rows}`);
+
+    const txtLines = screen.renderApprovalText('Push branch main to origin', { theme: t, cols, rows, fullscreen: true, headerModel: hdr });
+    const txtText = txtLines.map((l) => plain(l)).join('\n');
+    assert.strictEqual(txtLines.length, rows, `text approval height matches ${cols}x${rows}`);
+    assert.ok(txtText.includes('Push branch'), `action text visible at ${cols}x${rows}`);
+    assert.match(txtText, /\bn\b|n\/esc/, `rejection option visible on text approval at ${cols}x${rows}`);
+  }
 });

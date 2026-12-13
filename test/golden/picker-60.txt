@@ -1,15 +1,24 @@
-Add folder
-<dir> (6)
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-sort: dirs↑ · name↑
-      path                                             size
-    ▸ .                                             current
-❯   ▸ alpha/
-  ✓ ▸ beta/                                          shared
-    ▸ delta/
-    ▸ gamma/
-    ⊙ config.toml                                      13 B
-    ≡ README.md                                        12 B
-
-↑/↓ to navigate · → to open · esc to go back
+╭─ Add folder [dirs↑ · name↑] ────────────────────────────╮
+│ <dir>                                                   │
+╰─────────────────────────────────────────────────────────╯
+╭─ <dir> (6) ─────────────────────────────────────────────╮
+│       Path                                         Size │
+│     ▸ .                                         current │
+│ ❯   ▸ alpha/                                            │
+│   ✓ ▸ beta/                                      shared │
+│     ▸ delta/                                            │
+│     ▸ gamma/                                            │
+│     ⊙ config.toml                                  13 B │
+│     ≡ README.md                                    12 B │
+│                                                         │
+│                                                         │
+│                                                         │
+│                                                         │
+│                                                         │
+│                                                         │
+│                                                         │
+│                                                         │
+╰─────────────────────────────────────────────────────────╯
+╭─ Controls ──────────────────────────────────────────────╮
+│ ↑/↓ navigate   → open   space select   esc go back      │
+╰─────────────────────────────────────────────────────────╯

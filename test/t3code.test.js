@@ -449,45 +449,67 @@ test('offline read-only fallback: exposes only registered projects read-only, om
   }
 });
 
-test('interactive Settings TUI: toggles T3 Code Compatibility persistently and fits narrow (40x10) and short (90x8) terminals', async () => {
+test('inline Command Palette T3 Code toggle: persists config, reveals setup dynamically, and fits narrow (40x10) and short (90x8) terminals', async () => {
   const t3 = require('../lib/t3code');
+  const { openPalette } = require('../lib/palette');
+  assert.strictEqual(t3.openSettings, undefined, 'legacy standalone openSettings overlay removed');
   const base = tmp('tether-t3-ui-');
   const cfgFile = path.join(base, 'config.json');
   const ctrl = t3.createT3CodeController({ configFile: cfgFile, hubFile: path.join(base, 'hub.json'), probeHub: async () => null });
+  const getCommands = () => [
+    {
+      id: 'setting-t3code',
+      kind: 'setting',
+      label: 'T3 Code compatibility',
+      category: 'Integrations',
+      value: ctrl.isEnabled() ? 'on' : 'off',
+      defaultValue: 'off',
+      scope: 'global',
+      description: 'Enable optional T3 Code integration.',
+      onToggle: async () => (ctrl.isEnabled() ? (await ctrl.disable(), 'T3 Code compatibility disabled') : (await ctrl.enable(), 'T3 Code compatibility enabled')),
+    },
+    ...(ctrl.isEnabled() ? [{ id: 't3code-setup', kind: 'action', label: 'T3 Code setup & diagnostics', category: 'Integrations', shortcut: 'h > t' }] : []),
+  ];
   try {
     // 1. Standard 80x24: toggle ON -> setup option appears -> toggle OFF -> setup option hidden -> Esc closes
     const term = makeFakeTerm(80, 24);
-    const p = t3.openSettings({ controller: ctrl, input: term.input, output: term.output, color: false });
+    term.output.tetherFullscreen = true;
+    const p = openPalette({ getCommands, title: 'Commands & Settings', input: term.input, output: term.output, color: false });
     await tick();
-    assert.match(term.text(), /Settings/);
-    assert.match(term.text(), /T3 Code Compatibility\s+off \(default\)/);
+    assert.match(term.text(), /Commands & Settings/);
+    assert.match(term.text(), /T3 Code compatibility\s+off/);
     assert.doesNotMatch(term.text(), /T3 Code setup & diagnostics/);
 
     term.clear();
-    term.input.write(' ');
+    term.input.write('\r');
     await sleep(40);
     assert.strictEqual(cfgLib.readT3CodeEnabled(cfgFile), true);
-    assert.match(term.text(), /T3 Code Compatibility\s+on/);
+    assert.match(term.text(), /T3 Code compatibility\s+on/);
     assert.match(term.text(), /T3 Code setup & diagnostics/);
 
     term.clear();
-    term.input.write(' ');
+    term.input.write('\r');
     await sleep(40);
     assert.strictEqual(cfgLib.readT3CodeEnabled(cfgFile), false);
     assert.doesNotMatch(term.text(), /T3 Code setup & diagnostics/);
 
     term.input.write('\x1b');
     const res = await p;
-    assert.deepStrictEqual(res, { action: 'close', enabled: false });
+    assert.strictEqual(res, null);
 
-    // 2. Narrow (40x10) and short (90x8): every line fits within cols and keeps esc hint
+    // 2. Narrow (40x10) and short (90x8): every rendered VScreen row fits within cols and keeps esc hint
+    const { VScreen } = require('./helpers/vscreen');
     for (const [cols, rows] of [[40, 10], [90, 8]]) {
       const sm = makeFakeTerm(cols, rows);
-      const sp = t3.openSettings({ controller: ctrl, input: sm.input, output: sm.output, color: false });
+      const vs = new VScreen({ rows, columns: cols });
+      sm.output.on('data', (d) => vs.write(d.toString()));
+      sm.output.tetherFullscreen = true;
+      const sp = openPalette({ getCommands, title: 'Commands & Settings', input: sm.input, output: sm.output, color: false });
       await tick();
-      const lines = sm.text().split('\n').filter((l) => l.length > 0);
-      assert.ok(lines.every((l) => l.length <= cols), `Settings at ${cols}x${rows} must not wrap:\n${lines.join('\n')}`);
-      assert.match(lines[lines.length - 1], /esc to close/, `Settings at ${cols}x${rows} keeps esc hint`);
+      const lines = vs.visible().map((l) => l.replace(/\s+$/, '')).filter((l) => l.length > 0);
+      assert.ok(lines.length <= rows, `Palette at ${cols}x${rows} fits rows`);
+      assert.ok(lines.every((l) => l.length <= cols), `Palette at ${cols}x${rows} must not wrap:\n${lines.join('\n')}`);
+      assert.match(lines.join('\n'), /esc close/, `Palette at ${cols}x${rows} keeps esc hint`);
       sm.input.write('\x1b');
       await sp;
     }

@@ -93,7 +93,7 @@ test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), dr
   assert.match(initial, /Cargo\.toml/);
   assert.match(initial, /text\/x-toml/);
   assert.match(initial, /Selection/);
-  assert.match(initial, /sort: dirs\u2191 \u00b7 name\u2191/);
+  assert.match(initial, /dirs\u2191 \u00b7 name\u2191/);
   assert.doesNotMatch(initial, /\.hidden/);
 
   // Toggle hidden files on with `.`
@@ -103,9 +103,9 @@ test('picker: shows files with metadata, hidden toggle (.), sort cycle (o/O), dr
 
   // Cycle sort (`o`) and reverse (`O`)
   t.input.write('o'); await tick();
-  assert.match(t.text(), /sort: dirs\u2191 \u00b7 size\u2191/);
+  assert.match(t.text(), /dirs\u2191 \u00b7 size\u2191/);
   t.input.write('O'); await tick();
-  assert.match(t.text(), /sort: dirs\u2191 \u00b7 size\u2193/);
+  assert.match(t.text(), /dirs\u2191 \u00b7 size\u2193/);
 
   // Right-click must NEVER select or close the picker
   t.input.write('\x1b[<2;10;8M'); await tick();
@@ -137,10 +137,10 @@ test('picker helpers: formatSize, platform-accurate formatAccess, classifyEntry,
   // POSIX shows real 9-char permission bits; Windows shows DOS writable/read-only (never synthetic POSIX triads)
   assert.strictEqual(picker.formatAccess(0o755, 'linux'), 'rwxr-xr-x');
   assert.strictEqual(picker.formatAccess(0o644, 'linux'), 'rw-r--r--');
-  assert.strictEqual(picker.accessColumnLabel('linux'), 'perms');
+  assert.strictEqual(picker.accessColumnLabel('linux'), 'Perms');
   assert.strictEqual(picker.formatAccess(0o666, 'win32'), 'writable');
   assert.strictEqual(picker.formatAccess(0o444, 'win32'), 'read-only');
-  assert.strictEqual(picker.accessColumnLabel('win32'), 'attr');
+  assert.strictEqual(picker.accessColumnLabel('win32'), 'Attr');
   assert.strictEqual(picker.classifyEntry({ name: 'src', isDir: true }).mime, 'inode/directory');
   assert.strictEqual(picker.classifyEntry({ name: 'README.md', isDir: false }).mime, 'text/markdown');
   assert.strictEqual(picker.classifyEntry({ name: 'Cargo.toml', isDir: false }).mime, 'text/x-toml');

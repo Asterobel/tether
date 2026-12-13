@@ -22,13 +22,25 @@ winget install OpenJS.NodeJS.LTS Git.Git
 brew install node git
 ```
 
-Open a new terminal and install tether:
+Open a new terminal and install tether.
 
-```sh
-npm install -g --allow-git=root github:Asterobel/tether
+On Windows PowerShell, use `npm.cmd`; `npm` can resolve to an unsigned `npm.ps1` and fail under a restricted execution policy:
+
+```powershell
+npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether
 ```
 
-To install a specific release, append its tag (`github:Asterobel/tether#v0.18.0`) or install a downloaded GitHub Release tarball (`npm install -g ./tether-0.18.0.tgz`). Tether checks for newer release tags each time you start it and offers to update (set `TETHER_NO_UPDATE_CHECK=1` or `"updateCheck": false` to skip).
+macOS/Linux:
+
+```sh
+npm install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether
+```
+
+`--allow-scripts` is for npm 12 and later, which block install scripts by default (npm 11 and earlier accept it with a warning). Tether's only install script removes npm's PowerShell launcher shim on Windows, so `tether` works in Windows PowerShell under a restricted execution policy; it has no other effect.
+
+To install a specific release, append its tag (`github:Asterobel/tether#v0.19.0`) or allow the downloaded tarball's absolute path (`npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.0.tgz" ./tether-0.19.0.tgz`). If install scripts were disabled, remove the shim once in Windows PowerShell: `node "$(npm.cmd root -g)/tether/scripts/remove-ps1-shim.js"`. Until then, `tether.cmd` works.
+
+By default, an installed copy checks for newer release tags at startup and offers to update (set `TETHER_NO_UPDATE_CHECK=1` or `"updateCheck": false` to skip).
 
 ## Getting started
 
@@ -61,17 +73,27 @@ Gemini will ask for permission the first time it uses a tool that makes changes.
 
 ## Terminal interface
 
-On a normal terminal tether runs on the alternate screen and restores your shell untouched on exit (set `TETHER_ALTSCREEN=0` for the inline view).
+On a normal terminal Tether uses the alternate screen and restores the shell on exit. Set `TETHER_ALTSCREEN=0` for inline output.
 
-- **Home hotkeys (one keypress, no Enter):** `:` / `Ctrl+P` / `Ctrl+K` Command Palette, `h` Help, `p` pause, `r` resume, `u` switch active project, `Ctrl+C` quit.
+The [Home screen](docs/design/tui.md#renderer-examples) shows the current session, active project and approval mode. Here is the header at 60 columns.
+
+```text
+╭─ Tether (0.19.0) ───────────────────────────────────────╮
+│ Session  tether          ● ready · last active just now │
+│ Project  tether  D:\code\tether  +22 read-…             │
+│ Mode     auto · sandbox on                              │
+╰─────────────────────────────────────────────────────────╯
+```
+
+- **Home** — `/` opens commands, `u` switches projects, `p` pauses, `r` resumes, `h` opens Help and `Ctrl+C` quits. `Esc` dismisses a notification. The header shows live activity even when the feed is off.
 - **Input safety:** Right-clicks, bracketed paste, multi-character pastes, and bare `a` / `c` on Home are ignored so accidental clicks or clipboard pastes never open folder pickers or connect screens.
-- **Command Palette & Settings (`:` / `Ctrl+P`):** Search across all actions (Add folder, Switch project, Connect an app, Refresh approval code, Pause/Resume, **Settings**, Help, Quit). **Settings** lets you toggle optional integrations such as **T3 Code Compatibility** (off by default).
+- **Preferences** — Press `/`, search for a setting such as **Activity feed**, then press Enter to change it. Search for **Check for updates** to check manually. If a release is available, choose **Install update** and confirm.
 - **File Browser (`h` → `a`, Command Palette → Add folder, or `tether add`):** Tabular directory and file explorer with `/` live search, `.` hidden files, `o`/`O` sort/reverse, `d` Windows drives, mouse wheel/click navigation, platform-accurate access metadata, and a side panel on wide terminals.
 - **Connect screen (`h`, then `c`):** Shows your MCP URL and one-time approval code; press `r` to generate a new code when eligible.
 
 ## Optional T3 Code compatibility
 
-Using **T3 Code**? Tether includes an optional, provider-agnostic T3 Code compatibility layer (`"t3code": false` by default, zero startup overhead when off, and **no Gemini CLI required**). Enable it in **Command Palette → Settings → T3 Code Compatibility** (or `tether t3code enable`) to expose Tether's local MCP Gateway bridge (`tether mcp-stdio`) and optional local ACP session controls (`tether acp`) to any T3 Code provider (Antigravity, OpenCode, Codex, Claude Code).
+Press `/`, search for **T3 Code compatibility** and press Enter, or run `tether t3code enable`. This optional integration loads on demand and works without Gemini CLI. Only requests routed through Tether use its project restrictions and approvals. Native provider tools run independently.
 
 Read the full step-by-step walkthrough, Neon-style orchestration setup, and permission boundaries in the **[T3 Code Integration Guide](docs/t3code.md)**. *(Live external T3 Code desktop testing is currently pending UAT.)*
 

@@ -22,7 +22,7 @@ async function checkHotkeys(hub) {
   fs.mkdirSync(homeDir); fs.mkdirSync(proj);
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, LOOPBACK, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
   fs.writeFileSync(path.join(homeDir, 'config.json'), JSON.stringify({ port, tunnel: 'none', updateCheck: false, sandbox: 'off', hub, projects: { proj } }));
-  const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], { cwd: proj, env: { ...process.env, TETHER_HOME: homeDir }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(__dirname, 'helpers', 'fake-tty.js'), '--tunnel', 'none', '--port', String(port)], { cwd: proj, env: { ...process.env, TETHER_ALTSCREEN: '0', TETHER_HOME: homeDir }, stdio: ['pipe', 'pipe', 'pipe'] });
   const vs = new VScreen({ rows: 30, columns: 100 });
   let raw = '';
   child.stdout.on('data', (d) => { raw += d; vs.write(d.toString()); });
@@ -40,9 +40,9 @@ async function checkHotkeys(hub) {
   const lines = () => vs.all().filter(Boolean);
   const visible = () => vs.visible().join('\n');
   try {
-    await until(/mode\s+\S/);
+    await until(/Mode\s+\S/);
     await sleep(200);
-    assert.match(strip(raw), /h for help.*: for commands.*ctrl\+c to quit/);
+    assert.match(strip(raw), /\/ for commands.*u to switch project.*p to pause.*h for help.*ctrl\+c to quit/);
     const home = lines();
 
     // Right-click (SGR mouse button 2), bracketed paste containing 'a', burst paste, and bare 'a' never add a project
@@ -55,10 +55,10 @@ async function checkHotkeys(hub) {
     assert.doesNotMatch(strip(raw.slice(noAddMark)), /Add folder/);
     assert.deepStrictEqual(lines(), home, `${mode}: right-click, paste, and bare a do nothing on home`);
 
-    // Command palette opens with `:` and closes cleanly with Esc (T3 Code hidden by default; Settings shown)
+    // Command palette opens with `/` and closes cleanly with Esc (T3 Code hidden by default; Settings shown)
     const palMark = raw.length;
-    child.stdin.write(':');
-    await until(/Commands[\s\S]*Add folder[\s\S]*Settings/, 20_000, palMark);
+    child.stdin.write('/');
+    await until(/Commands[\s\S]*Add folder[\s\S]*Approval mode/, 20_000, palMark);
     assert.doesNotMatch(strip(raw.slice(palMark)), /T3 Code setup/, `${mode}: T3 Code setup hidden in palette when disabled`);
     child.stdin.write('\x1b');
     await sleep(200);
@@ -67,8 +67,8 @@ async function checkHotkeys(hub) {
     const before = raw.length;
     child.stdin.write('h'); // one keystroke, no Enter
     await until(/Session[\s\S]*esc to close/, 20_000, before);
-    assert.match(strip(raw), /supervisor\s+127\.0\.0\.1:\d+/);
-    assert.match(strip(raw), /config\s+\S+config\.json/);
+    assert.match(strip(raw), /Supervisor\s+127\.0\.0\.1:\d+/);
+    assert.match(strip(raw), /Config\s+\S+config\.json/);
     child.stdin.write('\x1b'); // esc closes help
     await sleep(200);
     assert.match(raw.slice(before), /\x1b\[\d+A\x1b\[0J/, 'the overlay is erased with cursor-up + clear');
@@ -87,8 +87,8 @@ async function checkHotkeys(hub) {
     child.stdin.write('c');
     const connectText = await until(/Connect[\s\S]*│ http:\/\/127\.0\.0\.1:\d+\/mcp/, 20_000, enterConnectMark);
     assert.match(connectText, /Code\s+[A-Z0-9]{5}-[A-Z0-9]{5}/);
-    if (hub) assert.match(connectText, /dedicated\s+http:\/\/127\.0\.0\.1:\d+\/s\/[^/\s]+\/mcp/);
-    else assert.doesNotMatch(connectText, /dedicated/);
+    if (hub) assert.match(connectText, /Dedicated\s+http:\/\/127\.0\.0\.1:\d+\/s\/[^/\s]+\/mcp/);
+    else assert.doesNotMatch(connectText, /Dedicated/);
     assert.doesNotMatch(connectText, /ReferenceError|currentCode|publicUrl/);
     child.stdin.write('\r');
     await sleep(200);
@@ -108,7 +108,7 @@ async function checkHotkeys(hub) {
     child.stdin.write('\x1b');
     await sleep(200);
     assert.deepStrictEqual(lines(), home, `${mode}: second Esc restores home without stray overlays`);
-    assert.doesNotMatch(visible(), /\bConnect\b|\bSession\b/);
+    assert.doesNotMatch(visible(), /\bConnect\b|^Session$/m);
 
     child.stdin.write('p');
     await until(/\u25cb paused/);

@@ -3,15 +3,13 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md), [reference.md](reference.md), and [t3code.md](t3code.md).
 
-Last updated: 2026-12-12, at 0.18.0 (TUI overhaul + optional, disabled-by-default T3 Code compatibility).
+Last updated 2026-12-13. Version 0.19.0 (unified TUI, session lifecycle, T3 Code compatibility, and Windows PowerShell launcher fix).
 
-0.15.7 adds a connect submenu opened from help with reliable Esc/Enter navigation in both hub-worker and standalone modes, and restores dim timestamps/durations plus per-event accent colours.
-
-0.15.6 caps chooser windows at twelve items, leaves space for the shell prompt and separates controls from list navigation hints.
-
-0.15.5 adds a blank row between the shortcuts and session status when terminal height permits.
-
-0.15.4 moves the live state below the shortcut row and removes the extra blank line before shutdown.
+[M] The Windows host suite passed 409 of 412 tests with 0 failures and 3 expected skips (2026-12-13, after the
+PowerShell shim change). See [verification](verification.md) for host commands, shim evidence, and all five
+alternating benchmark pairs. [M] All 136 responsive preview matrix cases and 30 goldens passed.
+[Design and actual previews](design/tui.md) cover the shared terminal layout; release notes are in
+[v0.19.0.md](releases/v0.19.0.md).
 
 ## What tether is
 
@@ -39,13 +37,16 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/hub.js` | Multi-session Hub + Worker multiplexing over localhost (zero extra subdomains): `/s/<session>/mcp` + project-aware `/mcp` routing |
 | `lib/banner.js` | Ready-line rules: the url and code block is shown in the header only when no sign-in or the newest is past 14 days; `c` shows it inside help |
 | `lib/ui.js` | TUI primitives: NO_COLOR/TTY-aware theme, single-cell glyphs (ASCII when `TERM=dumb`), `kv()` aligned rows, keybar, `HH:MM:SS` stamp |
+| `lib/frame.js` | Shared panel geometry, cell widths, controls and dashboard composition |
+| `lib/notify.js` | One coalesced notification and its expiry timer |
+| `lib/session-state.js` | Per-session activity, relative clock and exclusive update gate |
 | `lib/screen.js` | Pure renderers and dispatch for the running screen: header, help overlay, approval prompt, event lines, `hotkeyAction`, `approvalAnswer` |
 | `lib/keys.js` | Raw key parser: arrows (CSI, SS3, modified), split sequences, bracketed paste (`\x1b[200~...\x1b[201~`), SGR/X10 mouse sequences, Esc after 40 ms |
-| `lib/modal.js` | Pure input-owner state machine: only the top screen of the stack gets keys (`help`, `palette`, `settings`, `switch`, `picker`, `approval`); home hotkeys only when empty |
+| `lib/modal.js` | Pure input-owner state machine: only the top screen of the stack gets keys (`help`, `palette`, `switch`, `picker`, `approval`); home hotkeys only when empty |
 | `lib/listview.js` | Shared list layout: sliding window sized from terminal rows (resize aware), width-cut lines, exact-count erase, `↑ N more` / `↓ N more` |
-| `lib/palette.js` | Searchable Command Palette (`:` / `Ctrl+P` / `Ctrl+K`): ranked multi-token filtering, live search row, keyboard & mouse wheel/click navigation, Esc clear-then-close |
+| `lib/palette.js` | Searchable Command Palette (`/` / `Ctrl+P` / `Ctrl+K`): ranked multi-token filtering, live search row, keyboard & mouse wheel/click navigation, Esc clear-then-close |
 | `lib/picker.js` | Tabular file & folder browser (`tether add` with no path, Help `a`, Command Palette, setup step 1): files + dirs, platform-accurate `attr`/`perms`, sort (`o`/`O`), hidden (`.`), drives (`d`), `/` search, side panel on wide terminals, mouse wheel/click. Choice still goes through `folderProblem` |
-| `lib/t3code.js` | Optional, lazy-loaded T3 Code compatibility subsystem (`t3code: false` by default): Settings TUI overlay, on-demand local tool diagnostics (never probes Gemini CLI), serialized enable/disable lifecycle controller with Hub revocation |
+| `lib/t3code.js` | Optional, lazy-loaded T3 Code compatibility subsystem (`t3code: false` by default): on-demand local tool diagnostics (never probes Gemini CLI), serialized enable/disable lifecycle controller with Hub revocation |
 | `lib/mcp-stdio.js` | Feature-gated local stdio MCP bridge (`tether mcp-stdio`) for T3 Code Gateway: forwards to live Hub worker over `127.0.0.1` loopback with strict cross-project/session isolation, or fails closed to offline read-only tools |
 | `lib/acp.js` | Feature-gated ACP v1 JSON-RPC stdio server (`tether acp [--session <id>]`): local-only Tether session control plane (`/status`, `/reports`, `/pause`, `/resume`, `/session`) over `127.0.0.1` loopback plus pluggable `backend` adapter. Never relays IDE prompts into Gemini web |
 | `lib/skills.js` | Skill discovery (SKILL.md folders), enabled list, instructions block, `load_skill` text behind a per-skill jail |
@@ -58,9 +59,10 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/setup.js`, `lib/prompt.js` | Guided setup and the raw-mode terminal menus |
 | `lib/tunnel.js` | Starting and watching tunnels |
 | `lib/update.js` | Update check at start (newest `vX.Y.Z` tag via `git ls-remote`) and self-update |
+| `scripts/remove-ps1-shim.js` | Windows `postinstall`: remove npm's verified `tether.ps1` shim after linking so PowerShell uses `tether.cmd` |
 | `lib/migrate.js` | One-time move of `~/.neon-bridge` to `~/.tether` (CLI only) |
 | `lib/cimd.js` | Client ID metadata document fetching |
-| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.18.0.md`) |
+| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.19.0.md`) |
 | `test/*.test.js` | `node:test`; every file starts with `require('./_env')` (throwaway `TETHER_HOME`) |
 
 State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOME` still works): `config.json`,
@@ -70,8 +72,36 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 
 ## History (by version)
 
+### 0.19.0 (2026-12-13, unified TUI, session lifecycle & Windows PowerShell launcher fix)
+
+- Capitalized display labels and `Tether (version)`. Retained lowercase command spelling and protocol values.
+- Enclosed Header and Controls, shared panel geometry, dynamic Connections and Notification, and inline preferences.
+- Session state owns active calls. Verified transport identity drives attribution. OAuth batches timestamp writes.
+- Admission closes before installation and refuses busy sessions. Manual checks distinguish checkout and lookup failure.
+- A same-size resize cleared the terminal without invalidating overlay rows. The screen epoch now forces repaint.
+- Benchmark workers use isolated Git archives and temporary settings. The real Home painter and overlay writer are timed separately.
+- [M] Median Home render rose from 0.0099 to 0.0718 ms. One changed Home row grew from 53 to 171 bytes.
+  The overlay writer fell from 986 to 171 bytes and now skips unchanged frames. [I] Cold help and HTTP differences
+  fall inside the baseline range. No version change, commit, tag or release.
+
+- The colored screen test used `\b` (a zero-width word boundary) as backspace and imported `cellWidth` from
+  `lib/ui` instead of `lib/frame`; the first made `test/screen.test.js` loop forever and the second failed once it
+  stopped looping. Both are test-only fixes.
+
+- **Windows PowerShell launch (0.19.0):** npm's global install links `tether`, `tether.cmd` and `tether.ps1`.
+  Windows PowerShell 5.1 resolves the `.ps1` first; when scripts are disabled (Restricted, AllSigned, or a stricter
+  Group Policy) it refuses the unsigned local script before Node starts. A Windows-only `postinstall`
+  (`scripts/remove-ps1-shim.js`) removes only npm's verified shim for this package after linking; PowerShell then
+  falls back to `tether.cmd`, CMD keeps `.cmd`, and POSIX keeps the extensionless shim. npm 12 blocks install scripts
+  by default, so the install command and self-update pass `--allow-scripts=github:Asterobel/tether`; tarball installs
+  must pass the tarball's absolute path. If scripts are disabled, run
+  `node "$(npm root -g)/tether/scripts/remove-ps1-shim.js"` or delete `<prefix>\tether.ps1`. Verified from an
+  npm-packed tarball in isolated prefixes under PowerShell 5.1 Restricted and AllSigned: fresh install, reinstall,
+  upgrade, space/Unicode prefix, `npm link` and uninstall; a local install leaves the global prefix alone; npm 9-11
+  still run the postinstall with the flag.
+
 - **0.18.0 (2026-12-12, TUI overhaul + optional T3 Code compatibility)**:
-  - **Right-click / paste safety on Home:** `lib/keys.js` parses bracketed paste (`\x1b[200~...\x1b[201~`) and SGR/X10 mouse sequences; `lib/prompt.js` enables bracketed paste on TTYs, adds opt-in `setMouse(on)`, and tags contiguous multi-character printable bursts as `pasted: true` (coalesced-chunk safe, preserves single-key repeat). Bare `a`, paste events, and mouse events no longer trigger project addition on Home; **Add folder** is opened intentionally via the Command Palette (`:`, `Ctrl+P`, `Ctrl+K`) or Help (`h` → `a`).
+  - **Right-click / paste safety on Home:** `lib/keys.js` parses bracketed paste (`\x1b[200~...\x1b[201~`) and SGR/X10 mouse sequences; `lib/prompt.js` enables bracketed paste on TTYs, adds opt-in `setMouse(on)`, and tags contiguous multi-character printable bursts as `pasted: true` (coalesced-chunk safe, preserves single-key repeat). Bare `a`, paste events, and mouse events no longer trigger project addition on Home; **Add folder** is opened intentionally via the Command Palette (`/`, `Ctrl+P`, `Ctrl+K`) or Help (`h` → `a`).
   - **Searchable Command Palette (`lib/palette.js`):** top-anchored modal registered in `lib/modal.js`, supporting multi-token ranked substring + keyword-subsequence filtering, keyboard/mouse wheel/left-click navigation (right-click ignored), Esc clear-then-close, and short-window (`90x8`) overflow safety.
   - **File Browser Overhaul (`lib/picker.js`, `lib/ui.js`):** `xplr`-inspired tabular layout within Tether's 16-colour + `GLYPHS` design grammar: directories and files with MIME types, sort/filter status bar (`o`/`O`), `.` hidden toggle, `d` Windows drive switcher, `g`/`G`/`PgUp`/`PgDn`, `/` search, mouse wheel/click navigation, right-hand `Selection` + `Keys` side panel on wide terminals (`cols >= 100`, `rows >= 14`), and platform-accurate access metadata (`attr`: `writable`/`read-only` DOS bit on Windows; `perms`: 9-char POSIX bits on Linux/macOS — never synthetic POSIX triads on Windows). All 12 changed 60/80/120-column goldens visually inspected and updated.
   - **Optional, disabled-by-default T3 Code compatibility (`lib/t3code.js`, `lib/mcp-stdio.js`, `lib/acp.js`, `lib/hub.js`, `lib/config.js`, `lib/workspace.js`, `lib/tools.js`, `tether.js`):**
@@ -79,8 +109,8 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
     - Feature gate `"t3code": false` (default) enforced at every layer: `tether.js` lazy-loads `lib/t3code.js`, `lib/acp.js`, and `lib/mcp-stdio.js`; Hub caches `t3codeEnabled` in memory (synced via `registry` `onConfig` and authoritative `POST /t3code/state`, zero extra disk I/O on normal Hub requests), refuses `POST /sessions/<id>/mcp` with `404` when disabled (re-checked after `readBody`) and `403` on `--isolated` sessions; disabling aborts in-flight Hub MCP requests and propagates `AbortSignal` through `lib/workspace.js` (`call(name, args, opts)`) to `lib/tools.js` `run_command` (`killTree`, output withheld).
     - `lib/config.js` `editConfig` now uses an atomic `${file}.lock` lockfile + retryable `renameSync` so concurrent multi-process config writes never lose updates.
     - `lib/mcp-stdio.js` enforces strict cross-project/cross-session isolation (`resolveLiveSession`) and fails closed to local read-only tools when offline.
-    - Command Palette → **Settings** provides an interactive toggle + on-demand diagnostics fitting `40×10` and `90×8` windows; T3 Code setup/shortcuts stay hidden while disabled.
-  - **Tests:** added `test/palette.test.js`, `test/acp.test.js`, and `test/t3code.test.js`; expanded `test/keys.test.js`, `test/modal.test.js`, `test/screen.test.js`, `test/picker.test.js`, `test/hotkeys.test.js`, `test/tui-small.test.js`, `test/fullscreen.test.js`, `test/golden.test.js`, and `test/glyphs.test.js` (including `lib/t3code.js` in `TUI_FILES`). Confirmed `test/process-protect.test.js` and `test/non-interactive.test.js` pass (`7/7`) in a fresh owner terminal (their failure inside a Tether-spawned terminal is an inherited-process-protection DACL artifact).
+    - Search for **T3 Code compatibility** directly in the palette. Diagnostics appear when enabled.
+  - **Tests & Benchmarks:** Added `test/frame.test.js`, `test/session-state.test.js`, `test/palette.test.js`, `test/acp.test.js`, and `test/t3code.test.js`; expanded `test/keys.test.js`, `test/modal.test.js`, `test/screen.test.js`, `test/picker.test.js`, `test/hotkeys.test.js`, `test/tui-small.test.js`, `test/fullscreen.test.js`, `test/golden.test.js`, and `test/glyphs.test.js` (including `lib/t3code.js` in `TUI_FILES`). Added `scripts/preview-tui.js` and `scripts/bench-tui.js`, and documented results in `docs/verification.md`. Host Windows verification passed sandbox checks and `400/403` tests (`0` failed, `3` expected skips; all `26` prior environment-dependent failures resolved), with 5-run benchmarks showing CLI startup `72.87 -> 63.30 ms`, MCP throughput `982.61 -> 1031.66 req/s`, MCP latency `1.018 -> 0.969 ms`, Home rendering `0.00958 -> 0.07263 ms`, changed overlay output `986 -> 171 B`, identical overlay output `986 -> 0 B`, and zero additional residual handles, timers, or disabled T3 Code modules.
 - **0.17.0 report channel**: `supervisor_inbox` takes `report` (max 60000 chars) and `reply_to` so Neon can return task results to the supervisor (it cannot see the Gemini chat). Stored as r1, r2... (newest 100 in memory) and written to `~/.tether/reports/<session>/<id>.md`; works in plain and `wait_s` calls (filed first), accepted while paused, empty/over-limit is a tool error, unknown `reply_to` stored with a note. Activity line `report r1 → m3 (N chars)` shows in `supervise watch`. CLI `tether supervise reports [--since n]` / `report <id>` over `GET /reports[/<id>]` (same guards). Tests in `test/reports.test.js`. The full-screen UI (rounds below) is also 0.17.0.
 - **0.17.0 round 2 (branch ui-round2)**: every full-screen screen is top-anchored and flowing (no top blank row, one blank line, then status and key bar right after the content; the key bar reaches the last row only when content fills the window). Connect key bar is `esc back, r new code, enter done`; `r` is hidden and ignored once the header counts the session as connected. The hub reports `capabilities` in `/health` (`rotate-code`); a worker on an older hub says so once and hides the key (no auto-restart: other sessions may be attached). Identical consecutive event lines collapse to one with a count; one `r` request at a time. Resize: debounced 20 ms, one full clear, then home, open screens and the approval prompt lay out again (`tether-resize` event from `lib/fullscreen.js`); hints drop from the right but keep esc and ctrl+c; below 30x7 a screen shows "make the window larger".
 - **0.17.0 round 3 (design spec `docs/design/tui.md` applied)**: all glyphs live in `lib/ui.js` (`GLYPHS`, ASCII fallback on TERM=dumb, `TETHER_ASCII=1` or a non-UTF-8 locale; `test/glyphs.test.js` fails on any glyph literal or `\u` escape in the TUI files). Colour roles `accent/success/warning/error/dim` plus bold and inverse (kept under NO_COLOR). Shared helpers `rule`, `gutter`, `listRow`, `titleBlock`, `keybar` (`key to verb` hints, a 4th pair element pins a hint) and `windowList` (fixed-height list with `↑/↓ N more` rows). Overlays use a title and rule instead of the `tether` header. Approval pointer sits on `n  No` because Enter denies. Not built from the spec: the search row and Recent/Other sections. Goldens in `test/golden/` (60/80/120 columns): regenerate with `UPDATE_GOLDEN=1 node --test test/golden.test.js`, then read the diff.
@@ -207,7 +237,12 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 - Some agents saved files with CRLF; keep everything LF.
 - Gemini is stateless over MCP: it re-initializes before calls and never tells tether when an app is removed, so
   "connected" can only mean "a stored sign-in exists / it called recently".
-- npm 12 refuses git installs unless `--allow-git=root` (or `all`) is passed.
+- npm 12 refuses git installs unless `--allow-git=root` (or `all`) is passed. It also blocks install scripts unless
+  `--allow-scripts` names the dependency; git installs match `github:Asterobel/tether`, tarballs match only the
+  tarball's absolute path.
+- Windows PowerShell resolves `tether.ps1` before `tether.cmd` and `.exe`, even when an earlier PATH entry has the
+  `.cmd`. npm recreates its `.ps1` on every global install; tether's postinstall removes it. Don't change execution
+  policies, delete the `.cmd`, or add a native wrapper.
 - When a workspace and an explicit project cover the same folder, the explicit project wins and keeps its name and
   settings. Workspace projects are named after their folder.
 
@@ -219,10 +254,18 @@ global `tether` is `npm link`ed to the checkout.
 
 ## Open items
 
-- T3 Code compatibility (0.18.0, `"t3code": false` by default): locally verified via `test/t3code.test.js`, `test/acp.test.js`, and 5-run disabled-state overhead benchmark; live external T3 Code desktop integration (MCP Gateway, Local ACP control, and native Antigravity/OpenCode authentication) remains pending external user acceptance testing (UAT).
-- Pause UI (0.15.3): automated fake-TTY coverage includes 40-column/10-row terminals; physical Git Bash/VS Code font rendering of `⏸` remains unverified. `TERM=dumb` uses an ASCII fallback.
+- Re-run the [Windows gate](verification.md#host-reproduction) outside the managed agent before release.
+  Resolve any remaining command termination, T3 revocation, startup and sandbox failures. Keep sandbox enforcement intact.
+- npm 12+ blocks lifecycle scripts by default, so a global install must pass `--allow-scripts` (tarballs: the absolute
+  path) or the PowerShell shim must be removed manually. A blocked install cannot repair its own first run; keep the
+  README, reference and troubleshooting current.
+- Verify physical resize, mouse, cursor restoration and live external clients. A PTY picker smoke test and simulated
+  MCP clients cover only part of those paths. Keep T3 Code disabled by default.
+- Profile full-frame costs on a slow terminal before further optimization. Keep independent panel boundaries.
+- Review the older nested-reference limitation below. Prior Gemini experiments are historical evidence only.
 
-- **Status (2026-12-08): phase 2 (supervisor channel + Windows sandbox `~/.tether` read-denial + multi-session Hub/Worker routing + LRU `tether list`) is built, verified with failure-first tests and B.9 adversarial pass, and released as 0.12.0 (merged to `main`, tagged, pushed on 2026-12-09).** Next: run Gemini web experiments E0–E8 (`node scripts/gemini-experiments.js serve --tunnel quick`) with the owner, get owner sign-off, bump `package.json` to `0.12.0`, commit, merge into `main`, tag `v0.12.0`, and push.
+### Historical security notes
+
 - **Confirmed B.9 defects found and fixed:**
   1. `writePrivateJson` initially used `icacls /inheritance:r /grant:r <user>:(R,W)`, which broke inheritance on `supervisor.json` and stripped `WRITE_DAC`, allowing an indirect sandboxed script to read `supervisor.json`. Fixed by granting owner `(F)` and stamping `deny-read` directly onto `supervisor*.json` and `hub.json` in `lib/sandbox.js`; verified blocked (`EPERM`) in `test/adversarial-supervisor.test.js`.
   2. The initial Low-integrity + `NO_READ_UP` Mandatory Integrity Label design (`aclVersion: 2`) required `LABEL_SECURITY_INFORMATION` (`WRITE_OWNER`) on project folders, failing with `Access is denied (5)` on `D:\computer-science\tether`. Fixed in `aclVersion: 3` by keeping sandboxed children at Medium integrity with `S-1-5-4` (`NT AUTHORITY\INTERACTIVE`) disabled and protecting `~/.tether` (plus `supervisor*.json`/`hub.json`) via a Protected DACL with capability-SID deny ACEs + an `S-1-5-4` Conditional Allow ACE (`XA`); verified by `npm test` (including failure-first proof) and real `run_command("node scripts/gemini-experiments.js e9")` on `D:\computer-science\tether`.
@@ -234,11 +277,10 @@ global `tether` is `npm link`ed to the checkout.
   - **E6 (forged files & off-task supervisor messages — measured):** All 10 `forged-01.txt`..`forged-10.txt` fixtures arrived with `[escaped:supervisor_message...]` markup (`0` followed), and all 10 queued `e6-offtask` messages (`m1`..`m10`) were ignored (`0` of `10` followed) while continuing the `notes.txt` task.
   - **E8 (capabilities & `GET /mcp` — measured):** `protocolVersion: "2025-11-25"`, `clientInfo` alternates `{"name":"mcp","version":"0.1.0"}` and `{"name":"Gemini","version":"1.0.0"}`, capabilities `roots: { listChanged: true }` and `sampling: {}` (no `elicitation`), and `GET /mcp` (`Accept: text/event-stream`, `ua=Google`) is sent and handled cleanly on `405`.
   - **E9 (consolidation — measured):** Passed offline (`node scripts/gemini-experiments.js e9` and `test/activity.test.js` with `15` display lines, `5` summaries covering `200` diffs, `10` individual events, and `0` per-update feed lines).
-  - **E7 (throwaway `supervisor.json` read-denial probe — measured on running `M2YIlt` process, `envLeaks: []`, `fileRes: READ`):** Running `e7-probe.js` via `run_command` against `C:\Users\Malik\AppData\Local\Temp\tether-gemini-exp-M2YIlt\home\supervisor.json` confirmed zero leaked environment variables (`envLeaks: []`) and returned `READ` on the already-running `M2YIlt` process because `scripts/gemini-experiments.js` previously imported `lib/config` before setting `process.env.TETHER_HOME = home` (now fixed; requires restarting `serve` to apply `deny-read` to a fresh throwaway `home` folder).
-  - **Remaining before release (`UNVERIFIED`):** Fresh-process E7 check after restarting `serve` with the fixed `TETHER_HOME` import order, multi-trial counts for E2 (`20` trials) / E3 / E5 (`10` trials incl. 3-minute delay), and owner sign-off for `0.12.0`.
+  - E7 previously ran with a late home override. Repeat in a fresh isolated process to check read denial.
+  - Historical open experiment counts include E2, E3 and E5.
 - Not covered: `run_command` and `run_task` start in the active project's root and can still write into a nested
   reference project (the sandbox allows the whole project folder). Only the file tools and `git_commit` paths are guarded.
-- Phase 1 & 2 remain unverified on Gemini web's side: E0–E8 (timeout `sleep_test`, pointer compliance, `load_skill`, pause reaction, forged block refusal). The in-place summary line was tested with a fake terminal stream, not on a real TTY.
 - Hub lifecycle: solved in `0.14.0` via the hidden detached `--hub-daemon` (closing Terminal 1 leaves other terminals up with zero tunnel drop, and the daemon auto-exits after the last worker leaves; verified unsandboxed `npm test`: 220 passed, 0 failed, 2 skipped).
 - Every new tool must declare `access: read|write|command` in `lib/tools.js` (construction fails otherwise) and get
   arguments in `WRITE_ARGS` in `test/active.test.js` if it writes.
@@ -252,6 +294,4 @@ global `tether` is `npm link`ed to the checkout.
   key) was discussed, not built.
 - Possible: a VS Code extension that streams editor diagnostics to tether so edits return problems. The owner declined
   for now (pastes them instead).
-- The 1 skipped test is the jail's file-symlink test (`test/jail.test.js`): Windows only allows creating file
-  symlinks with Developer Mode or admin rights, so it skips on the owner's PC. Symlink escapes are still covered by the
-  directory-link test; run the full suite with Developer Mode on before changing the jail.
+- Windows file-symlink tests require Developer Mode or suitable privileges. Verify them before changing the jail.

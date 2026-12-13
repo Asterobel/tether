@@ -12,7 +12,7 @@ const listview = require('../lib/listview');
 const ROOT = path.join(__dirname, '..');
 // The terminal UI files. lib/ui.js (the token module) is the one exception; tools.js and supervisor.js produce text
 // for the model, not the terminal, and are out of scope.
-const TUI_FILES = ['tether.js', 'lib/screen.js', 'lib/prompt.js', 'lib/picker.js', 'lib/palette.js', 'lib/t3code.js', 'lib/listview.js', 'lib/activity.js', 'lib/setup.js', 'lib/fullscreen.js', 'lib/modal.js'];
+const TUI_FILES = ['tether.js', 'lib/frame.js', 'lib/notify.js', 'lib/session-state.js', 'lib/screen.js', 'lib/prompt.js', 'lib/picker.js', 'lib/palette.js', 'lib/t3code.js', 'lib/listview.js', 'lib/activity.js', 'lib/setup.js', 'lib/fullscreen.js', 'lib/modal.js'];
 
 // Every token character plus the look-alikes that used to be hard-coded (arrows, bullets, pause/warn emoji, ticks).
 const GLYPH_CHARS = new Set([

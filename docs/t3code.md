@@ -1,6 +1,6 @@
 # T3 Code Integration Guide
 
-> **Status:** T3 Code compatibility is an **optional extension** that is **disabled by default** (`"t3code": false`). All local protocols, security boundaries, revocation paths, and disabled-state overhead checks are verified by automated tests; **live external T3 Code desktop and native provider testing is pending user acceptance testing (UAT).**
+> **Status** — T3 Code compatibility is optional and off by default (`"t3code": false`). Tether loads the integration on demand. Automated tests use local clients. Live T3 Code desktop and native provider testing remains open.
 
 Tether lets you pair **T3 Code** with your local projects, skills, approvals, and Windows sandbox **without installing Gemini CLI** and **without wrapping Google OAuth or relaying prompts into Gemini web**.
 
@@ -45,7 +45,7 @@ Each layer has one clear responsibility:
 +-------------------------------------------------------------------+
 ```
 
-When **T3 Code Compatibility** is disabled (the default), Tether does not load `lib/t3code.js`, `lib/mcp-stdio.js`, or `lib/acp.js` at startup, exposes no T3 Code routes (`404`), hides T3 Code UI entries, and runs no local tool probing.
+When **T3 Code Compatibility** is disabled (the default), Tether does not load `lib/t3code.js`, `lib/mcp-stdio.js`, or `lib/acp.js` at startup, exposes no T3 Code routes (`404`), keeps the compatibility preference searchable and hides setup actions, and runs no local tool probing.
 
 ---
 
@@ -54,23 +54,25 @@ When **T3 Code Compatibility** is disabled (the default), Tether does not load `
 ### Prerequisites
 
 - **Node.js 20+** and **Git**
-- **Tether v0.18.0+**
+- **Tether v0.19.0+**
 - **T3 Code** desktop app
 - **No Gemini CLI installation required**
 
 ### Step 1: Install or update Tether
 
-Install from a downloaded GitHub Release tarball:
+Install from a downloaded GitHub Release tarball (npm 12+: allow the tarball's absolute path; on Windows PowerShell use `npm.cmd`):
 
-```sh
-npm install -g ./tether-0.18.0.tgz
+```powershell
+npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.0.tgz" ./tether-0.19.0.tgz
 ```
 
 Or install directly from the GitHub release tag:
 
-```sh
-npm install -g --allow-git=root github:Asterobel/tether#v0.18.0
+```powershell
+npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether#v0.19.0
 ```
+
+On macOS/Linux, replace `npm.cmd` with `npm`.
 
 Start Tether inside a project folder (first launch runs the guided setup to share your folder):
 
@@ -83,9 +85,9 @@ tether
 
 Inside the running Tether terminal:
 
-1. Press `:` (or `Ctrl+P` / `Ctrl+K`) to open the **Command Palette**.
-2. Select **Settings**.
-3. Press `Space` or `Enter` on **T3 Code Compatibility** to toggle it **on**.
+1. Press `/` (or `Ctrl+P` / `Ctrl+K`) to open the **Command Palette**.
+2. Search for **T3 Code compatibility**.
+3. Press Enter to switch it on. Clear the search with Esc to find the diagnostics action.
 4. Select **T3 Code setup & diagnostics** (or press `h` then `t` from Home) to view copy-ready commands and on-demand local tool detection (`t3`, `agy`, `opencode`, `claude`, `codex`).
 
 CLI equivalent (can be run from any terminal):
@@ -227,19 +229,19 @@ Tether never automates `gemini.google.com`, never extracts cookies, never wraps 
 
 ## Troubleshooting
 
-- **JSON-RPC error `-32001` (`T3 Code compatibility is disabled`):** Toggle **T3 Code Compatibility** on in Tether (`:` → **Settings**) or run `tether t3code enable`.
+- **JSON-RPC error `-32001` (`T3 Code compatibility is disabled`):** Enable compatibility in Tether (`/` → **T3 Code compatibility**) or run `tether t3code enable`.
 - **JSON-RPC error `-32002` (multiple sessions or cross-project refusal):** Start `tether` inside the same project folder T3 Code opened, or pass `--session <id>` in T3 Code's MCP server arguments (check IDs with `tether sessions`).
 - **Write tool missing or refused (`read-only`):**
   - If Tether is not running, `tether mcp-stdio` falls back to read-only mode — start `tether` in your project folder for writable access.
   - If Tether is running on a different project, press `u` in Tether (or run `tether use <name>`) to make the target project active.
-- **Check setup & detected tools:** Open `:` → **Settings** → **T3 Code setup & diagnostics**, or run `tether t3code doctor`.
+- **Check setup & detected tools:** Open `/` → **T3 Code setup & diagnostics**, or run `tether t3code doctor`.
 - **Inspect logs:** Check `~/.tether/audit.log` and `~/.tether/requests.log`.
 
 ---
 
 ## Disabling T3 Code Compatibility Completely
 
-Press `:` (or `Ctrl+P`) → **Settings** → toggle **T3 Code Compatibility** **off**, or run:
+Press `/` (or `Ctrl+P`) → **T3 Code compatibility** → switch **off**, or run:
 
 ```sh
 tether t3code disable
@@ -250,4 +252,4 @@ Disabling immediately:
 2. Syncs the running Hub against `config.json` so `POST /sessions/<id>/mcp` returns `404`.
 3. Aborts all in-flight T3 Code loopback MCP requests and terminates any active `run_command` subprocess trees started by them (withholding output).
 4. Rejects any further `tether mcp-stdio` or `tether acp` calls with `-32001` and closes their sessions.
-5. Hides T3 Code shortcuts from Help and the Command Palette while leaving regular Tether / Gemini web sessions running untouched.
+5. Hides setup actions while keeping the compatibility preference searchable while leaving regular Tether / Gemini web sessions running untouched.
