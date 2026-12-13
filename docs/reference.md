@@ -418,7 +418,8 @@ tether.cmd --version
 
 For a custom prefix add `--prefix "$prefix"` and run the launcher in that directory.
 npm 12 needs local file authorization and uses the absolute archive path to authorize its
-Windows hook. npm 11.6.2 warns about unknown switches. With scripts disabled, use
+Windows hook. npm 11 and older print "Unknown cli config" for those switches; the warning is
+harmless, and the self-updater leaves them out on npm 11 and older. With scripts disabled, use
 `tether.cmd`. Never delete a launcher of unknown ownership. Neither Git nor a remote
 release URL is required for this local procedure.
 
@@ -434,3 +435,15 @@ If interrupted, stop all Tether sessions. Run `tether.cmd doctor` if available. 
 reported recovery directory and your settings. Reinstall a verified archive into the same prefix,
 then check `tether.cmd --version` and `tether.cmd doctor` before restarting. Abrupt termination
 can require manual recovery. A package rollback does not reverse external service changes.
+
+Install from a release archive. Git installs (`github:Asterobel/tether`) of 0.19.0 through 0.20.1 install no files:
+those versions had an install script, and for a git install with one, npm runs a second `npm install` in its
+temporary clone that inherits `-g`, links the global `tether` folder to the clone, and then deletes the clone
+("Cannot find module ...\lib\remove-ps1-shim.js", or an `ENOENT` on `TetherSandbox.cs` at start). Later versions keep
+the install script only in the release archive, so their git installs work; Tether removes `tether.ps1` on its first
+start instead, so the first launch from PowerShell may need `tether.cmd`.
+
+The 0.19.0 and 0.19.1 updaters install from git. 0.19.0's does it on the live copy with no rollback, so a failed
+update leaves no Tether: decline its prompt. 0.19.1's tries the update in a separate folder first and keeps the old
+copy if that fails ("Candidate package validation failed"). Either way, run the archive install above into the same
+prefix to update or repair; npm replaces a broken link.
