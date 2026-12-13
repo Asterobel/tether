@@ -25,6 +25,7 @@ const { createMcp } = require('../lib/mcp');
 const { plain } = require('../lib/ui');
 
 const REPO = path.join(__dirname, '..');
+const PKG_VERSION = require('../package.json').version;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tick = () => sleep(25);
 const tmp = (prefix = 'tether-t3-') => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -178,7 +179,7 @@ test('live Hub + Worker loopback MCP: security guards, public-port 404 isolation
     registry,
     supervisor: null,
   });
-  const mcp = createMcp({ tools, serverInfo: { name: 'tether', title: 'Tether', version: '0.17.0' } });
+  const mcp = createMcp({ tools, serverInfo: { name: 'tether', title: 'Tether', version: PKG_VERSION } });
 
   // Wrap mcp.handle to support one deterministic slow call for in-flight revocation testing
   let releaseSlow = null;
@@ -526,7 +527,7 @@ test('adversarial revocation, end-to-end Hub->Worker->run_command kill, multi-pr
     registry,
     supervisor: null,
   });
-  const mcp = createMcp({ tools, serverInfo: { name: 'tether', title: 'Tether', version: '0.17.0' } });
+  const mcp = createMcp({ tools, serverInfo: { name: 'tether', title: 'Tether', version: PKG_VERSION } });
   const worker = hubLib.createWorkerServer({
     mcp: { handle: (raw, headers, opts) => { workerCalled = true; return mcp.handle(raw, headers, opts); } },
   });

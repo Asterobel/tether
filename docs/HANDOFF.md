@@ -3,7 +3,7 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md) and [reference.md](reference.md).
 
-Last updated: 2026-12-12, at 0.17.0 (unreleased TUI overhaul + optional, disabled-by-default T3 Code compatibility).
+Last updated: 2026-12-12, at 0.18.0 (TUI overhaul + optional, disabled-by-default T3 Code compatibility).
 
 0.15.7 adds a connect submenu opened from help with reliable Esc/Enter navigation in both hub-worker and standalone modes, and restores dim timestamps/durations plus per-event accent colours.
 
@@ -69,7 +69,7 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 
 ## History (by version)
 
-- **0.17.0 round 4 (2026-12-12, TUI overhaul + T3 Code ACP compliance architecture)**:
+- **0.18.0 (2026-12-12, TUI overhaul + optional T3 Code compatibility)**:
   - **Right-click / paste safety on Home:** `lib/keys.js` parses bracketed paste (`\x1b[200~...\x1b[201~`) and SGR/X10 mouse sequences; `lib/prompt.js` enables bracketed paste on TTYs, adds opt-in `setMouse(on)`, and tags contiguous multi-character printable bursts as `pasted: true` (coalesced-chunk safe, preserves single-key repeat). Bare `a`, paste events, and mouse events no longer trigger project addition on Home; **Add folder** is opened intentionally via the Command Palette (`:`, `Ctrl+P`, `Ctrl+K`) or Help (`h` → `a`).
   - **Searchable Command Palette (`lib/palette.js`):** top-anchored modal registered in `lib/modal.js`, supporting multi-token ranked substring + keyword-subsequence filtering, keyboard/mouse wheel/left-click navigation (right-click ignored), Esc clear-then-close, and short-window (`90x8`) overflow safety.
   - **File Browser Overhaul (`lib/picker.js`, `lib/ui.js`):** `xplr`-inspired tabular layout within Tether's 16-colour + `GLYPHS` design grammar: directories and files with MIME types, sort/filter status bar (`o`/`O`), `.` hidden toggle, `d` Windows drive switcher, `g`/`G`/`PgUp`/`PgDn`, `/` search, mouse wheel/click navigation, right-hand `Selection` + `Keys` side panel on wide terminals (`cols >= 100`, `rows >= 14`), and platform-accurate access metadata (`attr`: `writable`/`read-only` DOS bit on Windows; `perms`: 9-char POSIX bits on Linux/macOS — never synthetic POSIX triads on Windows). All 12 changed 60/80/120-column goldens visually inspected and updated.
@@ -218,7 +218,7 @@ global `tether` is `npm link`ed to the checkout.
 
 ## Open items
 
-- T3 Code compatibility (0.17.0 round 4, `"t3code": false` by default): locally verified via `test/t3code.test.js`, `test/acp.test.js`, and 5-run disabled-state overhead benchmark; live external T3 Code desktop integration (MCP Gateway, Local ACP control, and native Antigravity/OpenCode authentication) remains pending external user acceptance testing (UAT).
+- T3 Code compatibility (0.18.0, `"t3code": false` by default): locally verified via `test/t3code.test.js`, `test/acp.test.js`, and 5-run disabled-state overhead benchmark; live external T3 Code desktop integration (MCP Gateway, Local ACP control, and native Antigravity/OpenCode authentication) remains pending external user acceptance testing (UAT).
 - Pause UI (0.15.3): automated fake-TTY coverage includes 40-column/10-row terminals; physical Git Bash/VS Code font rendering of `⏸` remains unverified. `TERM=dumb` uses an ASCII fallback.
 
 - **Status (2026-12-08): phase 2 (supervisor channel + Windows sandbox `~/.tether` read-denial + multi-session Hub/Worker routing + LRU `tether list`) is built, verified with failure-first tests and B.9 adversarial pass, and released as 0.12.0 (merged to `main`, tagged, pushed on 2026-12-09).** Next: run Gemini web experiments E0–E8 (`node scripts/gemini-experiments.js serve --tunnel quick`) with the owner, get owner sign-off, bump `package.json` to `0.12.0`, commit, merge into `main`, tag `v0.12.0`, and push.
