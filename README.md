@@ -32,6 +32,10 @@ npm.cmd install -g --allow-file=root "--allow-scripts=$a" "$a"
 tether.cmd --version
 ```
 
+On 0.19.0, answer **n** if Tether offers to update and install with the commands above. On
+0.19.1, use them if the update says "Candidate package validation failed". They also repair
+an install that an update broke. Use a release archive, not `github:Asterobel/tether`.
+
 Use `npm.cmd` to avoid PowerShell blocking npm's own script. The install hook removes
 Tether's generated PowerShell shim when it can confirm ownership. If scripts are disabled,
 launch with `tether.cmd`. Keep your execution policy unchanged. See the
