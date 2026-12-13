@@ -258,6 +258,10 @@ async function start(argv) {
   if (settings.help) { console.log(require('./lib/cli').HELP); return; }
   if (settings.hubDaemon) { await runHubDaemon(settings); return; }
 
+  // Remove npm's tether.ps1 here too, for installs whose postinstall didn't run (Windows global installs only; quiet
+  // no-op otherwise). PowerShell then uses tether.cmd from the next launch on.
+  if (process.platform === 'win32') require('./lib/remove-ps1-shim').cleanupAtStartup();
+
   // Offer a newer release before starting. Interactive terminals only; quiet when offline or unreachable.
   if (process.stdin.isTTY && settings.updateCheck !== false) {
     const update = await checkForUpdate({ version: VERSION, root: __dirname });
