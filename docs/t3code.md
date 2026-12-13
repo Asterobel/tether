@@ -54,7 +54,7 @@ When **T3 Code Compatibility** is disabled (the default), Tether does not load `
 ### Prerequisites
 
 - **Node.js 20+** and **Git**
-- **Tether v0.19.0+**
+- **Tether v0.19.1+**
 - **T3 Code** desktop app
 - **No Gemini CLI installation required**
 
@@ -63,13 +63,13 @@ When **T3 Code Compatibility** is disabled (the default), Tether does not load `
 Install from a downloaded GitHub Release tarball (npm 12+: allow the tarball's absolute path; on Windows PowerShell use `npm.cmd`):
 
 ```powershell
-npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.0.tgz" ./tether-0.19.0.tgz
+npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.1.tgz" ./tether-0.19.1.tgz
 ```
 
 Or install directly from the GitHub release tag:
 
 ```powershell
-npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether#v0.19.0
+npm.cmd install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:Asterobel/tether#v0.19.1
 ```
 
 On macOS/Linux, replace `npm.cmd` with `npm`.

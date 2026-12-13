@@ -22,7 +22,7 @@ const { startTunnel } = require('./lib/tunnel');
 const { runSetup } = require('./lib/setup');
 const { createTerminalIO } = require('./lib/prompt');
 const { createFullscreen } = require('./lib/fullscreen');
-const { checkForUpdate, installRelease, installCommand } = require('./lib/update');
+const { checkForUpdate, safeInstallRelease, installCommand, validateInstallDir } = require('./lib/update');
 const cmdRules = require('./lib/commands');
 const { ACTIONS, MODES, VALUES, resolvePolicy, describe, commandPolicyLabel } = require('./lib/policy');
 const { defaultSandbox } = require('./lib/sandbox');
@@ -783,12 +783,22 @@ async function start(argv) {
       const answer = (await io.ask(`Tether (${update.latest}) is available (you have ${update.current}). Update now? [Y/n] `)).trim().toLowerCase();
       io.close();
       if (answer !== 'n' && answer !== 'no') {
-        if (installRelease(update.latest)) {
+        const res = safeInstallRelease(update.latest, { currentRoot: __dirname, currentVersion: VERSION });
+        if (res.ok && validateInstallDir(__dirname, update.latest).ok) {
           console.log(c.green(`Updated to ${update.latest}. Starting it${GLYPHS.ellipsis}\n`));
           const r = require('child_process').spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
           process.exit(r.status === null ? 1 : r.status);
         }
-        console.log(c.yellow('The update did not finish; starting the current version.'));
+        if (res.restored) {
+          console.log(c.yellow(`Update to ${update.latest} did not finish (${res.reason}). Restored ${VERSION}; starting the current version.`));
+        } else if (res.installedIntact && validateInstallDir(__dirname, VERSION).ok) {
+          console.log(c.yellow(`Update to ${update.latest} did not finish (${res.reason}). Starting the current version.`));
+        } else {
+          console.error(c.red(`Update to ${update.latest} failed and the local installation is incomplete (${res.reason}).`));
+          if (res.backupDir) console.error(c.dim(`Backup preserved at: ${res.backupDir}`));
+          console.error(c.dim(`Recover by running: ${res.recoveryCommand || installCommand(update.latest)}`));
+          process.exit(1);
+        }
       }
     }
   }
@@ -1250,12 +1260,18 @@ async function start(argv) {
     try {
       closeInput();
       console.log(c.dim(`\n  Installing Tether (${target})${GLYPHS.ellipsis}`));
-      if (installRelease(target)) {
+      const res = safeInstallRelease(target, { currentRoot: __dirname, currentVersion: VERSION });
+      if (res.ok) {
         console.log(c.green(`Updated to ${target}. Restart tether to use the new version.`));
         process.exit(0);
       }
       lock.restore();
-      console.error(c.red(`Update to v${target} did not finish. Restart tether or run: ${installCommand(target)}`));
+      const statusMsg = res.restored
+        ? `Restored v${VERSION}.`
+        : (res.installedIntact ? `Existing v${VERSION} installation is intact.` : 'Installation is incomplete.');
+      console.error(c.red(`Update to v${target} did not finish (${res.reason}). ${statusMsg}`));
+      if (res.backupDir) console.error(c.dim(`Backup preserved at: ${res.backupDir}`));
+      console.error(c.dim(`Restart tether or run: ${res.recoveryCommand || installCommand(target)}`));
       process.exit(1);
     } catch (e) {
       lock.restore();

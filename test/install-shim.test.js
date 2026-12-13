@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { removePowerShellShim, cleanup } = require('../scripts/remove-ps1-shim');
+const { removePowerShellShim, cleanup } = require('../lib/remove-ps1-shim');
 
 const SHIM = `#!/usr/bin/env pwsh
 $basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent
@@ -111,18 +111,23 @@ test('cleanup repairs an npm-linked install', (t) => {
 });
 
 test('manual repair derives the global prefix from the installed script', { skip: process.platform !== 'win32' }, (t) => {
-  // Simulate <prefix>/node_modules/tether/scripts/remove-ps1-shim.js after an install whose lifecycle scripts were
+  // Simulate <prefix>/node_modules/tether/lib/remove-ps1-shim.js after an install whose lifecycle scripts were
   // disabled: no npm_config_prefix, just the installed layout.
   const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'tether-shim-manual-'));
-  const scripts = path.join(prefix, 'node_modules', 'tether', 'scripts');
-  fs.mkdirSync(scripts, { recursive: true });
-  fs.copyFileSync(path.resolve(__dirname, '..', 'scripts', 'remove-ps1-shim.js'), path.join(scripts, 'remove-ps1-shim.js'));
+  const libDir = path.join(prefix, 'node_modules', 'tether', 'lib');
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.copyFileSync(path.resolve(__dirname, '..', 'lib', 'remove-ps1-shim.js'), path.join(libDir, 'remove-ps1-shim.js'));
   fs.writeFileSync(path.join(prefix, 'tether.ps1'), SHIM);
   t.after(() => fs.rmSync(prefix, { recursive: true, force: true }));
 
   const env = { ...process.env };
   delete env.npm_config_prefix;
-  const r = spawnSync(process.execPath, [path.join(scripts, 'remove-ps1-shim.js')], { env, encoding: 'utf8' });
-  assert.strictEqual(r.status, 0, r.stderr);
+  const r = spawnSync(process.execPath, [path.join(libDir, 'remove-ps1-shim.js')], { env, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr || (r.error && r.error.message) || 'spawn failed');
   assert.strictEqual(fs.existsSync(path.join(prefix, 'tether.ps1')), false);
+});
+
+test('failed optional shim cleanup never throws or breaks an installation', () => {
+  assert.strictEqual(cleanup({ prefix: '\0invalid', packageDir: '\0invalid', platform: 'win32' }), false);
+  assert.strictEqual(removePowerShellShim({ prefix: '\0invalid', platform: 'win32' }), false);
 });

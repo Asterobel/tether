@@ -38,7 +38,7 @@ npm install -g --allow-git=root --allow-scripts=github:Asterobel/tether github:A
 
 `--allow-scripts` is for npm 12 and later, which block install scripts by default (npm 11 and earlier accept it with a warning). Tether's only install script removes npm's PowerShell launcher shim on Windows, so `tether` works in Windows PowerShell under a restricted execution policy; it has no other effect.
 
-To install a specific release, append its tag (`github:Asterobel/tether#v0.19.0`) or allow the downloaded tarball's absolute path (`npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.0.tgz" ./tether-0.19.0.tgz`). If install scripts were disabled, remove the shim once in Windows PowerShell: `node "$(npm.cmd root -g)/tether/scripts/remove-ps1-shim.js"`. Until then, `tether.cmd` works.
+To install a specific release, append its tag (`github:Asterobel/tether#v0.19.1`) or allow the downloaded tarball's absolute path (`npm.cmd install -g --allow-scripts="C:\Downloads\tether-0.19.1.tgz" ./tether-0.19.1.tgz`). If install scripts were disabled, remove the shim once in Windows PowerShell: `node "$(npm.cmd root -g)/tether/lib/remove-ps1-shim.js"`. Until then, `tether.cmd` works.
 
 By default, an installed copy checks for newer release tags at startup and offers to update (set `TETHER_NO_UPDATE_CHECK=1` or `"updateCheck": false` to skip).
 

@@ -3,13 +3,9 @@
 Where tether stands, how it got here, and what is still open. Read this before changing anything. Standing rules for
 agents are in [AGENTS.md](AGENTS.md); user-facing docs are the [README](../README.md), [reference.md](reference.md), and [t3code.md](t3code.md).
 
-Last updated 2026-12-13. Version 0.19.0 (unified TUI, session lifecycle, T3 Code compatibility, and Windows PowerShell launcher fix).
+Last updated 2026-12-13. Version 0.19.1 (installation packaging & staged self-update reliability hotfix).
 
-[M] The Windows host suite passed 409 of 412 tests with 0 failures and 3 expected skips (2026-12-13, after the
-PowerShell shim change). See [verification](verification.md) for host commands, shim evidence, and all five
-alternating benchmark pairs. [M] All 136 responsive preview matrix cases and 30 goldens passed.
-[Design and actual previews](design/tui.md) cover the shared terminal layout; release notes are in
-[v0.19.0.md](releases/v0.19.0.md).
+[M] In-process unit & regression tests for `test/update.test.js` (9/9) and `test/install-shim.test.js` (7/8 in sandbox; 1 spawn-blocked) plus TUI/security suites passed. Host-terminal full `npm test` and Node 24/npm 11 + Node 26/npm 12 git-install verification are required before publishing `v0.19.1`. Release notes: [v0.19.1.md](releases/v0.19.1.md).
 
 ## What tether is
 
@@ -58,11 +54,11 @@ the plan is to make it public later (nothing in the update or install path assum
 | `lib/detect.js` | Task detection (npm, Maven, Gradle, Cargo, Go, .NET, pytest, Make) |
 | `lib/setup.js`, `lib/prompt.js` | Guided setup and the raw-mode terminal menus |
 | `lib/tunnel.js` | Starting and watching tunnels |
-| `lib/update.js` | Update check at start (newest `vX.Y.Z` tag via `git ls-remote`) and self-update |
-| `scripts/remove-ps1-shim.js` | Windows `postinstall`: remove npm's verified `tether.ps1` shim after linking so PowerShell uses `tether.cmd` |
+| `lib/update.js` | Update check at start (newest `vX.Y.Z` tag via `git ls-remote`) and staged/validated self-update with backup & rollback |
+| `lib/remove-ps1-shim.js` | Windows `postinstall`: remove npm's verified `tether.ps1` shim after linking so PowerShell uses `tether.cmd` |
 | `lib/migrate.js` | One-time move of `~/.neon-bridge` to `~/.tether` (CLI only) |
 | `lib/cimd.js` | Client ID metadata document fetching |
-| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.19.0.md`) |
+| `docs/t3code.md`, `docs/releases/` | Dedicated T3 Code integration guide and reusable GitHub release notes (e.g. `docs/releases/v0.19.1.md`) |
 | `test/*.test.js` | `node:test`; every file starts with `require('./_env')` (throwaway `TETHER_HOME`) |
 
 State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOME` still works): `config.json`,
@@ -71,6 +67,11 @@ State lives in `~/.tether` (override with `TETHER_HOME`; legacy `NEON_BRIDGE_HOM
 `no-git-hooks/`.
 
 ## History (by version)
+
+### 0.19.1 (2026-12-13, installation packaging & self-update reliability hotfix)
+
+- Moved `scripts/remove-ps1-shim.js` to `lib/remove-ps1-shim.js` (inside `"lib/"` in `package.json` `"files"`) so `github:` installs pack the postinstall script reliably across npm 11 and npm 12; hardened `cleanup()`/`main()` so optional shim cleanup never fails an installation and resolves junctions cleanly.
+- Replaced direct in-place `installRelease()` with `safeInstallRelease()` in `lib/update.js` and `tether.js`: stages and validates candidate packages (version, required runtime files including `lib/sandbox/TetherSandbox.cs`, and `postinstall` target) in an isolated `--prefix` before modifying the live install, backs up the existing install + `recovery.json` outside the target directory, validates post-install files, and rolls back automatically on failure or interruption.
 
 ### 0.19.0 (2026-12-13, unified TUI, session lifecycle & Windows PowerShell launcher fix)
 
