@@ -29,6 +29,11 @@ Read [HANDOFF.md](HANDOFF.md) first: it has the current state, the owner's decis
 - Subagents don't commit, push or tag; the coordinating session reviews the diff, reruns the checks, then commits.
 - Release steps are in HANDOFF.md (bump version, tag `vX.Y.Z`, push tags).
 
+## Google's terms
+
+- Never send prompt injection or adversarial prompts to live Gemini, even to test tether's defences. Test those
+  offline (`test/supervisor.test.js`). Experiments against Gemini stay benign and low-volume.
+
 ## Privacy
 
 - No personal details, email addresses, IPs, hostnames of the owner's machines or servers, or tokens in code, docs,
