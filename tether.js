@@ -820,6 +820,7 @@ async function start(argv) {
     const curMode = live.mode || settings.mode || 'ask';
     const curSandbox = live.sandbox !== undefined ? live.sandbox : settings.sandbox;
     const curSkillsOn = (live.skillsOn !== undefined ? live.skillsOn : settings.skillsOn) !== false;
+    const curSkillsCount = (Array.isArray(live.skills) ? live.skills : (Array.isArray(settings.skills) ? settings.skills : [])).length;
     const curActivity = live.activity !== undefined ? live.activity !== false : settings.activity !== false;
     const curAutoTasks = live.autoTasks !== undefined ? live.autoTasks !== false : settings.autoTasks !== false;
     const curUpdateCheck = live.updateCheck !== undefined ? live.updateCheck !== false : settings.updateCheck !== false;
@@ -893,6 +894,11 @@ async function start(argv) {
           const next = !curSkillsOn;
           return saveSetting('skillsOn', next, `Skills turned ${next ? 'on' : 'off'}`);
         },
+      },
+      {
+        id: 'skills-choose', kind: 'action', label: 'Choose Skills', category: 'Skills', shortcut: '',
+        description: `Select or deselect the skills Gemini may load, or select all at once. ${curSkillsCount} selected.`,
+        keywords: ['skills', 'select', 'deselect', 'enable', 'disable', 'all'],
       },
       {
         id: 'setting-autotasks', kind: 'setting', label: 'Auto-Detect Tasks', category: 'Settings',
@@ -1087,6 +1093,17 @@ async function start(argv) {
     }
     if (picked.id === 'pause') return onAction({ action: 'pause', reason: '' });
     if (picked.id === 'resume') return onAction({ action: 'resume' });
+    if (picked.id === 'skills-choose') {
+      let none = false;
+      await withOverlay('skills', async () => {
+        if (!require('./lib/setup').availableSkills(readConfigFile(settings.configFile)).length) { none = true; return; }
+        await chooseSkills({ configFile: settings.configFile, io });
+        syncRuntimeFromConfig('config');
+      });
+      return showPalette(state, none
+        ? { text: 'No skills found. A skill is a folder with a SKILL.md (see tether skills).', kind: 'warn' }
+        : { text: 'Skills updated', kind: 'ok' });
+    }
     if (picked.id === 'install-update') return runGuidedUpdate();
     if (picked.id === 'check-updates') return runManualUpdateCheck();
     if (picked.id === 'help') return showHelp();
