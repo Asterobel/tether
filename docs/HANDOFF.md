@@ -22,7 +22,8 @@ for measurements and [release notes](releases/v0.21.0.md) for user changes.
 
 ## History
 
-- Added a skills master switch: `skillsOn` config key, `tether skills on|off`, K on Home and a Settings row.
+- Added a skills master switch: `skillsOn` config key, `tether skills on|off`, K on Home and a Settings row,
+  plus Settings > Choose Skills to select or deselect skills after setup.
   Off sends no skill text and drops `load_skill` from the tool list; the selection is kept.
 - Merged upstream through `40c2bbd`. Updater and launcher tests passed 28/28.
   Reject linked stages, including dangling junctions. Only retry absent folders.
