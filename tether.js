@@ -14,7 +14,7 @@ const movedSettings = require('./lib/migrate').migrateStateDir();
 // tether: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
 // tunnel. Run `tether help`.
 const fs = require('fs');
-const { rmSync } = require('./lib/rm');
+const { rmSync } = require('./lib/winfs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');

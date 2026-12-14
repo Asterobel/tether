@@ -1,18 +1,18 @@
 'use strict';
 require('./_env');
-// lib/rm.js: since Node 23.3 fs.rmSync on Windows silently keeps paths with a non-ASCII character (nodejs/node#56049).
+// lib/winfs.js: on Windows, recent Node versions' fs.rmSync silently keeps, and fs.cpSync crashes on, a non-ASCII path.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { rmSync } = require('../lib/rm');
+const { rmSync, cpSync } = require('../lib/winfs');
 const { removePowerShellShim } = require('../lib/remove-ps1-shim');
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
 
 for (const label of ['ascii', 'non-ascii ü 速']) {
-  test(`rm: removes files and trees under a ${label} path`, () => {
+  test(`winfs: rmSync removes files and trees under a ${label} path`, () => {
     const base = tmp(label === 'ascii' ? 'tether-rm-' : 'tether-rm-ü-');
     try {
       const file = path.join(base, 'lock é.json');
@@ -37,7 +37,7 @@ for (const label of ['ascii', 'non-ascii ü 速']) {
   });
 }
 
-test('rm: the non-ASCII path is taken on Windows only; elsewhere fs.rmSync is used as-is', () => {
+test('winfs: rmSync the non-ASCII path is taken on Windows only; elsewhere fs.rmSync is used as-is', () => {
   const base = tmp('tether-rm-ü-');
   try {
     const file = path.join(base, 'f');
@@ -48,7 +48,7 @@ test('rm: the non-ASCII path is taken on Windows only; elsewhere fs.rmSync is us
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
-test('rm: removing a link to a directory never touches its target', () => {
+test('winfs: rmSync removing a link to a directory never touches its target', () => {
   const base = tmp('tether-rm-ü-');
   try {
     const target = path.join(base, 'target');
@@ -70,4 +70,35 @@ test('remove-ps1-shim: removes the PowerShell shim under a non-ASCII prefix', { 
     assert.strictEqual(removePowerShellShim({ prefix, platform: 'win32' }), true);
     assert.strictEqual(fs.existsSync(shim), false);
   } finally { rmSync(prefix, { recursive: true, force: true }); }
+});
+
+for (const label of ['ascii', 'non-ascii \u00fc']) {
+  test(`winfs: cpSync copies a package tree under a ${label} path`, () => {
+    const base = tmp(label === 'ascii' ? 'tether-cp-' : 'tether-cp-\u00fc-');
+    try {
+      const src = path.join(base, 'tether');
+      fs.mkdirSync(path.join(src, 'lib', 'sandbox'), { recursive: true });
+      fs.writeFileSync(path.join(src, 'package.json'), '{"version":"1.0.0"}');
+      fs.writeFileSync(path.join(src, 'lib', 'sandbox', 'X.cs'), 'cs \u00e9');
+      const dest = path.join(base, 'backup \u00e9', 'tether');
+      fs.mkdirSync(path.dirname(dest));
+      cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
+      assert.strictEqual(fs.readFileSync(path.join(dest, 'package.json'), 'utf8'), '{"version":"1.0.0"}');
+      assert.strictEqual(fs.readFileSync(path.join(dest, 'lib', 'sandbox', 'X.cs'), 'utf8'), 'cs \u00e9');
+      assert.throws(() => cpSync(src, path.join(base, 'no-recursive'), {}), { code: 'ERR_FS_EISDIR' });
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+}
+
+// Windows can't recreate a directory link without extra rights; native fs.cpSync fails there too (EINVAL on a junction).
+test('winfs: cpSync keeps links verbatim instead of copying their targets', { skip: process.platform === 'win32' }, () => {
+  const base = tmp('tether-cp-\u00fc-');
+  try {
+    const src = path.join(base, 'src');
+    fs.mkdirSync(path.join(base, 'outside'));
+    fs.mkdirSync(src);
+    fs.symlinkSync(path.join(base, 'outside'), path.join(src, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    cpSync(src, path.join(base, 'dest'), { recursive: true, verbatimSymlinks: true }, 'win32');
+    assert.strictEqual(fs.lstatSync(path.join(base, 'dest', 'link')).isSymbolicLink(), true);
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });
