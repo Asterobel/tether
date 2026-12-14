@@ -24,6 +24,7 @@ const {
 } = require('./lib/config');
 const { createServer, VERSION, defaultAppName } = require('./lib/server');
 const { createRegistry, createWorkspace } = require('./lib/workspace');
+const skillsLib = require('./lib/skills');
 const { createMcp } = require('./lib/mcp');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
@@ -1111,6 +1112,17 @@ async function start(argv) {
       if (await showConnect()) break;
     }
   };
+  const toggleSkills = () => {
+    try {
+      const live = readConfigFile(settings.configFile);
+      const r = skillsLib.setSwitch(settings.configFile, live.skillsOn === false);
+      settings.skillsOn = r.on;
+      registry.refresh();
+      refreshHome();
+      const text = r.on ? `Skills on (${r.count})` : `Skills off ${GLYPHS.sep} saves tokens. Press K to turn them back on.`;
+      if (io) notify(text, { kind: 'ok' }); else note(c.green(GLYPHS.ok), text);
+    } catch (e) { if (io) notify(e.message, { kind: 'error' }); else note(c.yellow(GLYPHS.err), e.message); }
+  };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
     if (action === 'dismiss') { if (notifier) notifier.dismiss(); return; }
@@ -1118,6 +1130,7 @@ async function start(argv) {
     if (action === 'palette') return showPalette();
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
+    if (action === 'skills') return toggleSkills();
     if (action === 'pause') {
       const st = supervisor.ownerPause(reason || '');
       if (sessionState) sessionState.setPause(st);
