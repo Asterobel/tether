@@ -66,6 +66,13 @@ range as inconclusive. RSS includes the Node runtime. Idle samples cover the ben
 
 ## Verification gates
 
+### v0.22.0 (2026-12-13)
+
+- Plain and ANSI preview matrices (`node scripts/preview-tui.js --matrix --all --verify` and `--color --verify`): passed `729/729` each (`81` screens x `9` sizes, `0` geometry issues).
+- In-sandbox test suite (`npm test` via Tether task runner): `523` total tests, `517` passed, `3` expected skips, `3` nested-sandbox failures (`test/non-interactive.test.js` x2, `test/process-protect.test.js` x1) caused by running inside an already-restricted Windows sandbox token; standalone host `npm test` outside the sandbox should be used for final confirmation of those 3 tests.
+
+### v0.21.1 (2026-12-13)
+
 - Standalone Windows full suite (`67.74s` via Git Bash): `517` total tests, `514` passed, `0` failed, `3` expected platform skips (including Setup integration `Tab -> Enter` review transition and sharing-review regression).
 - Sandbox check (`node tether.js sandbox check` with isolated `TETHER_HOME`): passed (`launcher built`, denied sandbox read on secret state, granted write in granted folder, refused write/read outside granted scope with `EPERM`, passed exit code `5`).
 - Plain and ANSI preview matrices (`scripts/preview-tui.js --matrix --all --verify` and `--color --verify`): passed `729/729` each (`81` screens x `9` sizes, `0` geometry issues).

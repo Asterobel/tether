@@ -1,27 +1,16 @@
 # Tether handoff
 
-2026-12-13 · 0.21.1 in progress · Published baseline: **v0.21.0** (`ca5fce4`)
+2026-12-13 · 0.22.0 ready for publication · Published baseline: **v0.21.1** (`50ab122`)
 
 Start with [agent rules](AGENTS.md). The [reference](reference.md) covers the CLI,
 security boundaries and Windows recovery. See [verification](verification.md)
-for measurements and [release notes](releases/v0.21.1.md) for user changes.
+for measurements and [release notes](releases/v0.22.0.md) for user changes.
 
-## Current status (v0.21.1)
+## Current status (v0.22.0)
 
-- **Published baseline:** `v0.21.0` was published at `ca5fce4` with 507 passing tests,
-  zero failures, 3 expected skips, and verified GitHub Release asset checksums.
-  Do not modify or republish `v0.21.0`.
-- **Completed in working tree:** Focused `v0.21.1` implementation across `lib/fonts.js`,
-  `lib/font-workflow.js`, `lib/file-icons.js`, `lib/config.js`, `lib/palette.js`,
-  `lib/setup-draft.js`, `lib/update.js`, and `tether.js`, plus `.gitignore` (`0.21.1`
-  version bump, `docs/releases/v0.21.1.md`, `docs/verification.md`, and regression/preview updates).
-  The abandoned `.test-icons-88f4ef4e-5a1f-4457-b042-21fdd82d7311/` folder (containing
-  reparse points such as `tether-skills-GJB5zB\alpha\out`) is removed on the host by the
-  reparse-safe cleanup step in the PowerShell release script before running `npm test`.
-
-- **Published release:** `v0.21.1` was published at commit `50ab122badfa5e8b54384666f01177b4f3b582d6` (`https://github.com/Asterobel/tether/releases/tag/v0.21.1`) with verified `tether-0.21.1.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), `tether.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), and `SHA256SUMS.txt` (`ecb32da838c504126ba53c5db1968cef15babe775ec0ad830b9f62c3b502da42`). `v0.21.0` (`ca5fce4`) and earlier releases remain preserved.
-- **Post-publication bookkeeping:** The benchmark (`%TEMP%\tether-bench-0.21.1.json`) reported `"dirty": true` because uncommitted edits (`lib/prompt.js` for expanded detail suppression during selection/confirmation plus `docs/HANDOFF.md` and `docs/verification.md`) existed in the working tree when the benchmark ran. Those edits were not part of published commit `50ab122badfa5e8b54384666f01177b4f3b582d6` or the `v0.21.1` release archive; keeping `v0.21.1` untouched preserves exact archive/tag integrity.
-- **Residual host note:** `C:\Users\Malik\AppData\Local\Temp\tether-rel-0.21.1-905d8b766c214309a0358682a13ecc2b` (outside repo cleanup guard) and `.test-icons-88f4ef4e-5a1f-4457-b042-21fdd82d7311\tether-sup-NhFEHj\supervisor.json` (`UnauthorizedAccessException` during cleanup) were left over after publication and do not affect the published release.
+- **Published baseline:** `v0.21.1` was published at `50ab122` (`tether-0.21.1.tgz` / `tether.tgz` SHA-256 `722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`). Earlier releases (`v0.21.0`, `v0.21.1`) remain preserved.
+- **Prepared for v0.22.0:** Bumped `package.json` to `0.22.0`, added `docs/releases/v0.22.0.md`, and verified both plain and ANSI TUI preview matrices (`729/729` each) plus the test suite (`517/523` passed in-sandbox; the 3 failures are nested Windows sandbox tests in `test/non-interactive.test.js` and `test/process-protect.test.js` that require running outside a restricted sandbox token).
+- **Pending owner host step:** Run standalone `npm test` outside the Tether sandbox to confirm the 3 nested-sandbox tests pass on the host, then publish the GitHub Release for `v0.22.0` with `gh release create` using the verified release artifacts.
 
 ## Open items
 
