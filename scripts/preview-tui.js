@@ -79,6 +79,8 @@ function buildFixtures() {
     setting('setting-mode', 'Approval Mode', 'Ask confirms commits, pushes, merges, tasks, and commands; auto approves inside the sandbox.', 'auto', 'ask'),
     setting('setting-sandbox', 'Windows Sandbox', 'Run commands inside the Windows capability-SID sandbox (writes restricted to active project).', 'on', 'auto (on)'),
     setting('setting-activity', 'Activity Feed', 'Stream real-time tool calls and summaries in the Activity panel.'),
+    setting('setting-skills', 'Skills for Gemini', 'Off hides all skills from Gemini and saves tokens. Your selection is kept. Hotkey: K.'),
+    action('skills-choose', 'Choose Skills', 'Skills', '', 'Select or deselect the skills Gemini may load, or select all at once. 2 selected.'),
     setting('setting-autotasks', 'Auto-Detect Tasks', 'Detect tasks in the active project.'),
     setting('setting-updatecheck', 'Automatic Update Checks', 'Check published releases on startup.'),
     setting('setting-icons', 'Icon Style', 'Automatic uses Nerd Font icons when supported, else Standard. Installing Symbols Only preserves your terminal font.', 'Automatic', 'Automatic'),
