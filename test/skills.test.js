@@ -204,3 +204,27 @@ test('a skill over the size limit is not loaded', async () => {
   assert.deepStrictEqual(skillsLib.discover([src]), [], 'oversized SKILL.md is not even discovered');
   assert.throws(() => sk.load({ name: 'big' }), /not found|not enabled/);
 });
+
+test('master switch off: no instructions, no load_skill in the tool list, a call is refused, the selection is kept; on restores', async () => {
+  const { ws, file, registry } = setup(['alpha']);
+  assert.ok(ws.skills.isOn());
+  assert.match(ws.extraInstructions(), /alpha/);
+  assert.ok(ws.list().some((t) => t.name === 'load_skill'), 'listed while on');
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const write = (c) => { fs.writeFileSync(file, JSON.stringify(c)); registry.refresh(); }; // the file watcher does this in a running tether
+  write({ ...cfg, skillsOn: false });
+  assert.ok(!ws.skills.isOn());
+  assert.strictEqual(ws.extraInstructions().includes('skill'), false, 'nothing about skills is sent');
+  assert.ok(!ws.list().some((t) => t.name === 'load_skill'), 'schema is not paid for while off');
+  for (const args of [{}, { name: 'alpha' }, { name: 'alpha', file: 'ref/notes.md' }]) {
+    const r = await ws.call('load_skill', args);
+    assert.ok(r.isError, 'refused, not unknown');
+    assert.notStrictEqual(r.unknown, true);
+    assert.strictEqual(r.text, 'Skills are switched off by the owner right now. Continue without them.');
+  }
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).skills, ['alpha'], 'selection untouched');
+  write({ ...cfg, skillsOn: true });
+  assert.match(ws.extraInstructions(), /alpha/);
+  assert.ok(ws.list().some((t) => t.name === 'load_skill'));
+  assert.match((await ws.call('load_skill', { name: 'alpha' })).text, /ALPHA BODY/);
+});
