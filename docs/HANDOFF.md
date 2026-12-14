@@ -19,9 +19,12 @@ for measurements and [release notes](releases/v0.21.1.md) for user changes.
   reparse points such as `tether-skills-GJB5zB\alpha\out`) is removed on the host by the
   reparse-safe cleanup step in the PowerShell release script before running `npm test`.
 
+- **Published release:** `v0.21.1` was published at commit `50ab122badfa5e8b54384666f01177b4f3b582d6` (`https://github.com/Asterobel/tether/releases/tag/v0.21.1`) with verified `tether-0.21.1.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), `tether.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), and `SHA256SUMS.txt` (`ecb32da838c504126ba53c5db1968cef15babe775ec0ad830b9f62c3b502da42`). `v0.21.0` (`ca5fce4`) and earlier releases remain preserved.
+- **Post-publication bookkeeping:** The benchmark (`%TEMP%\tether-bench-0.21.1.json`) reported `"dirty": true` because uncommitted edits (`lib/prompt.js` for expanded detail suppression during selection/confirmation plus `docs/HANDOFF.md` and `docs/verification.md`) existed in the working tree when the benchmark ran. Those edits were not part of published commit `50ab122badfa5e8b54384666f01177b4f3b582d6` or the `v0.21.1` release archive; keeping `v0.21.1` untouched preserves exact archive/tag integrity.
+- **Residual host note:** `C:\Users\Malik\AppData\Local\Temp\tether-rel-0.21.1-905d8b766c214309a0358682a13ecc2b` (outside repo cleanup guard) and `.test-icons-88f4ef4e-5a1f-4457-b042-21fdd82d7311\tether-sup-NhFEHj\supervisor.json` (`UnauthorizedAccessException` during cleanup) were left over after publication and do not affect the published release.
+
 ## Open items
 
-- Standalone Git Bash test run succeeded (`517` total, `514` passed, `0` failed, `3` skipped in `67.74s`). Run the consolidated Windows PowerShell 5.1 release script on the host to complete `sandbox check`, `bench-tui.js --compare ca5fce4`, `pack-release.js` + `verify-release.js`, commit, tag `v0.21.1`, push to `origin/main`, and upload/verify `tether-0.21.1.tgz`, `tether.tgz`, and `SHA256SUMS.txt`.
 - Real physical terminal glyph rendering in VS Code / Windows Terminal after restart must be visually confirmed by the owner on the host desktop (virtual terminal output proves codepoint emission and layout geometry, not host font glyph rendering).
 
 ## History
