@@ -885,7 +885,7 @@ async function start(argv) {
         },
       },
       {
-        id: 'setting-skills', kind: 'setting', label: 'Skills for Gemini', category: 'Settings',
+        id: 'setting-skills', kind: 'setting', label: 'Skills for Gemini', category: 'Skills',
         value: curSkillsOn ? 'on' : 'off', valueTone: curSkillsOn ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
         description: 'Off hides all skills from Gemini and saves tokens. Your selection is kept. Hotkey: K.',
         keywords: ['settings', 'preferences', 'skills', 'tokens', 'switch'],
