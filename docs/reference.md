@@ -20,7 +20,7 @@ tether sessions                show open tether terminals and their same-domain 
 tether use <name>              make a project the active one; every other project is read-only
 tether supervise <watch|send|answer|pause|resume|status|reports|report> [--session <id>]
                                watch closed events, send notes, answer questions, pause/resume, or read Gemini's reports over loopback
-tether skills [list|select|enable <name|--all>|disable <name|--all>]   choose skills Gemini may load
+tether skills [list|select|enable <name|--all>|disable <name|--all>|on|off]   choose skills Gemini may load
 tether mode ask|auto           approval mode
 tether sandbox check|remove    test the Windows sandbox; undo its access changes [--project x]
 tether approvals               show approvals; or: approvals <action> ask|auto|deny [--project x]
@@ -120,6 +120,10 @@ A workspace shares immediate subfolders, including future additions. A project
 shares just its configured folder. Check `tether list` after changing either.
 Use `tether use my-game` to activate a project. Explicit read-only settings
 continue to apply. Skills are opt-in through `tether skills select`.
+A master switch, `skillsOn` (default true), hides all skills from Gemini without changing the selection and
+saves tokens: `tether skills off` / `tether skills on`, the K key on Home, or Settings > Skills for Gemini.
+A running tether applies it at once. To pick skills while tether runs, open Settings > Choose Skills
+(Space toggles one, A selects or deselects all, Enter saves).
 
 ## Supervision and multi-session routing
 

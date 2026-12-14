@@ -3,6 +3,7 @@ Shortcuts
   /            Settings
   U            Projects
   P / R        Pause / Resume
+  K            Skills On / Off
   A            Add Folders
   C            Connect an App
   H            Help

@@ -24,6 +24,7 @@ const {
 } = require('./lib/config');
 const { createServer, VERSION, defaultAppName } = require('./lib/server');
 const { createRegistry, createWorkspace } = require('./lib/workspace');
+const skillsLib = require('./lib/skills');
 const { createMcp } = require('./lib/mcp');
 const { newApprovalCode } = require('./lib/oauth');
 const { startTunnel } = require('./lib/tunnel');
@@ -545,6 +546,7 @@ async function start(argv) {
       connections: knownConns,
       tunnel: settings.tunnel,
       skillsCount: enabledSkills,
+      skillsOn: (live.skillsOn !== undefined ? live.skillsOn : settings.skillsOn) !== false,
       updateAvailable: availableUpdate ? availableUpdate.latest : '',
       url: cn.url, code: cn.code, lastActive, activityEnabled: live.activity !== false,
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive, cols: cols(),
@@ -819,6 +821,8 @@ async function start(argv) {
     const sb = defaultSandbox();
     const curMode = live.mode || settings.mode || 'ask';
     const curSandbox = live.sandbox !== undefined ? live.sandbox : settings.sandbox;
+    const curSkillsOn = (live.skillsOn !== undefined ? live.skillsOn : settings.skillsOn) !== false;
+    const curSkillsCount = (Array.isArray(live.skills) ? live.skills : (Array.isArray(settings.skills) ? settings.skills : [])).length;
     const curActivity = live.activity !== undefined ? live.activity !== false : settings.activity !== false;
     const curAutoTasks = live.autoTasks !== undefined ? live.autoTasks !== false : settings.autoTasks !== false;
     const curUpdateCheck = live.updateCheck !== undefined ? live.updateCheck !== false : settings.updateCheck !== false;
@@ -882,6 +886,21 @@ async function start(argv) {
           const next = !curActivity;
           return saveSetting('activity', next, `Activity feed turned ${next ? 'on' : 'off'}`);
         },
+      },
+      {
+        id: 'setting-skills', kind: 'setting', label: 'Skills for Gemini', category: 'Skills',
+        value: curSkillsOn ? 'on' : 'off', valueTone: curSkillsOn ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
+        description: 'Off hides all skills from Gemini and saves tokens. Your selection is kept. Hotkey: K.',
+        keywords: ['settings', 'preferences', 'skills', 'tokens', 'switch'],
+        onToggle: () => {
+          const next = !curSkillsOn;
+          return saveSetting('skillsOn', next, `Skills turned ${next ? 'on' : 'off'}`);
+        },
+      },
+      {
+        id: 'skills-choose', kind: 'action', label: 'Choose Skills', category: 'Skills', shortcut: '',
+        description: `Select or deselect the skills Gemini may load, or select all at once. ${curSkillsCount} selected.`,
+        keywords: ['skills', 'select', 'deselect', 'enable', 'disable', 'all'],
       },
       {
         id: 'setting-autotasks', kind: 'setting', label: 'Auto-Detect Tasks', category: 'Settings',
@@ -966,7 +985,7 @@ async function start(argv) {
   };
   const syncRuntimeFromConfig = (effect = 'config') => {
     const live = readConfigFile(settings.configFile);
-    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'iconStyle', 'fontPromptDeclined', 'nerdFontConfirmations', 'tunnel', 'publicUrl', 'appName']) {
+    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'skillsOn', 'iconStyle', 'fontPromptDeclined', 'nerdFontConfirmations', 'tunnel', 'publicUrl', 'appName']) {
       if (live[k] !== undefined) settings[k] = live[k];
     }
     const fonts = require('./lib/fonts');
@@ -1085,6 +1104,17 @@ async function start(argv) {
     }
     if (picked.id === 'pause') return onAction({ action: 'pause', reason: '' });
     if (picked.id === 'resume') return onAction({ action: 'resume' });
+    if (picked.id === 'skills-choose') {
+      let none = false;
+      await withOverlay('skills', async () => {
+        if (!require('./lib/setup').availableSkills(readConfigFile(settings.configFile)).length) { none = true; return; }
+        await chooseSkills({ configFile: settings.configFile, io });
+        syncRuntimeFromConfig('config');
+      });
+      return showPalette(state, none
+        ? { text: 'No skills found. A skill is a folder with a SKILL.md (see tether skills).', kind: 'warn' }
+        : { text: 'Skills updated', kind: 'ok' });
+    }
     if (picked.id === 'install-update') return runGuidedUpdate();
     if (picked.id === 'check-updates') return runManualUpdateCheck();
     if (picked.id === 'help') return showHelp();
@@ -1110,6 +1140,17 @@ async function start(argv) {
       if (await showConnect()) break;
     }
   };
+  const toggleSkills = () => {
+    try {
+      const live = readConfigFile(settings.configFile);
+      const r = skillsLib.setSwitch(settings.configFile, live.skillsOn === false);
+      settings.skillsOn = r.on;
+      registry.refresh();
+      refreshHome();
+      const text = r.on ? `Skills on (${r.count})` : `Skills off ${GLYPHS.sep} saves tokens. Press K to turn them back on.`;
+      if (io) notify(text, { kind: 'ok' }); else note(c.green(GLYPHS.ok), text);
+    } catch (e) { if (io) notify(e.message, { kind: 'error' }); else note(c.yellow(GLYPHS.err), e.message); }
+  };
   const onAction = ({ action, reason }) => {
     if (action === 'quit') { process.emit('SIGINT'); return; }
     if (action === 'dismiss') { if (notifier) notifier.dismiss(); return; }
@@ -1117,6 +1158,7 @@ async function start(argv) {
     if (action === 'palette') return showPalette();
     if (action === 'add') return addFolder();
     if (action === 'switch') return switchProject();
+    if (action === 'skills') return toggleSkills();
     if (action === 'pause') {
       const st = supervisor.ownerPause(reason || '');
       if (sessionState) sessionState.setPause(st);

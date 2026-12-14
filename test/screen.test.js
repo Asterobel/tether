@@ -195,6 +195,10 @@ test('hotkeys dispatch as a pure function: / opens palette, h opens help, bare a
   assert.deepStrictEqual(k('p'), { action: 'pause', reason: '' });
   assert.deepStrictEqual(k('r'), { action: 'resume' });
   assert.deepStrictEqual(k('u'), { action: 'switch' });
+  assert.deepStrictEqual(k('k'), { action: 'skills' });
+  assert.deepStrictEqual(k('K'), { action: 'skills' });
+  assert.strictEqual(k('k', {}, { ...st, interactive: false }), null, 'K needs the interactive screen');
+  assert.strictEqual(k('k', {}, { ...st, asking: true }), null);
   assert.deepStrictEqual(k('c', { ctrl: true, name: 'c' }), { action: 'quit' });
   assert.strictEqual(k('x'), null);
   assert.strictEqual(k('h', { meta: true }), null);
@@ -401,4 +405,14 @@ test('security-sensitive approval prompts never silently hide decisions or rejec
     assert.ok(txtText.includes('Push branch'), `action text visible at ${cols}x${rows}`);
     assert.match(txtText, /\bN\b|N\/Esc/, `rejection option visible on text approval at ${cols}x${rows}`);
   }
+});
+
+test('Status panel Skills row: on keeps the count text, off shows the kept selection dimmed', () => {
+  const t = createTheme(false);
+  const rowOf = (m) => screen.buildConnectionsPanel({ skillsCount: 3, ...m }, 40, t).lines.map(plain).find((l) => /Skills/.test(l)) || '';
+  assert.match(rowOf({ skillsOn: true }), /3 Enabled/);
+  assert.match(rowOf({}), /3 Enabled/, 'unset means on');
+  const off = rowOf({ skillsOn: false });
+  assert.match(off, /Off \(3 selected\)/);
+  assert.doesNotMatch(off, /Enabled/);
 });

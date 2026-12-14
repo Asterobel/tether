@@ -31,6 +31,9 @@ for measurements and [release notes](releases/v0.21.1.md) for user changes.
 
 ## History
 
+- Added a skills master switch: `skillsOn` config key, `tether skills on|off`, K on Home and a Settings row,
+  plus Settings > Choose Skills to select or deselect skills after setup.
+  Off sends no skill text and drops `load_skill` from the tool list; the selection is kept.
 - Checked Tether against Google's Gemini terms. Retired the live E6 prompt-injection
   experiment (`e6-offtask` refuses, no forged fixtures). README, reference and
   AGENTS cover chat review, training and keeping a person in the supervisor loop.
