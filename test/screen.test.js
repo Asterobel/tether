@@ -195,6 +195,10 @@ test('hotkeys dispatch as a pure function: / opens palette, h opens help, bare a
   assert.deepStrictEqual(k('p'), { action: 'pause', reason: '' });
   assert.deepStrictEqual(k('r'), { action: 'resume' });
   assert.deepStrictEqual(k('u'), { action: 'switch' });
+  assert.deepStrictEqual(k('k'), { action: 'skills' });
+  assert.deepStrictEqual(k('K'), { action: 'skills' });
+  assert.strictEqual(k('k', {}, { ...st, interactive: false }), null, 'K needs the interactive screen');
+  assert.strictEqual(k('k', {}, { ...st, asking: true }), null);
   assert.deepStrictEqual(k('c', { ctrl: true, name: 'c' }), { action: 'quit' });
   assert.strictEqual(k('x'), null);
   assert.strictEqual(k('h', { meta: true }), null);

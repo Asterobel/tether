@@ -27,7 +27,7 @@ test('empty stack: home hotkeys fire; h/u/palette open their screen; bare a/c, p
 
 test('with any screen open, home hotkeys never fire: the top screen gets the key', () => {
   for (const screen of ['help', 'palette', 'switch', 'picker', 'approval']) {
-    for (const key of ['h', 'p', 'r', 'a', 'u', 'c', ':']) {
+    for (const key of ['h', 'p', 'r', 'a', 'u', 'k', 'c', ':']) {
       const r = route([screen], k(key), ctx);
       assert.strictEqual(r.to, 'screen', `${key} in ${screen}`);
       assert.strictEqual(r.screen, screen);
