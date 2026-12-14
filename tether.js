@@ -545,6 +545,7 @@ async function start(argv) {
       connections: knownConns,
       tunnel: settings.tunnel,
       skillsCount: enabledSkills,
+      skillsOn: (live.skillsOn !== undefined ? live.skillsOn : settings.skillsOn) !== false,
       updateAvailable: availableUpdate ? availableUpdate.latest : '',
       url: cn.url, code: cn.code, lastActive, activityEnabled: live.activity !== false,
       extra: extraRows, warnings, hasSupervisor: supervisorEnabled, interactive, cols: cols(),
