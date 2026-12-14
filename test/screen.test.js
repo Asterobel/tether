@@ -406,3 +406,13 @@ test('security-sensitive approval prompts never silently hide decisions or rejec
     assert.match(txtText, /\bN\b|N\/Esc/, `rejection option visible on text approval at ${cols}x${rows}`);
   }
 });
+
+test('Status panel Skills row: on keeps the count text, off shows the kept selection dimmed', () => {
+  const t = createTheme(false);
+  const rowOf = (m) => screen.buildConnectionsPanel({ skillsCount: 3, ...m }, 40, t).lines.map(plain).find((l) => /Skills/.test(l)) || '';
+  assert.match(rowOf({ skillsOn: true }), /3 Enabled/);
+  assert.match(rowOf({}), /3 Enabled/, 'unset means on');
+  const off = rowOf({ skillsOn: false });
+  assert.match(off, /Off \(3 selected\)/);
+  assert.doesNotMatch(off, /Enabled/);
+});
