@@ -1,6 +1,6 @@
 # Tether handoff
 
-2026-12-13 · 0.22.0 ready for publication · Published baseline: **v0.21.1** (`50ab122`)
+2026-12-13 · Published: **v0.22.0** (`7a4c302`)
 
 Start with [agent rules](AGENTS.md). The [reference](reference.md) covers the CLI,
 security boundaries and Windows recovery. See [verification](verification.md)
@@ -8,17 +8,27 @@ for measurements and [release notes](releases/v0.22.0.md) for user changes.
 
 ## Current status (v0.22.0)
 
-- **Published baseline:** `v0.21.1` was published at `50ab122` (`tether-0.21.1.tgz` / `tether.tgz` SHA-256 `722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`). Earlier releases (`v0.21.0`, `v0.21.1`) remain preserved.
-- **Prepared for v0.22.0:** Bumped `package.json` to `0.22.0`, added `docs/releases/v0.22.0.md`, and verified both plain and ANSI TUI preview matrices (`729/729` each) plus the test suite (`517/523` passed in-sandbox; the 3 failures are nested Windows sandbox tests in `test/non-interactive.test.js` and `test/process-protect.test.js` that require running outside a restricted sandbox token).
-- **Pending owner host step:** Run standalone `npm test` outside the Tether sandbox to confirm the 3 nested-sandbox tests pass on the host, then publish the GitHub Release for `v0.22.0` with `gh release create` using the verified release artifacts.
+- **Published:** `v0.22.0` at `7a4c302`, marked Latest (`tether-0.22.0.tgz` / `tether.tgz` SHA-256
+  `c42875dcef84fe0278f27b02d2d0af72a34d60e69027926bd80a5b1e6dea4c01`). All gates in [verification](verification.md)
+  passed except one environmental test (see Open items).
+- **Windows non-ASCII paths:** `lib/winfs.js` replaces `fs.rmSync` and `fs.cpSync`, which on Node 24.8 silently
+  keep (rmSync) or crash on (cpSync) a Windows path with a non-ASCII character (nodejs/node#56049). Use it, not
+  `fs.rmSync`/`fs.cpSync`, in product code. `lib/supervisor.js` (built-ins only, P6) and `lib/remove-ps1-shim.js`
+  (runs standalone) use `fs.unlinkSync` instead.
 
 ## Open items
 
+- `test/non-interactive.test.js` (logon-type SID other than INTERACTIVE) fails on Microsoft-account sign-ins:
+  its stand-in SID `S-1-5-64-10` (NTLM Authentication) is absent; the token holds `S-1-5-64-36`. Pick the stand-in
+  from the SIDs the token actually holds.
 - Real physical terminal glyph rendering in VS Code / Windows Terminal after restart must be visually confirmed by the owner on the host desktop (virtual terminal output proves codepoint emission and layout geometry, not host font glyph rendering).
 - Recheck the reference's Google's terms section against Google's Prohibited Use
   Policy update announced for 2027-01-05.
 
 ## History
+
+- **0.22.0** (`7a4c302`) published: skills master switch and Choose Skills, detail-pane prompt fix, Gemini terms
+  alignment, and Windows non-ASCII path fixes (`lib/winfs.js`).
 
 - Added a skills master switch: `skillsOn` config key, `tether skills on|off`, K on Home and a Settings row,
   plus Settings > Choose Skills to select or deselect skills after setup.

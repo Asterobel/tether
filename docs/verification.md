@@ -68,8 +68,29 @@ range as inconclusive. RSS includes the Node runtime. Idle samples cover the ben
 
 ### v0.22.0 (2026-12-13)
 
-- Plain and ANSI preview matrices (`node scripts/preview-tui.js --matrix --all --verify` and `--color --verify`): passed `729/729` each (`81` screens x `9` sizes, `0` geometry issues).
-- In-sandbox test suite (`npm test` via Tether task runner): `523` total tests, `517` passed, `3` expected skips, `3` nested-sandbox failures (`test/non-interactive.test.js` x2, `test/process-protect.test.js` x1) caused by running inside an already-restricted Windows sandbox token; standalone host `npm test` outside the sandbox should be used for final confirmation of those 3 tests.
+Host run on Windows 11, Node `v24.8.0`, npm `11.6.0`, from `7a4c302` (tagged `v0.22.0`).
+
+- Full suite (`npm test`): `531` tests, `526` passed, `4` skipped, `1` failed. The failure,
+  `non-interactive: with a logon-type SID other than INTERACTIVE…`, is environmental and fails identically at
+  `v0.21.1`: the test uses NTLM Authentication (`S-1-5-64-10`) as its stand-in logon SID, and a Microsoft-account
+  sign-in holds Cloud Account Authentication (`S-1-5-64-36`) instead. The fail-closed test beside it passes.
+- Windows sandbox check (`TETHER_HOME=<temp> node tether.js sandbox check`): passed.
+- Plain and ANSI preview matrices (`--matrix --all --verify`, with and without `--color`): `729/729` each, `0` issues.
+- Comparative benchmark (`node scripts/bench-tui.js --compare ca5fce4`, `%TEMP%\tether-bench-0.22.0.json`): no
+  regressions. Medians vs base: `moduleLoadMs` `46.20` vs `58.11`; `helpMs` `176.75` vs `205.19`; `renderPerFrameMs`
+  `0.1812` vs `0.1823`; `diffRedrawMs` `0.2311` vs `0.2159` (noise: earlier runs this session went the other way,
+  render code unchanged); `diffRedrawBytes` `45` vs `45`; `noopRedrawBytes` `0` vs `0`; `memDeltaKb` `518` vs `570`;
+  `rssBytes` `124.6 MB` vs `124.6 MB`; `mcpLatencyMs` `2.80` vs `2.75`; idle handles/timers/CPU `0`/`0`/`0`.
+- Release packaging and verification (`pack-release.js` + `verify-release.js`): `55` entries, `300,741` bytes; local,
+  reinstall, disabled, uninstall, redirected remote, Windows missing-stage recovery, live replacement and induced
+  partial-install rollback all passed. Published, downloaded and matched: `tether-0.22.0.tgz` and `tether.tgz`
+  (`c42875dcef84fe0278f27b02d2d0af72a34d60e69027926bd80a5b1e6dea4c01`), `SHA256SUMS.txt`
+  (`7f43761e4352cef9723fd3f1013f887fdcd9d748b29133142f2e537f80465eb9`).
+- Verification first failed on Node 24.8, which found two product bugs fixed before tagging (`f65fbf1`, `7a4c302`):
+  on Windows, `fs.rmSync` silently keeps a non-ASCII path and `fs.cpSync` crashes on one. `verify-release.js`
+  installs into a `test ü` prefix, which is how it caught them; earlier releases were verified on Node 26.
+- Inside Claude Code, `verify-release.js` needs `NoDefaultCurrentDirectoryInExePath` cleared for its run: the session
+  sets it, so `cmd /c tether.cmd` resolves the globally installed tether instead of the test prefix's.
 
 ### v0.21.1 (2026-12-13)
 
