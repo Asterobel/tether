@@ -120,6 +120,9 @@ A workspace shares immediate subfolders, including future additions. A project
 shares just its configured folder. Check `tether list` after changing either.
 Use `tether use my-game` to activate a project. Explicit read-only settings
 continue to apply. Skills are opt-in through `tether skills select`.
+A master switch, `skillsOn` (default true), hides all skills from Gemini without changing the selection and
+saves tokens: `tether skills off` / `tether skills on`, the K key on Home, or Settings > Skills for Gemini.
+A running tether applies it at once.
 
 ## Supervision and multi-session routing
 
