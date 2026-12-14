@@ -75,6 +75,31 @@ test('wizard: the active-project question defaults to the project holding the cu
   assert.strictEqual(await chooseActive({ configFile: solo, io: { say: () => {} }, cwd: '' }), 'only');
 });
 
+test('tether skills on|off: a master switch that keeps the selection, is idempotent and shows in list', () => {
+  const home = tmp();
+  const src = tmp();
+  fs.mkdirSync(path.join(src, 'demo'));
+  fs.writeFileSync(path.join(src, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: A demo skill\n---\nbody\n');
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ skillSources: [src], skills: ['demo'] }));
+  assert.match(plain(cli(home, 'skills').out).split('\n')[0], /Skills are on \(1 selected\)/);
+  assert.match(cli(home, 'skills', 'on').out, /Skills were already on/);
+  const off = cli(home, 'skills', 'off');
+  assert.strictEqual(off.code, 0);
+  assert.match(off.out, /Skills off\. Gemini can't load skills until you run: tether skills on \(your 1 selected skill is kept\)\./);
+  assert.strictEqual(read(home).skillsOn, false);
+  assert.deepStrictEqual(read(home).skills, ['demo'], 'selection kept');
+  assert.match(cli(home, 'skills', 'off').out, /Skills were already off\./);
+  assert.match(plain(cli(home, 'skills', 'list').out).split('\n')[0], /Skills are off \(1 selected, kept\)/);
+  const on = cli(home, 'skills', 'on');
+  assert.strictEqual(on.code, 0);
+  assert.match(on.out, /Skills on: 1 skill available to Gemini\./);
+  assert.strictEqual(read(home).skillsOn, true);
+  assert.deepStrictEqual(read(home).skills, ['demo']);
+  const bad = cli(home, 'skills', 'off', 'now');
+  assert.notStrictEqual(bad.code, 0);
+  assert.match(cli(home, 'help').out, /skills \[list\|select\|enable <name\|--all>\|disable <name\|--all>\|on\|off\]/);
+});
+
 test('wizard: skills are a multi-select that starts empty and stores only the picks; nothing found means no question', async () => {
   const src = tmp();
   for (const n of ['one', 'two']) { fs.mkdirSync(path.join(src, n)); fs.writeFileSync(path.join(src, n, 'SKILL.md'), `---\nname: ${n}\ndescription: d ${n}\n---\nx\n`); }
