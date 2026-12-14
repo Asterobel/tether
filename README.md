@@ -36,6 +36,9 @@ what you shared and `tether use my-game` to switch. Use `tether --read-only`
 to start a review session. Default approvals allow file edits without a local
 prompt. Back up work and review changes with `git diff`.
 
+What Gemini reads goes to Google with your chat, and Google may have people
+review it or use it to improve its models. Don't share confidential folders.
+
 Run `tether doctor` for installation problems or `tether revoke` to sign out
 connected apps. See the [command and security reference](docs/reference.md)
 and [GitHub Releases](https://github.com/Asterobel/tether/releases/latest).

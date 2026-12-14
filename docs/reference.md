@@ -129,6 +129,9 @@ corresponding Worker. Use the session-specific URL when working across projects.
 Supervisor notes cannot authorize actions. The supervisor cannot see chat.
 Agents should report results through `supervisor_inbox` with `reply_to` set
 to the note ID and repeat `wait_s: 45` until paused or told to stop.
+Keep a person watching a supervised loop and press P to step in. Google asks
+users to supervise Gemini's tasks; nothing in Tether answers Gemini's own
+confirmation prompts, and automation shouldn't click through them.
 
 ## Terminal interface
 
@@ -167,6 +170,29 @@ Use `tether revoke` if access may have been exposed. The tunnel provider may
 terminate TLS. Keep secrets out of shared files. Paths are resolved through
 symlinks and junctions. Drive roots, home and Tether state cannot be shared.
 Run `tether status` to locate the configuration and audit log.
+
+Everything Gemini reads through Tether becomes part of your Gemini chat.
+Google says a subset of chats is reviewed by people (kept up to three years)
+and chats can be used to improve its models; see the
+[Gemini Apps Privacy Hub](https://support.google.com/gemini/answer/13594961).
+Deny globs block secret files, not secrets inside ordinary files.
+
+### Google’s terms
+
+Not legal advice; Google’s terms win. These clauses matter when you run or work
+on Tether ([Terms of Service](https://policies.google.com/terms),
+[Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)):
+
+- No “jailbreaking, adversarial prompting, or prompt injection, except as part
+  of our safety and bug testing programs”. Test Tether’s defences offline and
+  report Gemini issues through [Bug Hunters](https://bughunters.google.com).
+- No “using AI-generated content from our services to develop machine learning
+  models or related AI technology”. Don’t train or tune models on Gemini output.
+- No reverse engineering Gemini’s models and no disrupting the service. Keep
+  experiments such as timeout measurements benign and low-volume.
+- Logging your own tool calls locally is not restricted; secure those files.
+
+Google announced a Prohibited Use Policy update for 2027-01-05; recheck then.
 
 ## Troubleshooting
 

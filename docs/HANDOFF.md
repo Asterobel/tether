@@ -26,9 +26,14 @@ for measurements and [release notes](releases/v0.21.1.md) for user changes.
 ## Open items
 
 - Real physical terminal glyph rendering in VS Code / Windows Terminal after restart must be visually confirmed by the owner on the host desktop (virtual terminal output proves codepoint emission and layout geometry, not host font glyph rendering).
+- Recheck the reference's Google's terms section against Google's Prohibited Use
+  Policy update announced for 2027-01-05.
 
 ## History
 
+- Checked Tether against Google's Gemini terms. Retired the live E6 prompt-injection
+  experiment (`e6-offtask` refuses, no forged fixtures). README, reference and
+  AGENTS cover chat review, training and keeping a person in the supervisor loop.
 - **0.21.0** (`ca5fce4`) published: batching and revisions, retained output, local usage
   counters, shared file browser, scoped notifications, Windows staging recovery, and
   optional icon fallback. Verified 507/507 passing (3 expected skips) with matching
@@ -60,6 +65,8 @@ for measurements and [release notes](releases/v0.21.1.md) for user changes.
 - Built-in command denials take precedence. Without an active sandbox, command
   automation falls back to asking. Protect state and descriptors even during
   replacement. Never weaken token or ACL checks to make tests pass.
+- Follow Google's terms: no prompt injection against live Gemini, no training
+  models on Gemini output, a person stays in the supervisor loop.
 - The updater uses the latest stable GitHub Release. Verify the exact versioned
   tarball before replacement. If npm succeeds without a Windows staging folder,
   retry once locally with scripts disabled. Never search unrelated installations.
