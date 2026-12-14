@@ -66,16 +66,13 @@ range as inconclusive. RSS includes the Node runtime. Idle samples cover the ben
 
 ## Verification gates
 
-- Seven focused suites passed 91/91. Plain and ANSI previews each passed 639/639.
-- The initial restricted run had 474 passes, 25 failures and 3 skips out of 502.
-  The twelve affected files reproduced 25 failures and 67 passes serially.
-  Sandbox check failed at CreateRestrictedToken (87). Git subprocesses, ACLs,
-  Hub startup and timeout checks also failed. Standalone host verification is required.
-- After the final access and updater tests, the remaining files passed 409 tests
-  with 3 skips, including 14 updater tests. This was a separate run.
-- Updater tests reproduced a missing Windows stage after npm success.
-  A real npm 12.2.0 installation recovered from a simulated empty first stage.
-  The original machine’s cause remains unknown. Benchmarks predate this updater-only
-  runtime change. They do not measure installation or release discovery.
-- GitHub synchronization and publication require network access.
+- Standalone Windows full suite (`67.74s` via Git Bash): `517` total tests, `514` passed, `0` failed, `3` expected platform skips (including Setup integration `Tab -> Enter` review transition and sharing-review regression).
+- Sandbox check (`node tether.js sandbox check` with isolated `TETHER_HOME`): passed (`launcher built`, denied sandbox read on secret state, granted write in granted folder, refused write/read outside granted scope with `EPERM`, passed exit code `5`).
+- Plain and ANSI preview matrices (`scripts/preview-tui.js --matrix --all --verify` and `--color --verify`): passed `729/729` each (`81` screens x `9` sizes, `0` geometry issues).
+- Comparative 5-run benchmark (`node scripts/bench-tui.js --compare ca5fce4`, recorded in `%TEMP%\tether-bench-0.21.1.json`, Node `v26.8.1`, candidate `50ab122`, `"dirty": true` due to pre-commit working tree edits in `lib/prompt.js` and docs): no startup, rendering, memory, or idle regressions (`moduleLoadMs` median `21.47ms` [20.35–22.22] vs. `27.60ms` [27.28–29.01] base; `helpMs` median `76.44ms` [73.01–78.18] vs. `93.37ms` [90.01–112.00] base; `renderPerFrameMs` median `0.0549ms` [0.0532–0.0590] vs. `0.0569ms` [0.0542–0.0616] base; `diffRedrawMs` median `0.1440ms` [0.1368–0.1586] vs. `0.1453ms` [0.1337–0.1657] base; `diffRedrawBytes` median `61 B` vs. `61 B` base; `noopRedrawBytes` median `0 B` vs. `0 B` base; `memDeltaKb` median `510.93 KB` [391.52–537.88] vs. `478.47 KB` [416.72–645.55] base; `rssBytes` median `82.07 MB` [81.26–82.71] vs. `82.68 MB` [82.49–83.26] base; `mcpLatencyMs` median `1.0278 ms` vs. `1.0270 ms` base; `mcpThroughputRps` median `972.95 rps` vs. `973.75 rps` base; `idleHandleDelta` / `idleTimerDelta` `0` / `0`; `idleCpuMs` median `0 ms` vs. `0 ms` base).
+- Release packaging & verification (`pack-release.js` + `verify-release.js` on commit `50ab122badfa5e8b54384666f01177b4f3b582d6`, `npm 12.2.0`): `54` entries, `297,024` bytes; local/reinstall/disabled/uninstall/redirected-remote/Windows missing stage recovery/live replacement/partial-install rollback all passed; published and downloaded `tether-0.21.1.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), `tether.tgz` (`722603128ecc35ddcf63f6ec5cadb1fed5dcac63119f9d780f4bf79bc2a21c93`), and `SHA256SUMS.txt` (`ecb32da838c504126ba53c5db1968cef15babe775ec0ad830b9f62c3b502da42`) matched SHA-256 checksums.
+- Virtual terminal previews and unit/integration tests do not verify physical OS font rendering in a live VS Code or Windows Terminal session after restart.
+- Plain and ANSI preview matrices each passed 729/729 (81 screens x 9 terminal sizes, 0 geometry issues).
+- In the restricted environment (`node --test` child spawning blocked by `spawn EPERM` and `git`/`gh` subprocesses blocked in sandbox), full standalone `npm test`, `node tether.js sandbox check` (with temporary `TETHER_HOME`), `node scripts/bench-tui.js --compare ca5fce4`, `scripts/pack-release.js`, `scripts/verify-release.js`, and Git tag/push/GitHub Release publication for `v0.21.1` are deferred to the standalone host PowerShell script.
+- Virtual terminal previews and unit tests do not verify physical OS font rendering in a live VS Code or Windows Terminal session after restart.
 

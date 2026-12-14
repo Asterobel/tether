@@ -1,6 +1,6 @@
 {
   "name": "tether",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Share project folders with Gemini over MCP.",
   "private": true,
   "license": "MIT",

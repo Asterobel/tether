@@ -13,14 +13,16 @@ Use the available width for paths in Diagnostics after allocating Shortcuts.
 
 ## Tokens and type
 
-Use the glyph registry in lib/ui.js, the file registry in lib/file-icons.js, and local font
-detection in lib/fonts.js. Icon Style supports Automatic, Nerd Font, Standard, and ASCII.
-Automatic distinguishes installed Nerd Fonts from active terminal glyph support; optional
-Symbols Only installation preserves the user's primary terminal typeface. Use TETHER_ASCII=1
-for terminals without compatible glyphs. Use Title Case for known labels, natural case for prose,
-and exact spelling for paths, commands and identifiers. Highlight focus across the row and
-distinguish persistent selection in green. Use cyan foreground for keys. Preserve rejection
-controls on approvals.
+Use the glyph registry in lib/ui.js, the file registry in lib/file-icons.js, local font
+lifecycle detection in lib/fonts.js, and the shared fullscreen font workflow in
+lib/font-workflow.js. Icon Style supports Automatic, Nerd Font, Standard, and ASCII.
+Automatic uses Nerd Font only when visual glyph confirmation matches the active terminal
+and font-configuration fingerprint, falling back to Standard otherwise; optional Symbols
+Only installation and JSONC fallback configuration preserve the user's primary terminal
+typeface. Use TETHER_ASCII=1 for terminals without compatible glyphs. Use Title Case for
+known labels, natural case for prose, and exact spelling for paths, commands and identifiers.
+Highlight focus across the row and distinguish persistent selection in green. Use cyan
+foreground for keys. Preserve rejection controls on approvals.
 
 ## Interaction
 
