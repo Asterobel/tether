@@ -10,7 +10,6 @@ const crypto = require('crypto');
 const {
   checkForUpdate,
   extractCompleteRelease,
-  latestTag,
   installCommand,
   localInstallCommand,
   parseNpmMajor,
@@ -28,7 +27,6 @@ const {
   checksumsUrl,
 } = require('../lib/update');
 
-const LS = 'aaa\trefs/tags/v0.7.4\nbbb\trefs/tags/v0.10.0\nccc\trefs/tags/v0.9.9\nddd\trefs/tags/not-a-version\n';
 
 function createFakeInstall(dir, version, { omit = [], postinstall = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -97,6 +95,36 @@ test('canonical install commands use release tarballs, allow-remote=root, and np
   for (const cmd of [winLatest, linLatest, winVer, installCommand('0.20.0', 'linux')]) assert.doesNotMatch(cmd, /github:|--allow-git/);
   assert.strictEqual(require('../lib/update').gitInstallCommand, undefined);
 });
+test('Windows npm success with a missing global stage retries locally and validates before replacement', async t => {
+  for (const present of [false, true]) {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tether stage '));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const { pkgDir } = createFakePrefix(base, '0.19.1');
+    const phases = [];
+    let archive;
+    const result = await safeInstallRelease('0.20.1', {
+      currentRoot: pkgDir, currentVersion: '0.19.1', platform: 'win32', tmpRoot: base,
+      downloadAsset: makeFakeDownloader('0.20.1').downloadAsset,
+      probe: (dir, version) => validateInstallDir(dir, version).ok,
+      run(cmd, info) {
+        phases.push(info.phase);
+        if (info.phase === 'stage') archive = info.tgzPath;
+        assert.strictEqual(info.tgzPath, archive);
+        if (info.phase === 'stage-local') {
+          assert.match(cmd, /--global=false .*--ignore-scripts/);
+          if (present) createFakeInstall(path.join(info.stagePrefix, 'node_modules', 'tether'), '0.20.1');
+        }
+        if (info.phase === 'live') createFakeInstall(pkgDir, '0.20.1');
+        return { status: 0 };
+      },
+    });
+    assert.deepStrictEqual(phases, present ? ['stage', 'stage-local', 'live'] : ['stage', 'stage-local']);
+    assert.strictEqual(result.ok, present, result.reason);
+    assert.ok(validateInstallDir(pkgDir, present ? '0.20.1' : '0.19.1').ok);
+  }
+});
+
+
 
 test('npm 12 allow flags are passed only when npm is 12+ or its version is unknown', () => {
   assert.strictEqual(parseNpmMajor('11.6.0\n'), 11);
@@ -212,9 +240,7 @@ test('invalid live install or changed candidate cannot enter replacement', async
   }
 });
 
-test('latest tag and parseChecksums work accurately', () => {
-  assert.strictEqual(latestTag(LS), '0.10.0');
-  assert.strictEqual(latestTag(''), null);
+test('parseChecksums accepts both archive names', () => {
   const sums = parseChecksums(`${'a'.repeat(64)}  tether-0.20.0.tgz\n${'b'.repeat(64)} *dist/tether.tgz\n`);
   assert.strictEqual(sums.get('tether-0.20.0.tgz'), 'a'.repeat(64));
   assert.strictEqual(sums.get('tether.tgz'), 'b'.repeat(64));
@@ -244,6 +270,9 @@ test('release discovery never advertises incomplete releases, drafts, or prerele
 
   // Complete published release -> advertises immutable versioned tarball + checksums URL
   const complete = { ...draft, draft: false };
+  assert.strictEqual(await checkForUpdate({ version: '0.19.1', root, env: {},
+    list: async () => { throw new Error('Git tag discovery must never run'); },
+    fetchRelease: async () => ({ ...complete, prerelease: true }) }), null);
   const found = await checkForUpdate({ version: '0.19.1', root, env: {}, fetchRelease: async () => complete });
   assert.strictEqual(found.latest, '0.20.0');
   assert.strictEqual(found.tarballUrl, versionTarballUrl('0.20.0'));

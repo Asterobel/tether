@@ -211,9 +211,19 @@ test('terminal setup starts at the current folder and waits for Finish Setup to 
     for (let i = 0; i < 100 && !pattern.test(frame); i++) await new Promise(r => setTimeout(r, 10));
     assert.match(frame, pattern);
   };
-  await wait(/Drives/);
-  input.write('\r\t\t\r');
+  await wait(/File Browser \(\d+\)/);
+  assert.match(frame, /Path\s+Size/);
+  assert.match(frame, /Continue/);
+  assert.ok(frame.includes(path.basename(process.cwd())), 'actual browsed directory appears as selectable root');
+  assert.equal(fs.existsSync(cfgFile), false);
+  // Select current directory root with Enter, then immediate Tab -> Enter confirms via prioritized Continue focus
+  input.write('\r');
+  await wait(/Selection \(1\)/);
+  input.write('\t');
+  await wait(/Enter Continue/);
+  input.write('\r');
   await wait(/Share Folders/);
+  assert.equal(fs.existsSync(cfgFile), false);
   input.write('\t\r');
   await wait(/Tunnel/);
   input.write('\r');

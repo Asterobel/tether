@@ -138,6 +138,27 @@ test('detected tasks: package.json scripts appear and need approval; configured 
   assert.match((await off.call('list_tasks', {})).text, /No tasks found/);
 });
 
+test('CLI and share read-only restrictions survive every active project transition', (t) => {
+  const parent = folder({ 'alpha/file': '', 'beta/file': '' });
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  for (const source of ['projects', 'workspaces']) {
+    for (const readOnly of [false, true]) {
+      for (const cli of [false, true]) {
+        for (const active of ['alpha', 'beta']) {
+          const cfg = source === 'projects'
+            ? { active, projects: { alpha: { path: path.join(parent, 'alpha'), readOnly }, beta: path.join(parent, 'beta') } }
+            : { active, workspaces: [{ path: parent, readOnly }] };
+          const { registry } = workspace(cfg, { flags: cli ? ['--read-only'] : [] });
+          const p = registry.current().projects.find(x => x.name === 'alpha');
+          assert.strictEqual(p.explicitReadOnly, cli || readOnly);
+          assert.strictEqual(p.inactive, active !== 'alpha');
+          assert.strictEqual(p.readOnly, cli || readOnly || active !== 'alpha');
+        }
+      }
+    }
+  }
+});
+
 test('tasks share one job queue across projects', async () => {
   const cfg = { active: 'a', projects: { a: { path: folder(), tasks: { hi: 'node -e "console.log(\'A-ran\')"' } }, b: folder() } };
   const { ws, registry, file } = workspace(cfg);
@@ -146,6 +167,16 @@ test('tasks share one job queue across projects', async () => {
   registry.refresh();
   assert.match((await ws.call('run_task', { project: 'b', name: 'hi' })).text, /Unknown task/);
   assert.match((await ws.call('task_status', { job_id: 'job1' })).text, /A-ran/);
+  assert.strictEqual((await ws.call('task_status', { project: 'b', job_id: 'job1' })).isError, true, 'cross-project job lookup refused');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { a: folder(), b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'replacement root cannot inherit job output');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { a: { ...cfg.projects.a, readOnly: true }, b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'explicit read-only blocks task output');
+  fs.writeFileSync(file, JSON.stringify({ active: 'b', projects: { b: cfg.projects.b } }));
+  registry.refresh();
+  assert.strictEqual((await ws.call('task_status', { job_id: 'job1' })).isError, true, 'removed project blocks task output');
 });
 
 test('no projects yet: the model is told how to ask for one', async () => {

@@ -206,12 +206,14 @@ async function runSingleSuite(codeRoot, label, opt) {
 
     const workloads = [];
 
+    let firstRead;
     // 1. Reading multiple source files (6 files)
     const sixFiles = ['src/engine.js', 'src/router.js', 'src/cache.js', 'lib/format.js', 'lib/policy.js', 'lib/config.js'];
     workloads.push(await h.runWorkload('1. Read 6 source files', 6, async ({ call, expect }) => {
       let combined = '';
       if (opt) combined = await call('read_file', { files: sixFiles.map((p) => ({ path: p })) });
       else for (const p of sixFiles) combined += '\n' + await call('read_file', { path: p });
+      firstRead = combined;
       for (const token of ['function step0', 'routeRequest', 'cacheLookup', 'fmtTitle', 'DEFAULT_MODE', 'loadCfg']) {
         expect(combined.includes(token), `missing ${token}`);
       }
@@ -269,8 +271,7 @@ async function runSingleSuite(codeRoot, label, opt) {
     // 5. Retrieve unchanged + changed source content (re-checking 2 files after 1-line change)
     let revEngine = '', revRouter = '';
     if (opt) {
-      const seed = await h.rpc('tools/call', { name: 'read_file', arguments: { session: 's1', project: 'demo', files: [{ path: 'src/engine.js' }, { path: 'src/router.js' }] } });
-      const txt = seed.result.content[0].text;
+      const txt = firstRead;
       revEngine = /src\/engine\.js \([^)]*rev=([0-9a-f]{12})/.exec(txt)[1];
       revRouter = /src\/router\.js \([^)]*rev=([0-9a-f]{12})/.exec(txt)[1];
     }
@@ -318,9 +319,10 @@ async function runSingleSuite(codeRoot, label, opt) {
     }));
 
     // 9. Run successful 486-test suite
-    let passOutputId = '';
+    let passOutputId = '', originalOutput = '';
     workloads.push(await h.runWorkload('9. Run passing 486-test suite', 1, async ({ call, expect }) => {
       const txt = await call('run_task', { name: 'npm:test' });
+      originalOutput = txt;
       expect(txt.includes('exited with code 0'), 'exit code 0');
       expect(txt.includes('WARN: deprecated flag --legacy-foo'), 'warning preserved');
       const m = /job_id="([^"]+)"/.exec(txt);
@@ -335,12 +337,12 @@ async function runSingleSuite(codeRoot, label, opt) {
       expect(txt.includes('AssertionError: expected status 409 to equal 200'), 'failure diagnostic preserved');
     }));
 
-    // 11. Retrieve specific warning line from retained test output (includes follow-up retrieval call!)
+    // Reuse the baseline response. Only fetch a line missing from the summary.
     workloads.push(await h.runWorkload('11. Inspect specific line in retained output', 1, async ({ call, expect }) => {
-      const txt = opt && passOutputId
-        ? await call('task_status', { job_id: passOutputId, query: 'WARN' })
-        : await call('run_task', { name: 'npm:test' });
-      expect(txt.includes('WARN: deprecated flag --legacy-foo'), 'retained warning retrieved');
+      const line = 'test case #213 verified deterministic invariant';
+      const txt = originalOutput.includes(line) ? originalOutput
+        : await call('task_status', { job_id: passOutputId, query: 'test case #213 ' });
+      expect(txt.includes(line), 'specific passing test retrieved');
     }));
 
     // 12. Resume interrupted implementation task
@@ -384,7 +386,11 @@ async function runSingleSuite(codeRoot, label, opt) {
       acc.latencyMs += w.latencyMs;
       acc.allOk = acc.allOk && w.ok;
       return acc;
-    }, { requests: 0, toolCalls: 0, ops: 0, reqBytes: 0, resBytes: 0, totalBytes: 0, estTokens: 0, latencyMs: 0, allOk: true });
+    }, { requests: 2, toolCalls: 0, ops: 0, reqBytes: init.reqBytes + list.reqBytes,
+      resBytes: init.resBytes + list.resBytes, latencyMs: init.ms + list.ms,
+      totalBytes: 0, estTokens: 0, allOk: true });
+    totals.totalBytes = totals.reqBytes + totals.resBytes;
+    totals.estTokens = estTok(totals.totalBytes);
     totals.latencyMs = Number(totals.latencyMs.toFixed(2));
     return { label, overhead, workloads, totals };
   } finally {
@@ -514,7 +520,7 @@ async function main() {
         }
       }
       console.log('');
-      console.log('Aggregate Across All 13 Workloads (excluding one-time handshake):');
+      console.log('Aggregate across 13 workloads including initialize and tools/list (ops are logical workload units):');
       console.log(`  MCP requests:        ${base.totals.requests} -> ${cur.totals.requests} (${pctDelta(base.totals.requests, cur.totals.requests)})`);
       console.log(`  Tool invocations:    ${base.totals.toolCalls} -> ${cur.totals.toolCalls} (${pctDelta(base.totals.toolCalls, cur.totals.toolCalls)})`);
       console.log(`  Underlying ops:      ${base.totals.ops} -> ${cur.totals.ops}`);

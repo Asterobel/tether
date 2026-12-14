@@ -145,7 +145,7 @@ async function verify(dir, cli) {
       });
       assert.equal(Boolean(eBatch.isError), false);
       assert.equal(eBatch.meta.ops, 2);
-      const stored = shared.outputs.put('line1\nWARN: check\nline3', { scope: 'local:fx', label: 'test', originAction: 'diff', readOnlyAllowed: true });
+      const stored = shared.outputs.put('line1\nWARN: check\nline3', { scope: JSON.stringify(['local', 'fx', fs.realpathSync.native(fxDir)]), label: 'test', originAction: 'diff', readOnlyAllowed: true });
       const slice = await tools.call('task_status', { job_id: stored.id, query: 'WARN' });
       assert.equal(Boolean(slice.isError), false);
       assert.ok(slice.text.includes('WARN: check'));
@@ -197,6 +197,25 @@ async function verify(dir, cli) {
     const updated = await safeInstallRelease(version, options);
     assert.ok(updated.ok, JSON.stringify(updated));
     await checkAsync(false);
+    if (win) {
+      // Reproduce npm reporting success without staging files. Run real npm for recovery and live install.
+      const { runInstall } = require('../lib/update');
+      const phases = [];
+      const recovered = await safeInstallRelease(version, { ...options,
+        probe(dir, expected) {
+          const cli = spawnSync(process.execPath, [path.join(dir, 'tether.js'), '--version'], { encoding: 'utf8', timeout: 10000 });
+          return cli.status === 0 && cli.stdout.trim() === expected;
+        },
+        run(command, info) {
+          phases.push(info.phase);
+          return info.phase === 'stage' ? { status: 0 } : runInstall(command, info);
+        },
+      });
+      assert.ok(recovered.ok, JSON.stringify(recovered));
+      assert.deepEqual(phases, ['stage', 'stage-local', 'live']);
+      await checkAsync(false);
+      console.log('Windows missing stage recovery OK');
+    }
     const failed = await safeInstallRelease(version, { ...options, run(command, info) {
       const result = spawnSync(command, { shell: true, cwd: root, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);

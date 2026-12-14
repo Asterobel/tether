@@ -438,13 +438,13 @@ test('output store revalidates live access restrictions (readOnly / policy deny)
   });
   // Seed a retained task output and write-command output under the exact project scope
   const recTask = shared.outputs.put('task output line 1\ntask output line 2', {
-    scope: 'local:demo', label: 'task npm:test', originAction: 'task', readOnlyAllowed: false,
+    scope: JSON.stringify(['local', 'demo', fs.realpathSync.native(root)]), label: 'task npm:test', originAction: 'task', readOnlyAllowed: false,
   });
   const recCmd = shared.outputs.put('cmd output line 1', {
-    scope: 'local:demo', label: 'npm run build', originAction: 'command', readOnlyAllowed: false,
+    scope: JSON.stringify(['local', 'demo', fs.realpathSync.native(root)]), label: 'npm run build', originAction: 'command', readOnlyAllowed: false,
   });
   const recRoCmd = shared.outputs.put('git status line 1', {
-    scope: 'local:demo', label: 'git status', originAction: 'command', readOnlyAllowed: true,
+    scope: JSON.stringify(['local', 'demo', fs.realpathSync.native(root)]), label: 'git status', originAction: 'command', readOnlyAllowed: true,
   });
 
   // Allowed while writable & enabled
@@ -465,4 +465,110 @@ test('output store revalidates live access restrictions (readOnly / policy deny)
   const deniedCmd = await tools.call('task_status', { job_id: recRoCmd.id, offset: 1, limit: 5 });
   assert.equal(deniedCmd.isError, true);
   assert.match(deniedCmd.text, /command actions are disabled/);
+});
+
+test('cross-project task & output authority: active switch preserves readable reference access while enforcing project/session/explicit-readOnly/policy/removal boundaries', async (t) => {
+  const rootA = makeProject(t);
+  const rootB = makeProject(t);
+  const cfgFile = path.join(rootA, 'tether.json');
+  const baseCfg = {
+    active: 'alpha',
+    projects: { alpha: { path: rootA }, beta: { path: rootB } },
+  };
+  fs.writeFileSync(cfgFile, JSON.stringify(baseCfg));
+  const settings = { ...SETTING_DEFAULTS, configFile: cfgFile, sessionId: 'sess1' };
+  const registry = createRegistry(settings);
+  const ws = createWorkspace({ settings, approve: async () => true, log: () => {}, registry });
+
+  // Seed completed task job1 and retained command output for project alpha (no child spawn needed)
+  const instA = await ws.call('read_file', { project: 'alpha', path: 'src/a.js' });
+  assert.equal(Boolean(instA.isError), false);
+  // Access shared job queue via a direct tool instance with identical session/project scope to simulate a completed job
+  const shared = { jobs: new Map(), jobSeq: 0, running: null };
+  const ws2 = (() => {
+    const toolsA = createTools({
+      jail: createJail(rootA, BASE_DENY),
+      config: { ...SETTING_DEFAULTS, sessionId: 'sess1', readOnly: true, explicitReadOnly: false, inactive: true, policy: { task: 'ask', command: 'ask' } },
+      approve: async () => true,
+      log: () => {},
+      shared,
+      label: 'alpha',
+    });
+    const toolsAExplicitRO = createTools({
+      jail: createJail(rootA, BASE_DENY),
+      config: { ...SETTING_DEFAULTS, sessionId: 'sess1', readOnly: true, explicitReadOnly: true, inactive: true, policy: { task: 'ask', command: 'ask' } },
+      approve: async () => true,
+      log: () => {},
+      shared,
+      label: 'alpha',
+    });
+    const toolsATaskDeny = createTools({
+      jail: createJail(rootA, BASE_DENY),
+      config: { ...SETTING_DEFAULTS, sessionId: 'sess1', readOnly: false, explicitReadOnly: false, inactive: false, policy: { task: 'deny', command: 'ask' } },
+      approve: async () => true,
+      log: () => {},
+      shared,
+      label: 'alpha',
+    });
+    const toolsB = createTools({
+      jail: createJail(rootB, BASE_DENY),
+      config: { ...SETTING_DEFAULTS, sessionId: 'sess1', readOnly: false, explicitReadOnly: false, inactive: false, policy: { task: 'auto', command: 'auto' } },
+      approve: async () => true,
+      log: () => {},
+      shared,
+      label: 'beta',
+    });
+    const toolsOtherSession = createTools({
+      jail: createJail(rootA, BASE_DENY),
+      config: { ...SETTING_DEFAULTS, sessionId: 'sess2', readOnly: false, explicitReadOnly: false, inactive: false, policy: { task: 'auto', command: 'auto' } },
+      approve: async () => true,
+      log: () => {},
+      shared,
+      label: 'alpha',
+    });
+    shared.jobs.set('job1', {
+      id: 'job1',
+      name: 'hi',
+      project: 'alpha',
+      scope: JSON.stringify(['sess1', 'alpha', fs.realpathSync.native(rootA)]),
+      output: 'A-ran\nline2',
+      startedAt: Date.now() - 500,
+      endedAt: Date.now(),
+      exitCode: 0,
+      timedOut: false,
+      verbose: false,
+    });
+    return { toolsA, toolsAExplicitRO, toolsATaskDeny, toolsB, toolsOtherSession };
+  })();
+
+  // 1. After switching active project to beta (`tether use beta`), alpha is an inactive reference project:
+  //    starting a new task is refused, but reading prior job1 status/output on alpha succeeds.
+  const startRefused = await ws2.toolsA.call('run_task', { name: 'hi' });
+  assert.deepEqual(startRefused, { unknown: true }, 'inactive projects hide write tools');
+  const refStatus = await ws2.toolsA.call('task_status', { job_id: 'job1' });
+  assert.equal(Boolean(refStatus.isError), false);
+  assert.match(refStatus.text, /A-ran/);
+  const refSlice = await ws2.toolsA.call('task_status', { job_id: 'job1', offset: 1, limit: 5 });
+  assert.equal(Boolean(refSlice.isError), false);
+  assert.match(refSlice.text, /A-ran/);
+
+  // 2. Cross-project retrieval (asking for job1 under project beta) is strictly refused
+  const crossProj = await ws2.toolsB.call('task_status', { job_id: 'job1' });
+  assert.equal(crossProj.isError, true);
+  assert.match(crossProj.text, /Unknown or inaccessible job/);
+
+  // 3. Cross-session retrieval (sess2 asking for sess1's job1) is strictly refused
+  const crossSess = await ws2.toolsOtherSession.call('task_status', { job_id: 'job1' });
+  assert.equal(crossSess.isError, true);
+  assert.match(crossSess.text, /Unknown or inaccessible job/);
+
+  // 4. Explicit readOnly: true on alpha refuses retained task output retrieval
+  const explicitRO = await ws2.toolsAExplicitRO.call('task_status', { job_id: 'job1' });
+  assert.equal(explicitRO.isError, true);
+  assert.match(explicitRO.text, /read-only/);
+
+  // 5. Explicit policy.task = 'deny' on alpha refuses task output retrieval
+  const taskDenied = await ws2.toolsATaskDeny.call('task_status', { job_id: 'job1' });
+  assert.equal(taskDenied.isError, true);
+  assert.match(taskDenied.text, /task actions are disabled/);
 });
