@@ -971,7 +971,7 @@ async function start(argv) {
   };
   const syncRuntimeFromConfig = (effect = 'config') => {
     const live = readConfigFile(settings.configFile);
-    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'iconStyle', 'tunnel', 'publicUrl', 'appName']) {
+    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'skillsOn', 'iconStyle', 'tunnel', 'publicUrl', 'appName']) {
       if (live[k] !== undefined) settings[k] = live[k];
     }
     if (effect === 'registry' || effect === 'config') registry.refresh();
