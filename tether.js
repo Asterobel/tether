@@ -14,6 +14,7 @@ const movedSettings = require('./lib/migrate').migrateStateDir();
 // tether: share the project folders you choose with Gemini (web) as a custom MCP app, through an outbound-only
 // tunnel. Run `tether help`.
 const fs = require('fs');
+const { rmSync } = require('./lib/rm');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
@@ -129,7 +130,7 @@ async function runHubDaemon(settings) {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const errFile = path.join(STATE_DIR, 'hub-daemon.err');
   const writeErr = (msg) => { try { fs.writeFileSync(errFile, String(msg) + '\n', { mode: 0o600 }); } catch {} };
-  try { fs.rmSync(errFile, { force: true }); } catch {}
+  try { rmSync(errFile, { force: true }); } catch {}
   // The daemon has no console (stdio ignored): a crash must leave its reason where the terminal can read it.
   process.on('uncaughtException', (e) => { writeErr(`Hub daemon crashed: ${e && e.stack ? e.stack : e}`); process.exit(2); });
   process.on('unhandledRejection', (e) => { writeErr(`Hub daemon crashed: ${e && e.stack ? e.stack : e}`); process.exit(2); });
@@ -1258,7 +1259,7 @@ async function start(argv) {
       if (locked) {
         probed = await hubLib.probeHub(hubFile);
         if (probed) return probed;
-        try { fs.rmSync(hubErrFile, { force: true }); } catch {}
+        try { rmSync(hubErrFile, { force: true }); } catch {}
         const dArgs = [__filename, '--hub-daemon', '--config', settings.configFile, '--port', String(settings.port), '--tunnel', settings.tunnel];
         if (settings.publicUrl) dArgs.push('--public-url', settings.publicUrl);
         // windowsHide + detached + stdio: 'ignore' guarantees Windows never flashes a console window.
