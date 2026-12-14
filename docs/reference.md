@@ -133,6 +133,9 @@ corresponding Worker. Use the session-specific URL when working across projects.
 Supervisor notes cannot authorize actions. The supervisor cannot see chat.
 Agents should report results through `supervisor_inbox` with `reply_to` set
 to the note ID and repeat `wait_s: 45` until paused or told to stop.
+Keep a person watching a supervised loop and press P to step in. Google asks
+users to supervise Gemini's tasks; nothing in Tether answers Gemini's own
+confirmation prompts, and automation shouldn't click through them.
 
 ## Terminal interface
 
@@ -149,8 +152,13 @@ to the note ID and repeat `wait_s: 45` until paused or told to stop.
 Enter selects the highlighted folder, including the current directory at the top.
 Tab moves to **Continue** in Setup or **Apply** in Settings when a selection
 is valid. Esc offers **Keep Editing** or **Discard Changes**. Setup saves only
-at **Finish Setup**. **Terminal Icons** controls glyphs. Choose Standard or ASCII
-for missing symbols. The optional Symbols Only font requires consent.
+at **Finish Setup**. **Icon Style** supports Automatic, Nerd Font, Standard,
+and ASCII. Automatic uses Nerd Font only after visual glyph confirmation for
+the current terminal and font configuration, and otherwise uses Standard (or
+ASCII when required). Installing the optional Symbols Only font preserves your
+primary terminal typeface, font size, weight, ligatures, and settings comments.
+If glyphs appear as boxes after installing or updating fallback settings,
+restart the terminal app and verify again.
 
 ## Tunnels
 
@@ -166,6 +174,29 @@ Use `tether revoke` if access may have been exposed. The tunnel provider may
 terminate TLS. Keep secrets out of shared files. Paths are resolved through
 symlinks and junctions. Drive roots, home and Tether state cannot be shared.
 Run `tether status` to locate the configuration and audit log.
+
+Everything Gemini reads through Tether becomes part of your Gemini chat.
+Google says a subset of chats is reviewed by people (kept up to three years)
+and chats can be used to improve its models; see the
+[Gemini Apps Privacy Hub](https://support.google.com/gemini/answer/13594961).
+Deny globs block secret files, not secrets inside ordinary files.
+
+### Google’s terms
+
+Not legal advice; Google’s terms win. These clauses matter when you run or work
+on Tether ([Terms of Service](https://policies.google.com/terms),
+[Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)):
+
+- No “jailbreaking, adversarial prompting, or prompt injection, except as part
+  of our safety and bug testing programs”. Test Tether’s defences offline and
+  report Gemini issues through [Bug Hunters](https://bughunters.google.com).
+- No “using AI-generated content from our services to develop machine learning
+  models or related AI technology”. Don’t train or tune models on Gemini output.
+- No reverse engineering Gemini’s models and no disrupting the service. Keep
+  experiments such as timeout measurements benign and low-volume.
+- Logging your own tool calls locally is not restricted; secure those files.
+
+Google announced a Prohibited Use Policy update for 2027-01-05; recheck then.
 
 ## Troubleshooting
 

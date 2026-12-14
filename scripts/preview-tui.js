@@ -258,28 +258,20 @@ function createRenderers(fx) {
       }),
     }), { dismissKeys: ['\x1b'] });
   };
-  const fontInstallPreview = () => (cols, rows, theme) =>
-    require('../lib/prompt').choiceFrame({
-      title: 'Terminal Icons',
-      items: [
-        {
-          label: 'Install Nerd Font',
-          detail: [
-            'Nerd Fonts provide dedicated file, folder, and workspace icons throughout Tether.',
-            'Installs official Nerd Fonts Symbols Only without changing your terminal typeface.',
-          ],
-        },
-        {
-          label: 'Use Standard Icons',
-          detail: ['Keep Standard icons without downloading fonts.'],
-        },
-      ],
-      index: 0,
-      rows,
-      cols,
-      theme,
-      confirmation: true,
-    });
+  const fontWorkflowPreviews = require('../lib/font-workflow').buildPreviewSpecs();
+  const fontReturnPreview = () => (cols, rows, _theme, color) =>
+    captureInteractive(cols, rows, color, (input, output) => ({
+      done: palette.openPalette({
+        commands: paletteCommands.map((item) => item.id === 'setting-icons' ? { ...item, value: 'Standard' } : item),
+        title: 'Settings',
+        state: { cursor: 9 },
+        allowCli: true,
+        initialNotice: { text: 'Using Standard icons. Restart your terminal if you recently installed Nerd Fonts.', kind: 'ok' },
+        input,
+        output,
+        color,
+      }),
+    }), { dismissKeys: ['\x1b'] });
   const paletteNoticePreview = () => (cols, rows, _theme, color) => {
     const cmds = paletteCommands.map((item) => item.id === 'setting-mode'
       ? { ...item, onToggle: () => 'Approval mode set to auto' }
@@ -412,8 +404,10 @@ function createRenderers(fx) {
     'palette-usage-output': usageOutputPreview(),
     'palette-notice': paletteNoticePreview(),
     'palette-cmd-return': settings(4, 'status', { afterKeys: ['\x1b'] }),
-    'font-install': fontInstallPreview(),
+    ...fontWorkflowPreviews,
+    'font-return': fontReturnPreview(),
     picker: browserPreview(),
+    'picker-auto': browserPreview(0, 'auto'),
     'picker-continue': browserPreview(1),
     'picker-selection': browserPreview(2),
     'picker-drives': browserPreview(3),

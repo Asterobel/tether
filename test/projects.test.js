@@ -75,3 +75,18 @@ test('escaped discovery cannot complete after cancellation', async t => {
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(io.frame(), /Continue/);
 });
+
+test('review folders Tab -> Enter confirms sharing without writing config', async t => {
+  const io = terminal();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'review-ok-'));
+  fs.writeFileSync(path.join(root, 'package.json'), '{"name":"demo"}');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const result = reviewFolders({ io, folders: [root], setup: true, iconStyle: 'auto' });
+  await new Promise(resolve => setImmediate(resolve));
+  io.press('tab', '\t');
+  assert.match(io.frame(), /Enter Continue/);
+  io.press('return', '\r');
+  const grants = await result;
+  assert.ok(Array.isArray(grants) && grants.length === 1);
+  assert.equal(grants[0].path, path.resolve(root));
+});
