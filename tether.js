@@ -818,6 +818,7 @@ async function start(argv) {
     const sb = defaultSandbox();
     const curMode = live.mode || settings.mode || 'ask';
     const curSandbox = live.sandbox !== undefined ? live.sandbox : settings.sandbox;
+    const curSkillsOn = (live.skillsOn !== undefined ? live.skillsOn : settings.skillsOn) !== false;
     const curActivity = live.activity !== undefined ? live.activity !== false : settings.activity !== false;
     const curAutoTasks = live.autoTasks !== undefined ? live.autoTasks !== false : settings.autoTasks !== false;
     const curUpdateCheck = live.updateCheck !== undefined ? live.updateCheck !== false : settings.updateCheck !== false;
@@ -880,6 +881,16 @@ async function start(argv) {
         onToggle: () => {
           const next = !curActivity;
           return saveSetting('activity', next, `Activity feed turned ${next ? 'on' : 'off'}`);
+        },
+      },
+      {
+        id: 'setting-skills', kind: 'setting', label: 'Skills for Gemini', category: 'Settings',
+        value: curSkillsOn ? 'on' : 'off', valueTone: curSkillsOn ? 'success' : 'dim', defaultValue: 'on', scope: 'global',
+        description: 'Off hides all skills from Gemini and saves tokens. Your selection is kept. Hotkey: K.',
+        keywords: ['settings', 'preferences', 'skills', 'tokens', 'switch'],
+        onToggle: () => {
+          const next = !curSkillsOn;
+          return saveSetting('skillsOn', next, `Skills turned ${next ? 'on' : 'off'}`);
         },
       },
       {
