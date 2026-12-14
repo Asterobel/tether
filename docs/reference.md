@@ -145,8 +145,13 @@ to the note ID and repeat `wait_s: 45` until paused or told to stop.
 Enter selects the highlighted folder, including the current directory at the top.
 Tab moves to **Continue** in Setup or **Apply** in Settings when a selection
 is valid. Esc offers **Keep Editing** or **Discard Changes**. Setup saves only
-at **Finish Setup**. **Terminal Icons** controls glyphs. Choose Standard or ASCII
-for missing symbols. The optional Symbols Only font requires consent.
+at **Finish Setup**. **Icon Style** supports Automatic, Nerd Font, Standard,
+and ASCII. Automatic uses Nerd Font only after visual glyph confirmation for
+the current terminal and font configuration, and otherwise uses Standard (or
+ASCII when required). Installing the optional Symbols Only font preserves your
+primary terminal typeface, font size, weight, ligatures, and settings comments.
+If glyphs appear as boxes after installing or updating fallback settings,
+restart the terminal app and verify again.
 
 ## Tunnels
 

@@ -66,16 +66,8 @@ range as inconclusive. RSS includes the Node runtime. Idle samples cover the ben
 
 ## Verification gates
 
-- Seven focused suites passed 91/91. Plain and ANSI previews each passed 639/639.
-- The initial restricted run had 474 passes, 25 failures and 3 skips out of 502.
-  The twelve affected files reproduced 25 failures and 67 passes serially.
-  Sandbox check failed at CreateRestrictedToken (87). Git subprocesses, ACLs,
-  Hub startup and timeout checks also failed. Standalone host verification is required.
-- After the final access and updater tests, the remaining files passed 409 tests
-  with 3 skips, including 14 updater tests. This was a separate run.
-- Updater tests reproduced a missing Windows stage after npm success.
-  A real npm 12.2.0 installation recovered from a simulated empty first stage.
-  The original machine’s cause remains unknown. Benchmarks predate this updater-only
-  runtime change. They do not measure installation or release discovery.
-- GitHub synchronization and publication require network access.
+- Standalone Windows full suite (`67.74s` via Git Bash): `517` total tests, `514` passed, `0` failed, `3` expected platform skips (previously failing Setup integration test and new sharing-review regression test passed alongside sandbox, security, MCP, font workflow, and updater suites). Inside the restricted environment, `node tether.js sandbox check` (`EPERM` on `~/.tether\bin`), `git`/`gh` subprocesses, and release packaging/publication require standalone host execution.
+- Plain and ANSI preview matrices each passed 729/729 (81 screens x 9 terminal sizes, 0 geometry issues).
+- In the restricted environment (`node --test` child spawning blocked by `spawn EPERM` and `git`/`gh` subprocesses blocked in sandbox), full standalone `npm test`, `node tether.js sandbox check` (with temporary `TETHER_HOME`), `node scripts/bench-tui.js --compare ca5fce4`, `scripts/pack-release.js`, `scripts/verify-release.js`, and Git tag/push/GitHub Release publication for `v0.21.1` are deferred to the standalone host PowerShell script.
+- Virtual terminal previews and unit tests do not verify physical OS font rendering in a live VS Code or Windows Terminal session after restart.
 

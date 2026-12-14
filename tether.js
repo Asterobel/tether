@@ -658,6 +658,7 @@ async function start(argv) {
   };
   const addFolder = () => withOverlay('picker', async () => {
     const cfg = readConfigFile(settings.configFile);
+    require('./lib/fonts').setIconConfirmations(cfg.nerdFontConfirmations);
     const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
     const { chooseFolders } = require('./lib/picker');
     const { reviewFolders, applyFolders } = require('./lib/projects');
@@ -688,6 +689,7 @@ async function start(argv) {
     try {
       const { chooseProject } = require('./lib/projects');
       const cfg = readConfigFile(settings.configFile);
+      require('./lib/fonts').setIconConfirmations(cfg.nerdFontConfirmations);
       const picked = await chooseProject({ io, projects, iconStyle: cfg.iconStyle });
       if (!picked || picked === 'cancel') return false;
       const name = setActive(settings.configFile, picked.name, picked.path);
@@ -903,48 +905,53 @@ async function start(argv) {
       },
       {
         id: 'setting-icons', kind: 'setting', label: 'Icon Style', category: 'Settings',
-        description: 'Automatic uses Nerd Font icons when supported, else Standard. Installing Symbols Only preserves your terminal font.',
+        description: (() => {
+          const fonts = require('./lib/fonts');
+          const { formatIconStyle } = require('./lib/format');
+          fonts.setIconConfirmations(live.nerdFontConfirmations);
+          const cur = live.iconStyle || 'auto';
+          const resolved = fonts.resolveIconStyle(cur);
+          return cur === 'auto'
+            ? `Automatic currently resolves to ${formatIconStyle(resolved)}. Visual verification confirms live Nerd Font rendering; installing Symbols Only preserves your primary typeface.`
+            : 'Automatic uses Nerd Font only when live glyphs are visually verified, else Standard. Installing Symbols Only preserves your terminal font.';
+        })(),
         value: require('./lib/format').formatIconStyle(live.iconStyle || 'auto'), defaultValue: 'Automatic', scope: 'global',
         keywords: ['settings', 'icons', 'nerd', 'font', 'ascii', 'standard'],
         onToggle: async (direction) => {
+          const fonts = require('./lib/fonts');
+          const { formatIconStyle } = require('./lib/format');
+          const { runNerdFontWorkflow } = require('./lib/font-workflow');
+          fonts.setIconConfirmations(live.nerdFontConfirmations);
           const styles = ['auto', 'nerd', 'standard', 'ascii'];
           const curVal = styles.includes(live.iconStyle) ? live.iconStyle : 'auto';
           const next = styles[(styles.indexOf(curVal) + direction + styles.length) % styles.length];
+          const saveIconState = ({ iconStyle: nextStyle, fontPromptDeclined, confirmation } = {}, noticeText) => {
+            editConfig(settings.configFile, (cfg) => {
+              if (nextStyle !== undefined) cfg.iconStyle = nextStyle;
+              if (fontPromptDeclined !== undefined) cfg.fontPromptDeclined = fontPromptDeclined;
+              if (confirmation && confirmation.terminalKey && confirmation.entry) {
+                if (!cfg.nerdFontConfirmations || typeof cfg.nerdFontConfirmations !== 'object' || Array.isArray(cfg.nerdFontConfirmations)) {
+                  cfg.nerdFontConfirmations = {};
+                }
+                cfg.nerdFontConfirmations[confirmation.terminalKey] = confirmation.entry;
+              }
+            });
+            const updated = readConfigFile(settings.configFile);
+            settings.iconStyle = updated.iconStyle || 'auto';
+            settings.fontPromptDeclined = Boolean(updated.fontPromptDeclined);
+            settings.nerdFontConfirmations = updated.nerdFontConfirmations || {};
+            fonts.setIconConfirmations(settings.nerdFontConfirmations);
+            fonts.resetDetectionCache();
+            registry.refresh();
+            refreshHome();
+            return noticeText;
+          };
           if (next === 'nerd') {
-            const fonts = require('./lib/fonts');
-            const support = fonts.detectNerdFontSupport({ force: true });
-            if (!support.supported) {
-              const choice = await io.choose('Terminal Icons', [
-                { label: 'Install Nerd Font', detail: ['Nerd Fonts provide dedicated file, folder, and workspace icons throughout Tether.', 'Installs official Nerd Fonts Symbols Only without changing your terminal typeface.'] },
-                { label: 'Use Standard Icons', detail: ['Keep Standard icons without downloading fonts.'] },
-              ], { initial: 0, cancellable: true, confirmation: true });
-              if (choice === 0) {
-                const res = await fonts.installSymbolsNerdFont();
-                if (!res.ok) {
-                  return res.cancelled ? 'Font installation cancelled.' : `Font install failed: ${res.error}`;
-                }
-                if (support.terminal && support.terminal.kind === 'vscode' && !support.terminal.usesNerdFont) {
-                  const cfgChoice = await io.choose('Configure VS Code Icon Fallback?', [
-                    { label: 'Append Icon Fallback', detail: ['Appends Symbols Nerd Font Mono after your existing VS Code terminal font.', 'Your primary typeface, size, weight, and line height stay unchanged.'] },
-                    { label: 'Skip Configuration', detail: ['Keep VS Code settings.json untouched.'] },
-                  ], { initial: 0, cancellable: true, confirmation: true });
-                  if (cfgChoice === 0) fonts.configureVscodeIconFallback();
-                }
-                editConfig(settings.configFile, (cfg) => { cfg.iconStyle = 'nerd'; cfg.fontPromptDeclined = false; });
-                settings.iconStyle = 'nerd';
-                refreshHome();
-                return 'Nerd Font symbols installed. Restart terminal if icons do not appear immediately.';
-              }
-              if (choice === 1) {
-                editConfig(settings.configFile, (cfg) => { cfg.iconStyle = 'standard'; cfg.fontPromptDeclined = true; });
-                settings.iconStyle = 'standard';
-                refreshHome();
-                return 'Using Standard icons.';
-              }
-              return;
-            }
+            return runNerdFontWorkflow({ io, saveIconState, fonts });
           }
-          return saveSetting('iconStyle', next, `Icon style set to ${require('./lib/format').formatIconStyle(next)}`);
+          const resolved = fonts.resolveIconStyle(next, { force: true, confirmations: live.nerdFontConfirmations });
+          const suffix = next === 'auto' ? ` (${formatIconStyle(resolved)})` : '';
+          return saveIconState({ iconStyle: next }, `Icon style set to ${formatIconStyle(next)}${suffix}.`);
         },
       },
       ...(availableUpdate ? [{
@@ -959,9 +966,12 @@ async function start(argv) {
   };
   const syncRuntimeFromConfig = (effect = 'config') => {
     const live = readConfigFile(settings.configFile);
-    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'iconStyle', 'tunnel', 'publicUrl', 'appName']) {
+    for (const k of ['mode', 'sandbox', 'activity', 'autoTasks', 'updateCheck', 'skills', 'iconStyle', 'fontPromptDeclined', 'nerdFontConfirmations', 'tunnel', 'publicUrl', 'appName']) {
       if (live[k] !== undefined) settings[k] = live[k];
     }
+    const fonts = require('./lib/fonts');
+    fonts.setIconConfirmations(settings.nerdFontConfirmations);
+    fonts.resetDetectionCache();
     if (effect === 'registry' || effect === 'config') registry.refresh();
     if (effect === 'supervisor' && supervisor && sessionState) sessionState.setPause(supervisor.pauseState());
     refreshHome();
@@ -1040,6 +1050,7 @@ async function start(argv) {
         let delegateNotice = null;
         await withOverlay('picker', async () => {
           const cfg = readConfigFile(targetFile || settings.configFile);
+          require('./lib/fonts').setIconConfirmations(cfg.nerdFontConfirmations);
           const sharedPaths = [...Object.values(cfg.projects || {}).map(specPath), ...(cfg.workspaces || []).map(specPath)];
           const folder = await chooseFolder({ title: 'Add Workspace', sharedPaths, validate: folderProblem, io, iconStyle: cfg.iconStyle });
           if (!folder) return;

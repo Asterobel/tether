@@ -15,6 +15,24 @@ function fakeTerminal() {
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
+test('font choices keep Controls at the bottom when resized', async () => {
+  const t = fakeTerminal();
+  t.output.tetherFullscreen = true;
+  t.output.rows = 30;
+  const io = createTerminalIO({ ...t, fullscreen: () => true });
+  try {
+    const choice = io.choose('Terminal Icons', [{ label: 'Install Nerd Font' }, { label: 'Use Standard Icons' }],
+      { confirmation: true, expand: true, cancellable: true, collapse: false });
+    for (const [rows, cols] of [[30, 80], [16, 160], [18, 50]]) {
+      Object.assign(t.output, { rows, columns: cols });
+      t.output.emit('tether-resize');
+      assert.match(plain(t.output.tetherFrame[rows - 3]), /Controls/);
+    }
+    t.input.write('\r');
+    assert.equal(await choice, 0);
+  } finally { io.close(); }
+});
+
 test('menu: arrows move, Enter chooses, numbers pick, details follow the highlight', async () => {
   const t = fakeTerminal();
   const io = createTerminalIO(t);
